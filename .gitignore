@@ -37,6 +37,12 @@ captures/
 google-services.json
 .env
 backend/.env
+.env.dev
+backend/.env.dev
+.env.local
+backend/.env.local
+*.age.key
+keys.txt
 
 # Datos locales de Docker / OSRM
 osrm-data/

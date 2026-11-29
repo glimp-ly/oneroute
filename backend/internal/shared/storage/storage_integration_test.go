@@ -8,41 +8,35 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
 )
 
-func envOrDefault(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func newTestMinIOStorage(t *testing.T) *MinIOStorage {
+func newTestNeonS3Storage(t *testing.T, ctx context.Context) *S3Storage {
 	t.Helper()
 
-	endpoint := envOrDefault("STORAGE_ENDPOINT", "127.0.0.1:9000")
-	publicURL := envOrDefault("STORAGE_PUBLIC_URL", "http://127.0.0.1:9000")
-	accessKey := envOrDefault("STORAGE_ACCESS_KEY", "minioadmin")
-	secretKey := envOrDefault("STORAGE_SECRET_KEY", "minioadmin123")
-	publicBucket := envOrDefault("STORAGE_BUCKET_PUBLIC", "rutacompartida-public")
-	privateBucket := envOrDefault("STORAGE_BUCKET_PRIVATE", "rutacompartida-private")
+	cfg, err := config.Load(filepath.Join("..", "..", "..", ".env"))
+	if err != nil {
+		t.Fatalf("load Neon dev config (.env.dev.enc via SOPS or backend/.env): %v", err)
+	}
 
-	store, err := NewMinIOStorage(MinIOConfig{
-		Endpoint:            endpoint,
-		PublicURL:           publicURL,
-		AccessKey:           accessKey,
-		SecretKey:           secretKey,
-		PublicBucket:        publicBucket,
-		PrivateBucket:       privateBucket,
-		UseSSL:              false,
-		DefaultPresignedTTL: 5 * time.Minute,
+	store, err := NewS3Storage(ctx, S3Config{
+		Endpoint:            cfg.Storage.Endpoint,
+		PublicURL:           cfg.Storage.PublicURL,
+		Region:              cfg.Storage.Region,
+		AccessKeyID:         cfg.Storage.AccessKey,
+		SecretAccessKey:     cfg.Storage.SecretKey,
+		PublicBucket:        cfg.Storage.BucketPublic,
+		PrivateBucket:       cfg.Storage.BucketPrivate,
+		UsePathStyle:        cfg.Storage.UsePathStyle,
+		DefaultPresignedTTL: cfg.Storage.PresignedTTL,
 	})
 	if err != nil {
-		t.Fatalf("failed to create MinIOStorage: %v", err)
+		t.Fatalf("failed to create S3Storage: %v", err)
 	}
 	return store
 }
@@ -50,7 +44,7 @@ func newTestMinIOStorage(t *testing.T) *MinIOStorage {
 func httpGetBytes(t *testing.T, targetURL string) (int, []byte) {
 	t.Helper()
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Get(targetURL)
 	if err != nil {
 		t.Fatalf("HTTP GET %q failed: %v", targetURL, err)
@@ -64,10 +58,11 @@ func httpGetBytes(t *testing.T, targetURL string) (int, []byte) {
 	return resp.StatusCode, body
 }
 
-func TestMinIOStorage_Integration_HealthPublicPrivateAndDelete(t *testing.T) {
-	store := newTestMinIOStorage(t)
+func TestS3Storage_Integration_HealthPublicPrivateAndDelete(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	store := newTestNeonS3Storage(t, ctx)
 
 	if err := store.HealthCheck(ctx); err != nil {
 		t.Fatalf("HealthCheck failed: %v", err)

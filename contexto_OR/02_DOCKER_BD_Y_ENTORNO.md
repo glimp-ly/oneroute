@@ -1,44 +1,42 @@
-# Entorno Local con Docker, Base de Datos y Seeds
+# Entorno Centralizado en Neon (BD + S3), Seeds, SOPS y Docker Auxiliar
 
-Este documento explica en detalle cómo está armado el entorno Docker en `backend/docker-compose.yml`, el flujo de inicialización automática de PostgreSQL + PostGIS, los datos precargados en `backend/seed_bd.sql` y `backend/seed_dev.sql`, y cómo conectarse desde el backend Go y desde **teléfonos Android físicos**. Todos los comandos `docker compose` siguientes se ejecutan dentro de `oneroute/backend/`.
-
----
-
-## 1. Servicios incluidos en `docker-compose.yml`
-
-| Servicio | Imagen | Puertos | Propósito |
-|---|---|---|---|
-| `postgres` | `postgis/postgis:16-3.4` | `5432:5432` | Base de datos PostgreSQL 16 con extensión **PostGIS 3.4** y `pgcrypto`. Ejecuta automáticamente el esquema y seeds en el primer arranque. |
-| `mailpit` | `axllent/mailpit:latest` | `1025` (SMTP)<br>`8025` (Web UI) | Servidor SMTP local para capturar correos y códigos OTP enviados en desarrollo (`http://localhost:8025`). |
-| `minio` | `coollabsio/minio:latest` | `9000` (API S3)<br>`9001` (Consola) | Almacenamiento de objetos compatible con S3 para fotos, DNI y documentos (`http://localhost:9001`). |
-| `minio-init` | `coollabsio/minio:latest` | — | Contenedor efímero que espera a `minio` (`service_healthy`) y crea automáticamente los buckets `rutacompartida-public` (descarga pública) y `rutacompartida-private` (solo presigned URLs). |
-| `osrm` *(opcional)* | `ghcr.io/project-osrm/osrm-backend:latest` | `5000:5000` | Motor de ruteo local bajo `profiles: ["osrm-local"]`. Solo arranca si se solicita explícitamente; por defecto el MVP usa `ROUTING_PROVIDER=osrm_public`. |
-
-Red común: `rutacompartida_net` (`bridge`). Volúmenes persistentes: `pg_data` y `minio_data`.
+Este documento explica cómo trabaja todo el equipo contra la base de datos centralizada **Neon Serverless PostgreSQL 18 + PostGIS** y **Neon Object Storage (S3)** en la rama **`dev`**, los datos precargados en `backend/seed_bd.sql` y `backend/seed_dev.sql`, los servicios locales opcionales en `backend/docker-compose.yml` (Mailpit y OSRM), la gestión de secretos con **`SOPS` + `age`** y cómo conectarse desde **teléfonos Android físicos**.
 
 ---
 
-## 2. Inicialización automática de la Base de Datos
+## 1. Infraestructura centralizada en Neon (`dev`) y Docker auxiliar opcional
 
-El servicio `postgres` monta los 3 scripts SQL en `/docker-entrypoint-initdb.d/` en orden alfabético estricto (en modo solo lectura `:ro`):
+Ya **no se ejecuta PostgreSQL ni MinIO local en Docker**. Todo el equipo de 6 integrantes comparte una única rama **`dev`** centralizada en Neon (`oneroute_db`, PostgreSQL 18 + PostGIS + `pgcrypto`, región `aws-us-east-1`):
 
-1. `01_schema.sql` ← `db_rutaCompartida.sql`: crea extensiones (`pgcrypto`, `postgis`), funciones (`fn_excede_dias_calendario`, validaciones de capacidad), **73 tablas**, **60 índices** (17 `GIST` + 43 B-tree), **23 triggers** y **4 vistas**.
-2. `02_seed_catalogs.sql` ← `seed_bd.sql`: inserta catálogos base obligatorios (`PEN`, `PE`, 5 roles, 4 métodos de pago, categorías de incidentes/reportes/notificaciones, tarifa de comisión inicial 10% y 19 parámetros en `configuracion`).
-3. `03_seed_dev.sql` ← `seed_dev.sql`: inserta usuarios, vehículos, documentos, 3 billeteras, rutas en Lima, un viaje publicado, reserva confirmada, solicitud pendiente, chat y cupón `BIENVENIDO20`.
+| Componente | Proveedor / Ubicación | Propósito |
+|---|---|---|
+| **Base de Datos (`dev`)** | **Neon Serverless PostgreSQL 18 + PostGIS** | Base centralizada compartida por todo el equipo (73 tablas, 17 índices `GIST`, 23 triggers, 16 funciones, 4 vistas). Runtime con `DATABASE_URL` (`-pooler`); migraciones con `DATABASE_URL_DIRECT`. |
+| **Bucket público S3** | **Neon Object Storage (`public-media`)** | Avatares y fotos públicas de vehículo mediante URLs firmadas PUT y descarga pública HTTPS. |
+| **Bucket privado S3** | **Neon Object Storage (`private-docs`)** | DNI, documentos de conductor, evidencias y adjuntos privados, accesibles solo mediante presigned GET URLs cortas (`1–5 min`, `Content-Disposition: attachment`). |
+| `mailpit` *(opcional en Docker)* | `axllent/mailpit:latest` (`1025`, `8025`) | Servidor SMTP local opcional para inspeccionar correos/OTP en UI web (`http://localhost:8025`). Sin Mailpit, Go igual imprime los códigos en logs (`DEV_OTP_GENERATED`). |
+| `osrm` *(opcional en Docker)* | `ghcr.io/project-osrm/osrm-backend:latest` (`5000`) | Motor de ruteo local bajo `profiles: ["osrm-local"]`. Por defecto el proyecto usa `ROUTING_PROVIDER=osrm_public`. |
 
-> **Importante:** `/docker-entrypoint-initdb.d/` solo se ejecuta cuando el volumen `pg_data` está vacío (primer arranque). Si se modifica el esquema o un seed y se desea recargar desde cero:
-> ```bash
-> docker compose down -v
-> cp .env.example .env
-> docker compose up -d
-> ```
+---
 
-### Verificación rápida tras levantar Docker
+## 2. Esquema inicial, seeds y migraciones (`goose`)
+
+El esquema base y los datos iniciales ya viven cargados de forma centralizada en la rama **`dev`** de Neon (y el esquema + catálogos base en `production`):
+
+1. `backend/db_rutaCompartida.sql`: extensiones (`pgcrypto`, `postgis`), funciones, **73 tablas**, **60 índices** (17 `GIST` + 43 B-tree), **23 triggers** y **4 vistas**.
+2. `backend/seed_bd.sql`: catálogos base obligatorios (`PEN`, `PE`, 5 roles, 4 métodos de pago, categorías de incidentes/reportes/notificaciones, tarifa de comisión inicial 10% y 19 parámetros en `configuracion`).
+3. `backend/seed_dev.sql`: usuarios, vehículos, documentos, 3 billeteras, rutas en Lima, un viaje publicado, reserva confirmada, solicitud pendiente, chat y cupón `BIENVENIDO20`.
+
+> **Importante:**
+> - **Nunca** ejecutar `seed_dev.sql` ni pruebas contra `production`.
+> - **Nunca** reiniciar ni borrar datos ajenos en la rama compartida `dev`; todo test de integración debe ejecutarse dentro de una transacción con `ROLLBACK` o crear fixtures con UUID único y eliminarlos en `t.Cleanup`.
+> - Todo cambio futuro de esquema debe crearse como migración SQL versionada con **`goose`** en `backend/migrations/*.sql` usando `DATABASE_URL_DIRECT` (nunca ediciones manuales por GUI/DBeaver).
+
+### Verificación rápida de conectividad contra Neon (`dev`)
 ```bash
-docker compose ps
-docker exec -it rutacompartida_postgres psql -U rutacompartida -d rutacompartida -c "SELECT PostGIS_Version(), COUNT(*) AS tablas FROM information_schema.tables WHERE table_schema = 'public';"
+cd backend
+make test-neon        # Ejecuta SELECT 1 en Neon dev + prueba PUT/GET/DELETE en public-media y private-docs
+make test-integration # Ejecuta la suite de integracion completa contra Neon dev
 ```
-Debería responder con la versión de PostGIS y `73` tablas base (más vistas = `77` en `information_schema.tables`).
 
 ---
 
@@ -60,18 +58,19 @@ Otros datos listos:
 
 ---
 
-## 4. Configuración de `.env.example`
+## 4. Configuración de `.env.example` y variables de Neon
 
-Copiar `.env.example` a `.env` en local. Nunca subir `.env` al repositorio.
+El archivo `backend/.env.example` documenta todas las variables requeridas. En equipo **`dev`**, estas variables se distribuyen cifradas en `backend/.env.dev.enc` mediante **`SOPS` + `age`** (ver sección 7) para que nadie guarde secretos en texto plano ni los suba a Git.
 
 | Grupo | Variables clave | Descripción |
 |---|---|---|
 | **App** | `APP_ENV`, `APP_PORT`, `APP_TIMEZONE` | Puerto del API Go (`8080`) y zona horaria oficial (`America/Lima`) para plazos de 7 días calendario. |
-| **DB** | `DATABASE_URL` | Cadena PostgreSQL con `sslmode=disable` en local y `sslmode=require` en nube. |
+| **Neon DB** | `DATABASE_URL`, `DATABASE_URL_DIRECT` | `DATABASE_URL` (`-pooler` + `sslmode=require`) para runtime en Neon; `DATABASE_URL_DIRECT` (sin `-pooler`) solo para migraciones `goose` y `pg_dump`. |
 | **JWT** | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_TTL_MINUTES`, `JWT_REFRESH_TTL_DAYS` | Access token corto (15 min) y refresh token rotativo (30 días). |
-| **MinIO** | `STORAGE_ENDPOINT`, `STORAGE_PUBLIC_URL`, `STORAGE_BUCKET_PUBLIC`, `STORAGE_BUCKET_PRIVATE` | Conexión S3. En nube cambiar por Cloudflare R2 / AWS S3 / Supabase Storage. |
-| **OSRM** | `ROUTING_PROVIDER`, `OSRM_BASE_URL`, `OSRM_LOCAL_URL` | `osrm_public` por defecto (sin descargas). Cambiar a `osrm_local` si se levanta el contenedor `osrm`. |
+| **Neon S3** | `STORAGE_PROVIDER=s3`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PUBLIC_BUCKET`, `S3_PRIVATE_BUCKET`, `S3_PUBLIC_URL`, `S3_USE_PATH_STYLE` | Conexión S3 a los buckets de Neon (`public-media` y `private-docs`). |
+| **OSRM** | `ROUTING_PROVIDER`, `OSRM_BASE_URL`, `OSRM_LOCAL_URL` | `osrm_public` por defecto (sin descargas). Cambiar a `osrm_local` si se levanta el contenedor opcional `osrm`. |
 | **Mocks Dev** | `PAYMENT_PROVIDER`, `IDENTITY_PROVIDER`, `OTP_PROVIDER`, `PUSH_PROVIDER` | Todos configurados en modo `mock`/`mailpit_console` para trabajar sin tarjetas ni APIs de pago. |
+| **Scheduler** | `SCHEDULER_ENABLED` | `false` por defecto en `dev` para permitir *scale-to-zero* en Neon Free Tier; activar `true` al probar jobs en vivo o en producción. |
 | **Nube / Móvil** | `CLOUD_PUBLIC_API_URL` | URL HTTPS pública cuando se despliegue para pruebas con teléfonos físicos. |
 
 ---
@@ -100,7 +99,113 @@ docker compose --profile osrm-local up -d
 - **2 teléfonos físicos en la misma red Wi-Fi:**
   1. Verificar IP local de la PC con Go (`ip addr` o `hostname -I`), ej. `192.168.1.45`.
   2. Abrir puerto `8080` en el firewall local si aplica y configurar Android con `http://192.168.1.45:8080/api/v1` (habilitando `usesCleartextTraffic="true"` solo en `debug` manifest).
-  3. **Ojo con MinIO en teléfono físico:** `STORAGE_PUBLIC_URL` debe usar la IP LAN (no `localhost`), o el teléfono no podrá descargar fotos de perfil/vehículo.
+  3. **Ventaja de Neon S3:** las imágenes públicas (`public-media`) y URLs firmadas (`private-docs`) apuntan directamente a HTTPS en Neon Object Storage, por lo que funcionan desde cualquier teléfono físico sin exponer servicios locales extra.
 - **Despliegue compartido en la nube (recomendado para integración):**
   - El backend Go compilado en binario estático (`CGO_ENABLED=0`) pesa ~20 MB y corre en **Railway**, **Render**, **Fly.io** o un VPS con Docker.
-  - Exige PostgreSQL con PostGIS habilitado, almacenamiento S3 (Cloudflare R2 / S3 / MinIO), HTTPS/WSS automático (para que Android no requiera cleartext) y actualizar `CLOUD_PUBLIC_API_URL` en la app.
+  - Se conecta a la rama **`production`** de Neon (PostgreSQL 18 + PostGIS + Neon Object Storage S3), con HTTPS/WSS automático (para que Android no requiera cleartext) y `CLOUD_PUBLIC_API_URL` actualizado en la app.
+
+---
+
+## 7. Gestión de secretos en equipo (`SOPS` + `age`)
+
+Para compartir las credenciales de desarrollo (**únicamente entorno `dev`**, rama `dev` en Neon PostgreSQL 18 + S3 Object Storage) entre los 6 integrantes sin pagar un gestor SaaS ni dar acceso de consola Neon a todo el equipo, el repositorio utiliza **SOPS** + **`age`** sobre el archivo cifrado `backend/.env.dev.enc`.
+
+### 7.1 Alcance y principio de seguridad
+
+- **Solo `dev` va en Git (cifrado):** `backend/.env.dev.enc` contiene únicamente variables de desarrollo cifradas con AES-256-GCM y las llaves públicas `age` del equipo definidas en `.sops.yaml`.
+- **Aislamiento estricto de `production`:** las credenciales de **`production` NUNCA se guardan en el repositorio** (ni siquiera cifradas con SOPS). Deben vivir exclusivamente en las variables de entorno del servidor/hosting o en *GitHub Actions Secrets* administrados por 1 o 2 responsables.
+- **Cero secretos en texto plano en disco durante el uso diario:** `.env` y `.env.dev` están ignorados en `.gitignore`. Los objetivos del `Makefile` inyectan las variables descifradas directamente en memoria RAM al proceso Go o contenedor Docker.
+
+### 7.2 Instalación de herramientas (`age` y `sops`)
+
+| Sistema operativo | Comando de instalación |
+|---|---|
+| **Windows (PowerShell)** | `winget install FiloSottile.age Mozilla.SOPS` |
+| **macOS (Homebrew)** | `brew install age sops` |
+| **Linux (Ubuntu/Debian)** | `sudo apt-get update && sudo apt-get install -y age sops` *(si `sops` no está en `apt`, descargar el binario oficial desde GitHub Releases de `getsops/sops` en `/usr/local/bin/sops`)* |
+
+Verificar instalación en una nueva terminal:
+
+```bash
+age --version && sops --version
+```
+
+### 7.3 Generación de llaves por integrante (una sola vez)
+
+Cada uno de los 6 integrantes genera su propio par de llaves en su computadora personal. La llave privada permanece local y la llave pública (`age1...`) se envía al líder técnico.
+
+**Linux / macOS:**
+
+```bash
+mkdir -p ~/.config/sops/age
+age-keygen -o ~/.config/sops/age/keys.txt
+chmod 600 ~/.config/sops/age/keys.txt
+grep '^# public key:' ~/.config/sops/age/keys.txt
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$ageDir = Join-Path $env:APPDATA "sops\age"
+New-Item -ItemType Directory -Force -Path $ageDir | Out-Null
+$keysFile = Join-Path $ageDir "keys.txt"
+age-keygen -o $keysFile
+Select-String -Path $keysFile -Pattern '^# public key:'
+```
+
+> **Advertencia:** el archivo `keys.txt` contiene tu llave privada (`AGE-SECRET-KEY-...`). **Nunca** lo compartas por chat/correo, **nunca** lo copies dentro del repositorio y realiza un respaldo personal seguro (por ejemplo en tu gestor de contraseñas). Al líder solo se le entrega la línea que empieza con `age1...`.
+
+### 7.4 Configuración inicial y cifrado (Líder técnico)
+
+1. Abrir `.sops.yaml` en la raíz del repositorio y reemplazar los 6 marcadores `REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_N` por las llaves públicas `age1...` reales de los 6 integrantes.
+2. En `backend/`, preparar el archivo temporal `.env.dev` a partir de `.env.example` con las credenciales de la rama Neon **`dev`** y las llaves S3 de `dev` (nunca `production`).
+3. Cifrar el archivo en formato `dotenv` y eliminar inmediatamente el archivo en texto plano:
+
+```bash
+cd backend
+make sops-encrypt
+rm -f .env.dev
+```
+
+*(Equivalente sin `make`: `sops -e --input-type dotenv --output-type dotenv .env.dev > .env.dev.enc && rm -f .env.dev`.)*
+
+4. **Verificación obligatoria antes de `git add`:** inspeccionar `backend/.env.dev.enc` (o `git diff`) para comprobar que los nombres de variables son legibles pero **todos** los valores están envueltos en `ENC[AES256_GCM,...]` y existe el bloque final `sops:` con los destinatarios `age`. Recién entonces commitear `.sops.yaml` y `backend/.env.dev.enc` en `develop`.
+
+### 7.5 Flujo diario del equipo (en memoria, sin `.env` en disco)
+
+Una vez que `.sops.yaml` y `backend/.env.dev.enc` están en `develop` (y cada integrante tiene su `keys.txt` en la ruta de la sección 7.3), todo el equipo usa los comandos diarios definidos a nivel de proyecto en `backend/Makefile`. Puedes ejecutarlos dentro de `backend/` (`make <comando>`) o desde la raíz del monorepo (`make -C backend <comando>`):
+
+| Comando | Qué hace |
+|---|---|
+| `make run-dev` | Levanta el API Go en `:8080` inyectando `backend/.env.dev.enc` solo en RAM (sin `.env` en disco). |
+| `make build` | Compila todos los paquetes Go (`go build ./...`). |
+| `make test` | Ejecuta las pruebas unitarias Go con `-race`. |
+| `make test-neon` | Prueba conectividad a Neon `dev` (`SELECT 1` + `public-media` y `private-docs`). |
+| `make test-integration` | Ejecuta la suite completa de integración contra Neon `dev`. |
+| `make sops-edit` | Abre `backend/.env.dev.enc` para editar variables y lo re-cifra al cerrar. |
+| `make sops-updatekeys` | Re-cifra `backend/.env.dev.enc` al agregar o quitar llaves `age1...` en `.sops.yaml`. |
+
+En Windows sin GNU `make` (o si tienes Go instalado directamente en tu sistema sin Docker), puedes ejecutar vía Git Bash / WSL o inyectar el entorno directo en PowerShell/terminal desde `backend/`:
+
+```bash
+sops exec-env --input-type dotenv .env.dev.enc "go run ./cmd/api"
+```
+
+### 7.6 Salida de un integrante y rotación obligatoria
+
+Si un integrante deja el equipo o compromete su equipo personal:
+
+1. **Retirar su acceso en `.sops.yaml`:** eliminar su llave `age1...` de `.sops.yaml` en la raíz.
+2. **Re-cifrar `backend/.env.dev.enc`:**
+   ```bash
+   cd backend
+   make sops-updatekeys
+   ```
+3. **Rotar obligatoriamente todos los secretos de `dev`:** restablecer la contraseña del rol en la rama Neon `dev`, rotar las llaves S3 de `dev` y generar nuevos `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` locales; luego actualizarlos con `make sops-edit`. Retirar una llave solo impide leer cambios futuros, por lo que rotar las credenciales existentes es obligatorio.
+
+### 7.7 Reglas anti-filtración (equipo y agentes de IA)
+
+- **Prohibido** ejecutar `sops -d` hacia terminal/stdout, logs de CI o archivos planos guardados dentro del proyecto.
+- **Prohibido** subir o dejar sin borrar `.env`, `.env.dev`, `.env.local` o `keys.txt`.
+- **Prohibido** permitir que un agente de IA lea `~/.config/sops/age/keys.txt` (`%AppData%\sops\age\keys.txt`), ejecute `sops -d` en texto visible o imprima valores de `DATABASE_URL`, `DATABASE_URL_DIRECT`, llaves S3 o secretos JWT.
+- Si por error alguien ejecuta `make run-dev` sin tener `keys.txt` configurado o sin su llave en `.sops.yaml`, el proceso fallará antes de arrancar Docker sin exponer secretos.

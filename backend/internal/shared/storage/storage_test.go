@@ -28,7 +28,7 @@ func TestMockStorage_UploadPublic(t *testing.T) {
 			payload:     "png-bytes",
 			contentType: "image/png",
 			wantKey:     "avatars/user-1.png",
-			wantURL:     "http://localhost:9000/rutacompartida-public/avatars/user-1.png",
+			wantURL:     "https://mock.storage.us-east-1.aws.neon.tech/public-media/avatars/user-1.png",
 		},
 		{
 			name:        "valid nested key without leading slash",
@@ -36,7 +36,7 @@ func TestMockStorage_UploadPublic(t *testing.T) {
 			payload:     "jpg-bytes",
 			contentType: "image/jpeg",
 			wantKey:     "vehicles/veh-9/photo.jpg",
-			wantURL:     "http://localhost:9000/rutacompartida-public/vehicles/veh-9/photo.jpg",
+			wantURL:     "https://mock.storage.us-east-1.aws.neon.tech/public-media/vehicles/veh-9/photo.jpg",
 		},
 		{
 			name:        "empty key fails",
@@ -139,7 +139,7 @@ func TestMockStorage_PresignedGetURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("invalid presigned url %q: %v", defaultURL, err)
 	}
-	if !strings.Contains(parsedDefault.Path, "/rutacompartida-private/reports/ev-1.png") {
+	if !strings.Contains(parsedDefault.Path, "/private-docs/reports/ev-1.png") {
 		t.Fatalf("unexpected presigned path %q", parsedDefault.Path)
 	}
 	if got := parsedDefault.Query().Get("X-Amz-Expires"); got != "300" {
@@ -262,82 +262,5 @@ func TestMockStorage_ConcurrentAccess(t *testing.T) {
 
 	if got := store.ObjectCount(); got != workers {
 		t.Fatalf("expected %d remaining private objects, got %d", workers, got)
-	}
-}
-
-func TestNewMinIOStorage_ConfigValidation(t *testing.T) {
-	valid := MinIOConfig{
-		Endpoint:      "127.0.0.1:9000",
-		PublicURL:     "http://127.0.0.1:9000/",
-		AccessKey:     "minioadmin",
-		SecretKey:     "minioadmin123",
-		PublicBucket:  "rutacompartida-public",
-		PrivateBucket: "rutacompartida-private",
-		UseSSL:        false,
-	}
-
-	cases := []struct {
-		name    string
-		mutate  func(*MinIOConfig)
-		wantErr bool
-	}{
-		{
-			name:   "valid config",
-			mutate: func(c *MinIOConfig) {},
-		},
-		{
-			name:    "missing endpoint",
-			mutate:  func(c *MinIOConfig) { c.Endpoint = "" },
-			wantErr: true,
-		},
-		{
-			name:    "missing access key",
-			mutate:  func(c *MinIOConfig) { c.AccessKey = "" },
-			wantErr: true,
-		},
-		{
-			name:    "missing secret key",
-			mutate:  func(c *MinIOConfig) { c.SecretKey = "" },
-			wantErr: true,
-		},
-		{
-			name:    "missing public bucket",
-			mutate:  func(c *MinIOConfig) { c.PublicBucket = "" },
-			wantErr: true,
-		},
-		{
-			name:    "missing private bucket",
-			mutate:  func(c *MinIOConfig) { c.PrivateBucket = "" },
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := valid
-			tc.mutate(&cfg)
-			s, err := NewMinIOStorage(cfg)
-			if tc.wantErr {
-				if !errors.Is(err, ErrInvalidConfig) {
-					t.Fatalf("expected ErrInvalidConfig, got %v", err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if s.PublicBucket() != "rutacompartida-public" {
-				t.Fatalf("unexpected public bucket: %q", s.PublicBucket())
-			}
-			if s.PrivateBucket() != "rutacompartida-private" {
-				t.Fatalf("unexpected private bucket: %q", s.PrivateBucket())
-			}
-			if s.defaultPresignedTTL != DefaultPresignedTTL {
-				t.Fatalf("expected default TTL %v, got %v", DefaultPresignedTTL, s.defaultPresignedTTL)
-			}
-			if s.publicURL != "http://127.0.0.1:9000" {
-				t.Fatalf("expected trimmed publicURL, got %q", s.publicURL)
-			}
-		})
 	}
 }

@@ -6,21 +6,22 @@
 
 ```text
 oneroute/
+├── .sops.yaml                       # Reglas SOPS + age para secretos compartidos de dev
 ├── android/                         # Proyecto Android Studio (abrir esta subcarpeta en Android Studio)
 ├── contexto_OR/                     # Documentacion tecnica compartida (este directorio)
 ├── README.md
 └── backend/                         # Root Directory para despliegue del servidor Go
     ├── cmd/
     │   └── api/
-    │       └── main.go              # Wiring: carga config, conecta DB/MinIO/OSRM, inicia Hub/Scheduler y monta los 6 módulos
+    │       └── main.go              # Wiring: carga config, conecta Neon DB/S3 y OSRM, inicia Hub/Scheduler y monta los 6 módulos
     ├── internal/
     │   ├── shared/                  # <-- PROPIEDAD DEL LÍDER (solo PRs dedicados)
-    │   │   ├── config/              # Carga y validación de .env
-    │   │   ├── db/                  # pgxpool, WithTx, mapeo de errores SQLSTATE/triggers
+    │   │   ├── config/              # Carga y validación de variables de entorno (SOPS / .env)
+    │   │   ├── db/                  # pgxpool serverless, WithTx, mapeo de errores SQLSTATE/triggers
     │   │   ├── httpx/               # Envelope JSON {data, meta, error}, middlewares, validator
     │   │   ├── auth/                # JWT access/refresh, bcrypt, Claims, middlewares de rol/verificación
     │   │   ├── geo/                 # Helpers PostGIS + RoutingProvider (OSRM / Mock)
-    │   │   ├── storage/             # StorageProvider (MinIO / S3) + presigned URLs
+    │   │   ├── storage/             # StorageProvider / PresignedStorage (Neon S3 via aws-sdk-go-v2)
     │   │   ├── realtime/            # WebSocket Hub (salas user/trip/reservation) + PushProvider
     │   │   ├── scheduler/           # Workers periódicos (60s holds, 24h créditos, 24h ratings, GPS 30d)
     │   │   ├── providers/           # Interfaces + mocks de PaymentGateway, IdentityProvider, OTPProvider
@@ -35,8 +36,10 @@ oneroute/
     ├── db_rutaCompartida.sql
     ├── seed_bd.sql
     ├── seed_dev.sql
-    ├── docker-compose.yml
+    ├── migrations/                  # Migraciones SQL versionadas con goose
+    ├── docker-compose.yml           # Utilidades opcionales (Mailpit, OSRM local)
     ├── .env.example
+    ├── .env.dev.enc                 # Secretos dev cifrados con SOPS + age
     ├── go.mod
     └── Makefile
 ```
@@ -72,11 +75,11 @@ Cada módulo sigue internamente el mismo patrón de 4 capas:
 El líder implementa y mantiene `internal/shared/`. Todo módulo recibe sus dependencias por inyección en `cmd/api/main.go`.
 
 ### 3.1 `shared/config`
-- Carga `.env` (con `godotenv` en dev) y valida variables obligatorias al iniciar.
+- Lee variables inyectadas en memoria (`SOPS` + `age` sobre `backend/.env.dev.enc` vía `make run-dev`) o un `.env` opcional en dev y valida variables obligatorias de Neon PostgreSQL (`DATABASE_URL`, `DATABASE_URL_DIRECT`) y Neon Object Storage (`S3_*`).
 - Expone `type Config struct` con sub-structs: `App`, `DB`, `JWT`, `Storage`, `Routing`, `Providers`, `Scheduler`.
 
 ### 3.2 `shared/db`
-- Pool con `pgxpool.NewWithConfig` (`MaxConns: 25`, `MinConns: 5`, `MaxConnLifetime: 30m`).
+- Pool con `pgxpool.NewWithConfig` configurado para Neon serverless (`MaxConns: 10`, `MinConns: 0`, `MaxConnIdleTime: 5m`, `MaxConnLifetime: 30m`, `ConnectTimeout: 10s`) para permitir scale-to-zero.
 - Al abrir conexión ejecuta `SET TIME ZONE 'America/Lima'` en `AfterConnect` para consistencia de sesión.
 - **Helper transaccional obligatorio:**
   ```go
@@ -147,18 +150,19 @@ El líder implementa y mantiene `internal/shared/`. Todo módulo recibe sus depe
 - **Interfaz `RoutingProvider`:** implementada con OSRM (`osrm_public` / `osrm_local`) y fallback `mock` (ver `05_INTEGRACIONES_MOCK_Y_PRODUCCION.md`).
 
 ### 3.6 `shared/storage`
-- Interfaz:
+- Implementado con `aws-sdk-go-v2/service/s3` (`UsePathStyle = true`) sobre Neon Object Storage, más `PresignedStorage` para subida/descarga segura:
   ```go
   type StorageProvider interface {
       UploadPublic(ctx context.Context, key string, r io.Reader, size int64, contentType string) (publicURL string, err error)
       UploadPrivate(ctx context.Context, key string, r io.Reader, size int64, contentType string) (objectKey string, err error)
       PresignedGetURL(ctx context.Context, key string, ttl time.Duration) (string, error)
       Delete(ctx context.Context, bucket, key string) error
+      HealthCheck(ctx context.Context) error
   }
   ```
 - Reglas:
-  - **Bucket público (`rutacompartida-public`):** fotos de perfil y fotos de vehículo.
-  - **Bucket privado (`rutacompartida-private`):** `documento_privado` (DNI), `documento_conductor` (licencia, SOAT, tarjeta de propiedad), evidencias de `incidente`, `reporte`, `descargo`, adjuntos de `ticket_soporte` y multimedia de `mensaje_chat`. Nunca exponer URL permanente; generar URL firmada con TTL de 5 min tras validar permisos.
+  - **Bucket público (`public-media`):** fotos de perfil y fotos de vehículo (URL pública construida con `BuildPublicURL`, subida mediante presigned PUT con key UUID generada en servidor y validación estricta de MIME y tamaño).
+  - **Bucket privado (`private-docs`):** `documento_privado` (DNI), `documento_conductor` (licencia, SOAT, tarjeta de propiedad), evidencias de `incidente`, `reporte`, `descargo`, adjuntos de `ticket_soporte` y multimedia de `mensaje_chat`. Nunca exponer URL permanente; generar URL firmada (`GeneratePresignedDownloadURL`) con TTL de **1 a 5 min** y `Content-Disposition: attachment` tras validar permisos (anti-IDOR/XSS).
 
 ### 3.7 `shared/realtime`
 - **WebSocket Hub** (`/api/v1/ws`): autenticado por query `?token=<jwt>` o header `Authorization`.
@@ -170,7 +174,7 @@ El líder implementa y mantiene `internal/shared/`. Todo módulo recibe sus depe
 - Interfaz `PushProvider` para FCM (mock en dev).
 
 ### 3.8 `shared/scheduler`
-Workers en goroutines independientes con `SELECT ... FOR UPDATE SKIP LOCKED`:
+Workers en goroutines independientes con `SELECT ... FOR UPDATE SKIP LOCKED` (`SCHEDULER_ENABLED=false` por defecto en `dev` para respetar el scale-to-zero de Neon Free Tier; activar `true` al probar expiraciones o en producción):
 1. **Cada 5 s:** expira `solicitud_reserva` y `solicitud_intento` vencidas (`estado = 'pendiente' AND expira_at <= NOW()`), incrementa `intentos_consumidos`, y expira `reserva` en `'esperando_pasajero'` (`hold_expira_at <= NOW()`), emitiendo evento WS.
 2. **Cada 60 s:** libera `reembolso` en estado `'programado'` donde `disponible_at <= NOW()` acreditando vía `WalletPort.CreditPassengerBalance(...)` (retención de 24 h por reducción de asientos).
 3. **Cada 60 s:** publica `calificacion` donde `publicada = FALSE AND publicar_at <= NOW()` y recalcula promedio en `usuario` / `perfil_conductor`.

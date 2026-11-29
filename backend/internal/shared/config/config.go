@@ -43,14 +43,10 @@ func (a AppConfig) IsDevelopment() bool {
 	return a.Env == "development"
 }
 
-// DBConfig holds PostgreSQL connection settings.
+// DBConfig holds centralized Neon Serverless PostgreSQL connection settings.
 type DBConfig struct {
-	Host        string
-	Port        int
-	Name        string
-	User        string
-	Password    string
-	DatabaseURL string
+	DatabaseURL       string
+	DirectDatabaseURL string
 }
 
 // JWTConfig holds signing secrets and token lifetimes.
@@ -61,16 +57,17 @@ type JWTConfig struct {
 	RefreshTTL    time.Duration
 }
 
-// StorageConfig holds MinIO / S3 object storage configuration.
+// StorageConfig holds Neon Object Storage (S3-compatible) configuration.
 type StorageConfig struct {
 	Provider      string
 	Endpoint      string
 	PublicURL     string
+	Region        string
 	AccessKey     string
 	SecretKey     string
 	BucketPublic  string
 	BucketPrivate string
-	UseSSL        bool
+	UsePathStyle  bool
 	PresignedTTL  time.Duration
 }
 
@@ -132,13 +129,9 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.App.CORSAllowedOrigins = parseCSVEnv("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:8080"})
 	cfg.App.CloudPublicAPIURL = strings.TrimSpace(os.Getenv("CLOUD_PUBLIC_API_URL"))
 
-	// DB
-	cfg.DB.Host = strings.TrimSpace(os.Getenv("POSTGRES_HOST"))
-	cfg.DB.Port = parseIntEnv("POSTGRES_PORT", 5432, &errs)
-	cfg.DB.Name = strings.TrimSpace(os.Getenv("POSTGRES_DB"))
-	cfg.DB.User = strings.TrimSpace(os.Getenv("POSTGRES_USER"))
-	cfg.DB.Password = os.Getenv("POSTGRES_PASSWORD")
+	// DB (Neon PostgreSQL)
 	cfg.DB.DatabaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	cfg.DB.DirectDatabaseURL = getFirstEnvDefault("", "DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED")
 
 	// JWT
 	cfg.JWT.AccessSecret = os.Getenv("JWT_ACCESS_SECRET")
@@ -148,15 +141,16 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.JWT.AccessTTL = time.Duration(accessTTLMin) * time.Minute
 	cfg.JWT.RefreshTTL = time.Duration(refreshTTLDays) * 24 * time.Hour
 
-	// Storage
-	cfg.Storage.Provider = strings.ToLower(getEnvDefault("STORAGE_PROVIDER", "minio"))
-	cfg.Storage.Endpoint = getEnvDefault("STORAGE_ENDPOINT", "localhost:9000")
-	cfg.Storage.PublicURL = getEnvDefault("STORAGE_PUBLIC_URL", "http://localhost:9000")
-	cfg.Storage.AccessKey = strings.TrimSpace(os.Getenv("STORAGE_ACCESS_KEY"))
-	cfg.Storage.SecretKey = os.Getenv("STORAGE_SECRET_KEY")
-	cfg.Storage.BucketPublic = getEnvDefault("STORAGE_BUCKET_PUBLIC", "rutacompartida-public")
-	cfg.Storage.BucketPrivate = getEnvDefault("STORAGE_BUCKET_PRIVATE", "rutacompartida-private")
-	cfg.Storage.UseSSL = parseBoolEnv("STORAGE_USE_SSL", false, &errs)
+	// Storage (Neon Object Storage S3)
+	cfg.Storage.Provider = strings.ToLower(getEnvDefault("STORAGE_PROVIDER", "s3"))
+	cfg.Storage.Endpoint = getFirstEnvDefault("", "S3_ENDPOINT", "AWS_ENDPOINT_URL_S3")
+	cfg.Storage.PublicURL = getFirstEnvDefault(cfg.Storage.Endpoint, "S3_PUBLIC_URL")
+	cfg.Storage.Region = getFirstEnvDefault("us-east-1", "S3_REGION", "AWS_REGION")
+	cfg.Storage.AccessKey = getFirstEnvDefault("", "S3_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID")
+	cfg.Storage.SecretKey = getFirstEnvRaw("S3_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY")
+	cfg.Storage.BucketPublic = getFirstEnvDefault("public-media", "S3_PUBLIC_BUCKET")
+	cfg.Storage.BucketPrivate = getFirstEnvDefault("private-docs", "S3_PRIVATE_BUCKET")
+	cfg.Storage.UsePathStyle = parseBoolEnv("S3_USE_PATH_STYLE", true, &errs)
 	presignedTTLSec := parseIntEnv("STORAGE_PRESIGNED_TTL_SECONDS", 300, &errs)
 	cfg.Storage.PresignedTTL = time.Duration(presignedTTLSec) * time.Second
 
@@ -183,8 +177,8 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.Providers.PushProvider = strings.ToLower(getEnvDefault("PUSH_PROVIDER", "mock"))
 	cfg.Providers.FCMCredentialsJSON = strings.TrimSpace(os.Getenv("FCM_CREDENTIALS_JSON"))
 
-	// Scheduler
-	cfg.Scheduler.Enabled = parseBoolEnv("SCHEDULER_ENABLED", true, &errs)
+	// Scheduler (disabled by default in dev to preserve Neon scale-to-zero)
+	cfg.Scheduler.Enabled = parseBoolEnv("SCHEDULER_ENABLED", false, &errs)
 	holdPollSec := parseIntEnv("SCHEDULER_HOLD_POLL_SECONDS", 5, &errs)
 	creditsPollSec := parseIntEnv("SCHEDULER_CREDITS_POLL_SECONDS", 60, &errs)
 	ratingsPollSec := parseIntEnv("SCHEDULER_RATINGS_POLL_SECONDS", 60, &errs)
@@ -215,36 +209,19 @@ func validateConfig(cfg *Config, errs *[]error) {
 		*errs = append(*errs, fmt.Errorf("APP_TIMEZONE %q is invalid: %w", cfg.App.Timezone, err))
 	}
 
-	// Database validation and URL synthesis.
+	// Database validation (centralized Neon DATABASE_URL required).
 	if cfg.DB.DatabaseURL == "" {
-		if cfg.DB.Host == "" {
-			cfg.DB.Host = "localhost"
-		}
-		if cfg.DB.Port < 1 || cfg.DB.Port > 65535 {
-			*errs = append(*errs, fmt.Errorf("POSTGRES_PORT %d must be between 1 and 65535", cfg.DB.Port))
-		}
-		if cfg.DB.Name == "" || cfg.DB.User == "" {
-			*errs = append(*errs, errors.New("DATABASE_URL or POSTGRES_DB and POSTGRES_USER must be configured"))
-		} else {
-			var userInfo *url.Userinfo
-			if cfg.DB.Password != "" {
-				userInfo = url.UserPassword(cfg.DB.User, cfg.DB.Password)
-			} else {
-				userInfo = url.User(cfg.DB.User)
-			}
-			u := &url.URL{
-				Scheme:   "postgres",
-				User:     userInfo,
-				Host:     fmt.Sprintf("%s:%d", cfg.DB.Host, cfg.DB.Port),
-				Path:     "/" + cfg.DB.Name,
-				RawQuery: "sslmode=disable",
-			}
-			cfg.DB.DatabaseURL = u.String()
-		}
+		*errs = append(*errs, errors.New("DATABASE_URL must be configured"))
 	} else {
 		parsed, err := url.Parse(cfg.DB.DatabaseURL)
 		if err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") || parsed.Host == "" {
 			*errs = append(*errs, errors.New("DATABASE_URL must be a valid postgres:// or postgresql:// URL"))
+		}
+	}
+	if cfg.DB.DirectDatabaseURL != "" {
+		parsed, err := url.Parse(cfg.DB.DirectDatabaseURL)
+		if err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") || parsed.Host == "" {
+			*errs = append(*errs, errors.New("DATABASE_URL_DIRECT must be a valid postgres:// or postgresql:// URL"))
 		}
 	}
 
@@ -266,9 +243,9 @@ func validateConfig(cfg *Config, errs *[]error) {
 		*errs = append(*errs, errors.New("JWT_REFRESH_TTL_DAYS must be positive"))
 	}
 
-	// Storage.
-	if !isOneOf(cfg.Storage.Provider, "minio", "s3") {
-		*errs = append(*errs, fmt.Errorf("STORAGE_PROVIDER %q must be minio or s3", cfg.Storage.Provider))
+	// Storage (Neon S3 only).
+	if !isOneOf(cfg.Storage.Provider, "s3") {
+		*errs = append(*errs, fmt.Errorf("STORAGE_PROVIDER %q must be s3", cfg.Storage.Provider))
 	}
 	if cfg.Storage.PresignedTTL <= 0 {
 		*errs = append(*errs, errors.New("STORAGE_PRESIGNED_TTL_SECONDS must be positive"))
@@ -326,6 +303,24 @@ func getEnvDefault(key, def string) string {
 		return def
 	}
 	return strings.TrimSpace(val)
+}
+
+func getFirstEnvDefault(def string, keys ...string) string {
+	for _, key := range keys {
+		if val, ok := os.LookupEnv(key); ok && strings.TrimSpace(val) != "" {
+			return strings.TrimSpace(val)
+		}
+	}
+	return def
+}
+
+func getFirstEnvRaw(keys ...string) string {
+	for _, key := range keys {
+		if val, ok := os.LookupEnv(key); ok && val != "" {
+			return val
+		}
+	}
+	return ""
 }
 
 func parseIntEnv(key string, def int, errs *[]error) int {

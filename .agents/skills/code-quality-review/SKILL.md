@@ -24,8 +24,9 @@ Ejecuta esta auditoria sobre `git diff` antes de confirmar un commit o abrir un 
    - Confirma que cualquier vista nueva/modificada usa `OneRouteTheme`, colores de `core/theme/Color.kt`, tipografia de `Type.kt`, `Scaffold(containerColor = CanvasBackground)` y componentes existentes en `core/components/` (con `Icons.Rounded.*` en lugar de emojis).
    - Verifica que ningun archivo en `res/drawable/` o `res/mipmap*/` tenga mayusculas.
 
-4. **Seguridad y robustez en Go (`backend/`):**
-   - Verifica propagacion de `ctx`, SQL 100% parametrizado (`$1, $2`), transacciones `db.WithTx` + `SELECT ... FOR UPDATE` en lecturas-escrituras criticas, `ON CONFLICT (client_event_id)` en ingesta offline y respuestas via `shared/httpx` (`WriteError`).
+4. **Seguridad, Neon + Go y robustez en `backend/`:**
+   - Verifica propagacion de `ctx`, driver `pgx/v5/pgxpool` (nunca `lib/pq`), SQL 100% parametrizado (`$1, $2`), transacciones `db.WithTx` + `SELECT ... FOR UPDATE` en lecturas-escrituras criticas, `ON CONFLICT (client_event_id)` en ingesta offline y respuestas via `shared/httpx` (`WriteError`).
+   - Confirma cero supuestos de Postgres/MinIO local, cero artefactos Node.js en `backend/`, cero secretos impresos y cero ejecuciones de `sops -d` a stdout o lectura de llaves `keys.txt`.
 
 5. **Validacion final en verde:**
    - Ejecuta las pruebas y builds aplicables despues del ultimo cambio (`./gradlew testDebugUnitTest assembleDebug --no-daemon` en `android/` y/o `go build ./... && go test -race ./...` en `backend/`).

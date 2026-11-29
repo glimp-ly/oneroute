@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -14,20 +15,32 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/realtime"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/scheduler"
 )
 
-func testDatabaseURL() string {
+func testDatabaseURL(t *testing.T) string {
+	t.Helper()
 	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
 		return v
 	}
 	if v := os.Getenv("DATABASE_URL"); v != "" {
 		return v
 	}
-	return "postgres://rutacompartida:rutacompartida_dev_pass@127.0.0.1:5432/rutacompartida?sslmode=disable"
+	if err := godotenv.Load(filepath.Join("..", "..", "..", ".env")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("load backend/.env: %v", err)
+	}
+	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
+		return v
+	}
+	if v := os.Getenv("DATABASE_URL"); v != "" {
+		return v
+	}
+	t.Fatal("DATABASE_URL or TEST_DATABASE_URL must be set (run via: cd backend && make test-integration)")
+	return ""
 }
 
 type integrationFixture struct {
@@ -57,7 +70,7 @@ type integrationFixture struct {
 func setupIntegrationFixture(t *testing.T, ctx context.Context) *integrationFixture {
 	t.Helper()
 
-	pool, err := db.NewPool(ctx, testDatabaseURL(), "America/Lima")
+	pool, err := db.NewPool(ctx, testDatabaseURL(t), "America/Lima")
 	if err != nil {
 		t.Fatalf("db.NewPool failed: %v", err)
 	}

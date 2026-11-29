@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -32,21 +31,33 @@ func (s *stubTx) Rollback(_ context.Context) error {
 
 func TestBuildPoolConfig(t *testing.T) {
 	t.Run("valid url and default timezone", func(t *testing.T) {
-		cfg, err := db.BuildPoolConfig("postgres://user:pass@localhost:5432/db?sslmode=disable", "")
+		cfg, err := db.BuildPoolConfig("postgresql://neondb_owner:secret@ep-test-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if cfg.MaxConns != 25 {
-			t.Errorf("MaxConns = %d, want 25", cfg.MaxConns)
+		if cfg.MaxConns != db.DefaultMaxConns {
+			t.Errorf("MaxConns = %d, want %d", cfg.MaxConns, db.DefaultMaxConns)
 		}
-		if cfg.MinConns != 5 {
-			t.Errorf("MinConns = %d, want 5", cfg.MinConns)
+		if cfg.MinConns != db.DefaultMinConns {
+			t.Errorf("MinConns = %d, want %d", cfg.MinConns, db.DefaultMinConns)
 		}
-		if cfg.MaxConnLifetime != 30*time.Minute {
-			t.Errorf("MaxConnLifetime = %v, want 30m", cfg.MaxConnLifetime)
+		if cfg.MaxConnIdleTime != db.DefaultMaxConnIdleTime {
+			t.Errorf("MaxConnIdleTime = %v, want %v", cfg.MaxConnIdleTime, db.DefaultMaxConnIdleTime)
+		}
+		if cfg.MaxConnLifetime != db.DefaultMaxConnLifetime {
+			t.Errorf("MaxConnLifetime = %v, want %v", cfg.MaxConnLifetime, db.DefaultMaxConnLifetime)
+		}
+		if cfg.ConnConfig.ConnectTimeout != db.DefaultConnectTimeout {
+			t.Errorf("ConnectTimeout = %v, want %v", cfg.ConnConfig.ConnectTimeout, db.DefaultConnectTimeout)
 		}
 		if cfg.AfterConnect == nil {
 			t.Fatalf("expected AfterConnect hook to be configured")
+		}
+	})
+
+	t.Run("ping nil pool fails", func(t *testing.T) {
+		if err := db.Ping(context.Background(), nil); err == nil {
+			t.Fatalf("expected error for nil pool")
 		}
 	})
 
@@ -57,7 +68,7 @@ func TestBuildPoolConfig(t *testing.T) {
 	})
 
 	t.Run("invalid timezone fails", func(t *testing.T) {
-		if _, err := db.BuildPoolConfig("postgres://user:pass@localhost:5432/db", "Invalid/Zone"); err == nil {
+		if _, err := db.BuildPoolConfig("postgresql://neondb_owner:secret@ep-test-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require", "Invalid/Zone"); err == nil {
 			t.Fatalf("expected error for invalid timezone")
 		}
 	})

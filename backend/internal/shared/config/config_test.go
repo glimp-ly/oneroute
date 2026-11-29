@@ -12,7 +12,7 @@ import (
 func setBaseValidEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("APP_ENV", "development")
-	t.Setenv("DATABASE_URL", "postgres://rutacompartida:secret@localhost:5432/rutacompartida?sslmode=disable")
+	t.Setenv("DATABASE_URL", "postgresql://neondb_owner:secret@ep-test-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require")
 	t.Setenv("JWT_ACCESS_SECRET", "dev_access_secret_16+")
 	t.Setenv("JWT_REFRESH_SECRET", "dev_refresh_secret_16+")
 }
@@ -21,10 +21,11 @@ func clearAllConfigEnv(t *testing.T) {
 	t.Helper()
 	keys := []string{
 		"APP_ENV", "APP_PORT", "APP_BASE_URL", "APP_TIMEZONE", "CORS_ALLOWED_ORIGINS", "CLOUD_PUBLIC_API_URL",
-		"POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "DATABASE_URL",
+		"DATABASE_URL", "DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED",
 		"JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "JWT_ACCESS_TTL_MINUTES", "JWT_REFRESH_TTL_DAYS",
-		"STORAGE_PROVIDER", "STORAGE_ENDPOINT", "STORAGE_PUBLIC_URL", "STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY",
-		"STORAGE_BUCKET_PUBLIC", "STORAGE_BUCKET_PRIVATE", "STORAGE_USE_SSL", "STORAGE_PRESIGNED_TTL_SECONDS",
+		"STORAGE_PROVIDER", "STORAGE_PRESIGNED_TTL_SECONDS",
+		"S3_ENDPOINT", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_PUBLIC_BUCKET", "S3_PRIVATE_BUCKET", "S3_PUBLIC_URL", "S3_USE_PATH_STYLE",
+		"AWS_ENDPOINT_URL_S3", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
 		"ROUTING_PROVIDER", "OSRM_BASE_URL", "OSRM_LOCAL_URL", "OSRM_TIMEOUT_SECONDS",
 		"PAYMENT_PROVIDER", "PAYMENT_MOCK_DEFAULT_RESULT",
 		"IDENTITY_PROVIDER", "IDENTITY_MOCK_AUTO_APPROVE",
@@ -63,11 +64,8 @@ func TestLoadFromEnvExample(t *testing.T) {
 	if len(cfg.App.CORSAllowedOrigins) != 2 || cfg.App.CORSAllowedOrigins[0] != "http://localhost:3000" {
 		t.Errorf("App.CORSAllowedOrigins = %v, want [http://localhost:3000 http://localhost:8080]", cfg.App.CORSAllowedOrigins)
 	}
-	if cfg.DB.Host != "localhost" || cfg.DB.Port != 5432 || cfg.DB.Name != "rutacompartida" || cfg.DB.User != "rutacompartida" {
-		t.Errorf("unexpected DB fields: %+v", cfg.DB)
-	}
-	if cfg.DB.DatabaseURL == "" {
-		t.Errorf("DB.DatabaseURL should not be empty")
+	if cfg.DB.DatabaseURL == "" || cfg.DB.DirectDatabaseURL == "" {
+		t.Errorf("DB.DatabaseURL and DB.DirectDatabaseURL should not be empty")
 	}
 	if cfg.JWT.AccessTTL != 15*time.Minute {
 		t.Errorf("JWT.AccessTTL = %v, want 15m", cfg.JWT.AccessTTL)
@@ -75,8 +73,11 @@ func TestLoadFromEnvExample(t *testing.T) {
 	if cfg.JWT.RefreshTTL != 30*24*time.Hour {
 		t.Errorf("JWT.RefreshTTL = %v, want 720h", cfg.JWT.RefreshTTL)
 	}
-	if cfg.Storage.Provider != "minio" || cfg.Storage.UseSSL {
+	if cfg.Storage.Provider != "s3" || !cfg.Storage.UsePathStyle || cfg.Storage.Region != "us-east-1" {
 		t.Errorf("unexpected Storage fields: %+v", cfg.Storage)
+	}
+	if cfg.Storage.BucketPublic != "public-media" || cfg.Storage.BucketPrivate != "private-docs" {
+		t.Errorf("unexpected S3 bucket names: public=%q private=%q", cfg.Storage.BucketPublic, cfg.Storage.BucketPrivate)
 	}
 	if cfg.Storage.PresignedTTL != 300*time.Second {
 		t.Errorf("Storage.PresignedTTL = %v, want 300s", cfg.Storage.PresignedTTL)
@@ -96,7 +97,7 @@ func TestLoadFromEnvExample(t *testing.T) {
 	if cfg.Providers.PushProvider != "mock" {
 		t.Errorf("Providers.PushProvider = %q, want mock", cfg.Providers.PushProvider)
 	}
-	if !cfg.Scheduler.Enabled || cfg.Scheduler.HoldPollInterval != 5*time.Second ||
+	if cfg.Scheduler.Enabled || cfg.Scheduler.HoldPollInterval != 5*time.Second ||
 		cfg.Scheduler.CreditsPollInterval != 60*time.Second ||
 		cfg.Scheduler.RatingsPollInterval != 60*time.Second ||
 		cfg.Scheduler.GPSRetentionPollInterval != 60*time.Minute {
@@ -119,32 +120,34 @@ func TestLoadIgnoresMissingDotEnvAndAppliesDefaults(t *testing.T) {
 	if cfg.App.Timezone != "America/Lima" {
 		t.Errorf("default App.Timezone = %q, want America/Lima", cfg.App.Timezone)
 	}
+	if cfg.Storage.Provider != "s3" {
+		t.Errorf("default Storage.Provider = %q, want s3", cfg.Storage.Provider)
+	}
 	if cfg.Routing.Provider != "osrm_public" {
 		t.Errorf("default Routing.Provider = %q, want osrm_public", cfg.Routing.Provider)
 	}
-	if cfg.Scheduler.Enabled != true {
-		t.Errorf("default Scheduler.Enabled = %v, want true", cfg.Scheduler.Enabled)
+	if cfg.Scheduler.Enabled != false {
+		t.Errorf("default Scheduler.Enabled = %v, want false", cfg.Scheduler.Enabled)
 	}
 }
 
-func TestLoadSynthesizesDatabaseURLFromPostgresVars(t *testing.T) {
+func TestLoadDirectDatabaseURLValidation(t *testing.T) {
 	clearAllConfigEnv(t)
-	t.Setenv("POSTGRES_HOST", "db.internal")
-	t.Setenv("POSTGRES_PORT", "5433")
-	t.Setenv("POSTGRES_DB", "oneroute")
-	t.Setenv("POSTGRES_USER", "appuser")
-	t.Setenv("POSTGRES_PASSWORD", "p@ss/word#1")
-	t.Setenv("JWT_ACCESS_SECRET", "access_secret_at_least_16_chars")
-	t.Setenv("JWT_REFRESH_SECRET", "refresh_secret_at_least_16_chars")
+	setBaseValidEnv(t)
+	direct := "postgresql://neondb_owner:secret@ep-test.us-east-1.aws.neon.tech/neondb?sslmode=require"
+	t.Setenv("DATABASE_URL_DIRECT", direct)
 
 	cfg, err := config.Load(filepath.Join(t.TempDir(), "missing.env"))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	if cfg.DB.DirectDatabaseURL != direct {
+		t.Errorf("DB.DirectDatabaseURL = %q, want %q", cfg.DB.DirectDatabaseURL, direct)
+	}
 
-	want := "postgres://appuser:p%40ss%2Fword%231@db.internal:5433/oneroute?sslmode=disable"
-	if cfg.DB.DatabaseURL != want {
-		t.Errorf("DB.DatabaseURL = %q, want %q", cfg.DB.DatabaseURL, want)
+	t.Setenv("DATABASE_URL_DIRECT", "mysql://user:pass@localhost:3306/db")
+	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.env")); err == nil {
+		t.Fatalf("expected invalid DATABASE_URL_DIRECT to fail")
 	}
 }
 
@@ -154,7 +157,7 @@ func TestLoadValidationErrors(t *testing.T) {
 		setup func(t *testing.T)
 	}{
 		{
-			name: "missing database url and postgres vars",
+			name: "missing database url",
 			setup: func(t *testing.T) {
 				t.Setenv("JWT_ACCESS_SECRET", "access_secret_16chars")
 				t.Setenv("JWT_REFRESH_SECRET", "refresh_secret_16chars")
@@ -263,17 +266,17 @@ func TestLoadValidationErrors(t *testing.T) {
 			},
 		},
 		{
-			name: "invalid STORAGE_PROVIDER",
+			name: "invalid STORAGE_PROVIDER rejects minio",
 			setup: func(t *testing.T) {
 				setBaseValidEnv(t)
-				t.Setenv("STORAGE_PROVIDER", "gcs")
+				t.Setenv("STORAGE_PROVIDER", "minio")
 			},
 		},
 		{
-			name: "invalid STORAGE_USE_SSL bool",
+			name: "invalid S3_USE_PATH_STYLE bool",
 			setup: func(t *testing.T) {
 				setBaseValidEnv(t)
-				t.Setenv("STORAGE_USE_SSL", "maybe")
+				t.Setenv("S3_USE_PATH_STYLE", "maybe")
 			},
 		},
 		{

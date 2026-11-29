@@ -13,10 +13,13 @@ import (
 )
 
 const (
-	DefaultMaxConns        int32         = 25
-	DefaultMinConns        int32         = 5
-	DefaultMaxConnLifetime time.Duration = 30 * time.Minute
-	DefaultTimezone        string        = "America/Lima"
+	DefaultMaxConns          int32         = 10
+	DefaultMinConns          int32         = 0
+	DefaultMaxConnIdleTime   time.Duration = 5 * time.Minute
+	DefaultMaxConnLifetime   time.Duration = 30 * time.Minute
+	DefaultHealthCheckPeriod time.Duration = 1 * time.Minute
+	DefaultConnectTimeout    time.Duration = 10 * time.Second
+	DefaultTimezone          string        = "America/Lima"
 )
 
 // DBTX abstracts query execution across *pgxpool.Pool and pgx.Tx.
@@ -52,7 +55,10 @@ func BuildPoolConfig(databaseURL, timezone string) (*pgxpool.Config, error) {
 
 	cfg.MaxConns = DefaultMaxConns
 	cfg.MinConns = DefaultMinConns
+	cfg.MaxConnIdleTime = DefaultMaxConnIdleTime
 	cfg.MaxConnLifetime = DefaultMaxConnLifetime
+	cfg.HealthCheckPeriod = DefaultHealthCheckPeriod
+	cfg.ConnConfig.ConnectTimeout = DefaultConnectTimeout
 
 	tzSQL := "SET TIME ZONE " + pgx.Identifier{tz}.Sanitize()
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
@@ -63,6 +69,17 @@ func BuildPoolConfig(databaseURL, timezone string) (*pgxpool.Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// Ping verifies database connectivity using pool.Ping.
+func Ping(ctx context.Context, pool *pgxpool.Pool) error {
+	if pool == nil {
+		return errors.New("db: pool must not be nil")
+	}
+	if err := pool.Ping(ctx); err != nil {
+		return fmt.Errorf("db: ping database: %w", err)
+	}
+	return nil
 }
 
 // NewPool creates a configured pgxpool.Pool and verifies connectivity with Ping.
@@ -77,9 +94,9 @@ func NewPool(ctx context.Context, databaseURL, timezone string) (*pgxpool.Pool, 
 		return nil, fmt.Errorf("db: create pool: %w", err)
 	}
 
-	if err := pool.Ping(ctx); err != nil {
+	if err := Ping(ctx, pool); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("db: ping database: %w", err)
+		return nil, err
 	}
 
 	return pool, nil

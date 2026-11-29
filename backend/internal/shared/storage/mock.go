@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	defaultMockPublicURL     = "http://localhost:9000"
-	defaultMockPublicBucket  = "rutacompartida-public"
-	defaultMockPrivateBucket = "rutacompartida-private"
+	defaultMockPublicURL     = "https://mock.storage.us-east-1.aws.neon.tech"
+	defaultMockPublicBucket  = "public-media"
+	defaultMockPrivateBucket = "private-docs"
 )
 
 var _ StorageProvider = (*MockStorage)(nil)

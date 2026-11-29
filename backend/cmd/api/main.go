@@ -229,14 +229,15 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 		return nil, fmt.Errorf("init db pool: %w", err)
 	}
 
-	store, err := storage.NewMinIOStorage(storage.MinIOConfig{
+	store, err := storage.NewS3Storage(ctx, storage.S3Config{
 		Endpoint:            cfg.Storage.Endpoint,
 		PublicURL:           cfg.Storage.PublicURL,
-		AccessKey:           cfg.Storage.AccessKey,
-		SecretKey:           cfg.Storage.SecretKey,
+		Region:              cfg.Storage.Region,
+		AccessKeyID:         cfg.Storage.AccessKey,
+		SecretAccessKey:     cfg.Storage.SecretKey,
 		PublicBucket:        cfg.Storage.BucketPublic,
 		PrivateBucket:       cfg.Storage.BucketPrivate,
-		UseSSL:              cfg.Storage.UseSSL,
+		UsePathStyle:        cfg.Storage.UsePathStyle,
 		DefaultPresignedTTL: cfg.Storage.PresignedTTL,
 	})
 	if err != nil {

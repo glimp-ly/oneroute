@@ -35,6 +35,6 @@ Sigue este procedimiento para implementar o modificar un endpoint dentro de `bac
    - Crea o actualiza `*_test.go` dentro del mismo modulo (incluyendo pruebas de concurrencia o idempotencia cuando aplique).
    - Ejecuta desde `backend/`:
      ```bash
-     go build ./... && go test ./...
+     make build && make test
      ```
-   - Si hay pruebas contra Docker Postgres: `go test -tags=integration ./...`.
+   - Si hay pruebas de integracion contra Neon `dev`: `make test-integration`.

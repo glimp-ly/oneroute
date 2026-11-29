@@ -7,7 +7,7 @@ description: >-
 
 # PostGIS Spatial Query Guide (OneRoute)
 
-Sigue estas reglas al escribir consultas espaciales para `routes_trips`, `search_bookings` o `active_trip_gps` sobre PostgreSQL 16 + PostGIS 3.4.
+Sigue estas reglas al escribir consultas espaciales para `routes_trips`, `search_bookings` o `active_trip_gps` sobre la BD centralizada **Neon PostgreSQL 18 + PostGIS**.
 
 ## Steps
 
@@ -35,9 +35,9 @@ Sigue estas reglas al escribir consultas espaciales para `routes_trips`, `search
      ```
    - Verifica siempre que `fraccion_recogida >= v.fraccion_avance_ruta` y `fraccion_destino > fraccion_recogida`.
 
-4. **Verificar sintaxis y plan de ejecucion en PostgreSQL real:**
-   - Prueba la consulta dentro de una transaccion sin mutar datos contra `rutacompartida_postgres`:
+4. **Verificar sintaxis y plan de ejecucion en Neon `dev`:**
+   - Prueba la consulta dentro de una transaccion sin mutar datos contra la rama `dev` de Neon usando `sops exec-env` (nunca `production` ni imprimir `DATABASE_URL`):
      ```bash
-     docker exec rutacompartida_postgres psql -U rutacompartida -d rutacompartida -v ON_ERROR_STOP=1 -c "BEGIN; EXPLAIN <TU_QUERY>; ROLLBACK;"
+     sops exec-env --input-type dotenv backend/.env.dev.enc 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "BEGIN; EXPLAIN <TU_QUERY>; ROLLBACK;"'
      ```
    - Confirma que los `CHECK` de `viaje_segmento`, `solicitud_reserva` y `reserva` y el trigger `trg_validar_capacidad_reserva` se cumplan.

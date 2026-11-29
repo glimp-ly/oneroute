@@ -129,7 +129,7 @@ func TestHealthz_Unhealthy(t *testing.T) {
 		},
 		{
 			name:        "storage check fails",
-			storageErr:  errors.New("minio unreachable"),
+			storageErr:  errors.New("s3 storage unreachable"),
 			wantPostGIS: "3.4",
 			wantStorage: "error",
 		},

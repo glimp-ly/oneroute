@@ -4,14 +4,17 @@ package auth_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/joho/godotenv"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
@@ -28,22 +31,33 @@ const (
 	seedReservaID    = "42000000-0000-0000-0000-000000000001"
 )
 
-func testDatabaseURL() string {
+func testDatabaseURL(t *testing.T) string {
+	t.Helper()
 	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
 		return v
 	}
 	if v := os.Getenv("DATABASE_URL"); v != "" {
 		return v
 	}
-	return "postgres://rutacompartida:rutacompartida_dev_pass@127.0.0.1:5432/rutacompartida?sslmode=disable"
+	if err := godotenv.Load(filepath.Join("..", "..", "..", ".env")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("load backend/.env: %v", err)
+	}
+	if v := os.Getenv("TEST_DATABASE_URL"); v != "" {
+		return v
+	}
+	if v := os.Getenv("DATABASE_URL"); v != "" {
+		return v
+	}
+	t.Fatal("DATABASE_URL or TEST_DATABASE_URL must be set (run via: cd backend && make test-integration)")
+	return ""
 }
 
 func withRolledBackTx(t *testing.T, fn func(ctx context.Context, tx pgx.Tx)) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	pool, err := db.NewPool(ctx, testDatabaseURL(), "America/Lima")
+	pool, err := db.NewPool(ctx, testDatabaseURL(t), "America/Lima")
 	if err != nil {
 		t.Fatalf("NewPool failed: %v", err)
 	}
