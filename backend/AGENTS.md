@@ -6,6 +6,8 @@ Consulta primero `AGENTS.md` en la raiz, `contexto_OR/01_ARQUITECTURA_Y_SHARED.m
 
 Antes de escribir o modificar codigo Go o SQL en `backend/`, **si no se indica explicitamente cual de los 6 modulos (o `internal/shared/`) esta desarrollando el integrante, pregunta primero antes de avanzar**.
 
+**Sincronizacion obligatoria con Android por defecto:** salvo que el usuario indique explicitamente **"solo backend"** (o el cambio sea exclusivamente infraestructura interna en `internal/shared/` sin impacto en contratos), al implementar o modificar endpoints en `backend/internal/modules/<modulo>/` debes implementar tambien su consumo correspondiente en `android/` siguiendo `.agents/skills/fullstack-feature-sync/SKILL.md` y `android/AGENTS.md`.
+
 ## 2. Reglas de seguridad, cero emojis y cero Node.js
 
 - **Nunca uses emojis** en codigo Go, comentarios, logs estructurados (`slog`), mensajes de error HTTP, scripts SQL ni archivos de prueba.

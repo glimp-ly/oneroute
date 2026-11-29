@@ -38,3 +38,6 @@ Sigue este procedimiento para implementar o modificar un endpoint dentro de `bac
      make build && make test
      ```
    - Si hay pruebas de integracion contra Neon `dev`: `make test-integration`.
+
+6. **Sincronizar consumo en Android (`fullstack-feature-sync`):**
+   - Salvo que el usuario haya pedido explicitamente **"solo backend"**, aplica [fullstack-feature-sync](../fullstack-feature-sync/SKILL.md) y [android-screen](../android-screen/SKILL.md) para conectar el endpoint nuevo o modificado desde `android/` (modelos `snake_case`, cliente HTTP/WS, manejo de errores, estado y pantalla Compose) y valida con `cd android && ./gradlew testDebugUnitTest assembleDebug --no-daemon`.

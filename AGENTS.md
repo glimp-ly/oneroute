@@ -77,6 +77,7 @@ Antes de crear archivos, editar codigo o proponer una implementacion concreta, v
 
 ## 6. Localizacion (Peru), UI Android y flujo de desarrollo
 
+- **Sincronizacion Backend <-> Frontend por defecto (`fullstack-feature-sync`):** cuando implementes o modifiques una funcionalidad o endpoint en `backend/internal/modules/<modulo>/`, implementa tambien en la misma tarea su consumo correspondiente en `android/` (modelos/DTOs `snake_case`, cliente HTTP/WS y repositorio, estado en `AppViewModel`/`AppState` y pantalla Compose respetando `android/AGENTS.md`), **a menos que el usuario indique explicitamente "solo backend" o "solo frontend"** (o se trate de infraestructura interna en `backend/internal/shared/` sin cambios de contrato).
 - **Moneda oficial:** siempre Soles peruanos (`S/` y `PEN`). Prohibido usar `$` como moneda, `MXN`, `pesos`, `CLABE`, `SPEI`, `CFDI` o `INE`.
 - **Terminos locales:** `DNI`, `CCI`, `Yape`, `Plin`, comprobante electronico y zona horaria `America/Lima`.
 - **Consistencia visual en Android:** toda pantalla o componente nuevo en `android/` debe respetar el estilo, paleta (`core/theme/Color.kt`), tipografia (`Type.kt`), tema (`OneRouteTheme`) y componentes existentes en `core/components/` (ver `android/AGENTS.md`).
@@ -92,6 +93,7 @@ Antes de crear archivos, editar codigo o proponer una implementacion concreta, v
 - `tdd-bdd-workflow`: desarrollar funcionalidades y correcciones con escenarios BDD (Dado-Cuando-Entonces) y ciclo TDD (Rojo-Verde-Refactorizar).
 - `build-tests`: construir y ejecutar pruebas unitarias, de integracion, concurrencia en Go y JUnit en Android.
 - `backend-module-endpoint`: crear/actualizar endpoints Go por modulo respetando las 4 capas y contratos.
+- `fullstack-feature-sync`: sincronizar por defecto cada funcionalidad/endpoint de `backend/` con su consumo real en `android/` (DTOs, red, estado y Compose), salvo que se pida explicitamente solo backend o solo frontend.
 - `postgis-query`: escribir y validar consultas PostGIS (`SRID=4326`, orden `lng lat`, indices GIST).
 - `android-screen`: crear/actualizar pantallas Compose manteniendo el sistema visual actual, rutas y estado en `android/`.
 - `code-quality-review`: auditar limites de modulo, seguridad, cero emojis, localizacion PEN, estilo visual y pruebas antes de commit/PR.
