@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/glimp-ly/oneroute/backend/internal/modules/messaging_safety_support"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
@@ -89,14 +90,12 @@ func NewRouter(deps AppDependencies) http.Handler {
 		api.Group(func(rest chi.Router) {
 			rest.Use(httpx.Timeout(defaultRESTTimeout))
 
-			// Module mount hooks (each module owns its routes.go and wires here with coordination):
-			// - auth_identity: authIdentityHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - routes_trips: routesTripsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - search_bookings: searchBookingsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - messaging_safety_support: messagingSupportHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			_ = rest
+			if deps.Pool != nil && deps.AuthMiddleware != nil {
+				msgRepo := messagingsafetysupport.NewRepository(deps.Pool)
+				msgSvc := messagingsafetysupport.NewService(msgRepo, nil, deps.Hub, deps.PushProvider, logger)
+				msgHandler := messagingsafetysupport.NewHandler(msgSvc)
+				messagingsafetysupport.RegisterRoutes(rest, msgHandler, deps.AuthMiddleware)
+			}
 		})
 	})
 
