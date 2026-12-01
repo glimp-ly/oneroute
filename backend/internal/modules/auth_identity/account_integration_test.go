@@ -1,0 +1,217 @@
+//go:build integration
+
+package authidentity
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type recordOTP struct{ code string }
+
+func (p *recordOTP) SendOTP(_ context.Context, msg providers.OTPMessage) error {
+	p.code = msg.Code
+	return nil
+}
+
+type walletSpy struct {
+	contracts.WalletPort
+	calls int
+}
+
+func (w *walletSpy) EnsureUserWallets(ctx context.Context, tx pgx.Tx, user uuid.UUID) error {
+	var assigned bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM usuario_rol WHERE usuario_id=$1 AND activo)", user).Scan(&assigned)
+	if err == nil && assigned {
+		w.calls++
+	}
+	return err
+}
+
+// Dado un usuario nuevo, cuando dos clientes rotan el mismo refresh,
+// entonces solo una operacion obtiene nuevas credenciales.
+func TestAccountLifecycleIntegration(t *testing.T) {
+	if os.Getenv("APP_ENV") != "development" || os.Getenv("DATABASE_URL") == "" {
+		t.Skip("requiere el entorno dev cargado por SOPS")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	pool, err := db.NewPool(ctx, os.Getenv("DATABASE_URL"), "America/Lima")
+	if err != nil {
+		t.Fatal("No se pudo abrir Neon dev.")
+	}
+	t.Cleanup(pool.Close)
+	mgr, err := auth.NewManager(uuid.NewString(), uuid.NewString(), 15*time.Minute, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otp := &recordOTP{}
+	wallet := &walletSpy{}
+	store, err := storage.NewS3Storage(ctx, storage.S3Config{Endpoint: "https://storage.example.invalid", PublicURL: "https://media.example.invalid", Region: "us-east-1", AccessKeyID: "test", SecretAccessKey: uuid.NewString(), PublicBucket: "public-media", PrivateBucket: "private-docs", UsePathStyle: true})
+	if err != nil {
+		t.Fatal("No se pudo inicializar el firmante de prueba.")
+	}
+	service := NewService(NewRepository(pool), mgr, Dependencies{OTP: otp, Wallet: wallet, Identity: providers.NewMockIdentityProvider(false), Storage: store, OTPTTL: 10 * time.Minute})
+	router := chi.NewRouter()
+	NewHandler(service).RegisterRoutes(router, auth.NewMiddleware(mgr, pool))
+	request := func(method, path, token string, data any) (int, json.RawMessage) {
+		body, _ := json.Marshal(data)
+		r := httptest.NewRequest(method, path, bytes.NewReader(body)).WithContext(ctx)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		var env struct{ Data json.RawMessage }
+		if json.Unmarshal(w.Body.Bytes(), &env) != nil {
+			t.Error("Envelope invalido.")
+		}
+		return w.Code, env.Data
+	}
+	must := func(method, path, token string, data any) json.RawMessage {
+		t.Helper()
+		status, output := request(method, path, token, data)
+		if status != 200 {
+			t.Fatalf("%s %s: HTTP %d", method, path, status)
+		}
+		return output
+	}
+	email := uuid.NewString() + "@example.invalid"
+	t.Cleanup(func() {
+		c, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := db.WithTx(c, pool, func(tx pgx.Tx) error {
+			for _, q := range []string{
+				"DELETE FROM documento_conductor WHERE perfil_conductor_id IN (SELECT p.id FROM perfil_conductor p JOIN usuario u ON u.id=p.usuario_id WHERE u.correo=$1)",
+				"DELETE FROM solicitud_conductor WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
+				"DELETE FROM vehiculo WHERE perfil_conductor_id IN (SELECT p.id FROM perfil_conductor p JOIN usuario u ON u.id=p.usuario_id WHERE u.correo=$1)",
+				"DELETE FROM perfil_conductor WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
+				"DELETE FROM documento_privado WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
+				"DELETE FROM verificacion_identidad WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
+				"DELETE FROM consentimiento_usuario WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
+				"DELETE FROM usuario WHERE correo=$1",
+			} {
+				if _, err := tx.Exec(c, q, email); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Error("No se pudo limpiar la cuenta de prueba.")
+		}
+	})
+	password := uuid.NewString()
+	must("POST", "/auth/register", "", registration{Correo: email, Nombres: "Prueba", Apellidos: "Integracion", Password: password, Consentimientos: []consent{{"privacidad", "1", true}}})
+	if wallet.calls != 1 || len(otp.code) != 6 {
+		t.Fatal("Fallo la provision de billetera u OTP.")
+	}
+	verify := verifyRequest{otpRequest: otpRequest{"verificar_correo", email}, Codigo: otp.code}
+	must("POST", "/auth/otp/verify", "", verify)
+	if status, _ := request("POST", "/auth/otp/verify", "", verify); status != 401 {
+		t.Fatal("Se reutilizo un OTP.")
+	}
+	var session sessionTokens
+	if err := json.Unmarshal(must("POST", "/auth/login", "", map[string]string{"correo": email, "password": password}), &session); err != nil || session.AccessToken == "" || session.RefreshToken == "" {
+		t.Fatal("Credenciales incompletas.")
+	}
+	var me struct {
+		Verified bool `json:"correo_verificado"`
+	}
+	if json.Unmarshal(must("GET", "/me", session.AccessToken, nil), &me) != nil || !me.Verified {
+		t.Fatal("El correo sigue sin verificar.")
+	}
+	must("POST", "/me/device", session.AccessToken, Device{Identificador: "test", Plataforma: "android"})
+	var userID uuid.UUID
+	if err := pool.QueryRow(ctx, "SELECT id FROM usuario WHERE correo=$1", email).Scan(&userID); err != nil {
+		t.Fatal("Cuenta de prueba ausente.")
+	}
+	token := session.AccessToken
+	must("PATCH", "/me", token, map[string]string{"nombres": "Prueba modificada"})
+	var contact contactID
+	if json.Unmarshal(must("POST", "/me/emergency-contacts", token, map[string]any{"nombre": "Contacto", "telefono": "999999999", "es_principal": true}), &contact) != nil || contact.ID == uuid.Nil {
+		t.Fatal("Contacto sin identificador.")
+	}
+	must("PATCH", "/me/emergency-contacts", token, map[string]any{"id": contact.ID, "parentesco": "Familiar"})
+	var contacts []contracts.EmergencyContactDTO
+	if json.Unmarshal(must("GET", "/me/emergency-contacts", token, nil), &contacts) != nil || len(contacts) != 1 || !contacts[0].EsPrincipal {
+		t.Fatal("Lista de contactos incorrecta.")
+	}
+	must("DELETE", "/me/emergency-contacts", token, contact)
+	if status, _ := request("POST", "/driver/apply", token, nil); status != 403 {
+		t.Fatal("Postulacion permitida sin DNI.")
+	}
+	doc := func(kind string) document { return document{kind, upload{"image/png", 1024}} }
+	var verification applicationResult
+	dni := fmt.Sprintf("%08d", 1+binary.BigEndian.Uint32(userID[:4])%99999999)
+	if json.Unmarshal(must("POST", "/identity/verification", token, identityRequest{dni, "DNI", []document{doc("dni")}}), &verification) != nil || verification.Estado != "en_revision" {
+		t.Fatal("Revision de DNI incorrecta.")
+	}
+	must("GET", "/identity/verification", token, nil)
+	reviewPath := "/admin/identity/" + verification.ID.String() + "/review"
+	if status, _ := request("POST", reviewPath, token, decision{Estado: "aprobado"}); status != 403 {
+		t.Fatal("Revision permitida sin rol.")
+	}
+	if err := db.WithTx(ctx, pool, func(tx pgx.Tx) error { return assignRole(ctx, tx, userID, "moderador") }); err != nil {
+		t.Fatal("No se pudo asignar rol a la cuenta de prueba.")
+	}
+	must("POST", reviewPath, token, decision{Estado: "aprobado"})
+	var driver applicationResult
+	application := driverRequest{vehicle{Placa: "T" + userID.String()[:8], Marca: "Prueba", Modelo: "Test", Capacidad: 3}, []document{doc("licencia"), doc("soat"), doc("tarjeta_propiedad")}}
+	if json.Unmarshal(must("POST", "/driver/apply", token, application), &driver) != nil || len(driver.Documentos) != 3 {
+		t.Fatal("Solicitud de conductor incompleta.")
+	}
+	must("POST", "/admin/driver/"+driver.ID.String()+"/review", token, driverDecision{Estado: "aprobado"})
+	var profile struct {
+		Estado     string
+		Documentos []docStatus
+	}
+	if json.Unmarshal(must("GET", "/driver/status", token, nil), &profile) != nil || profile.Estado != "aprobado" || len(profile.Documentos) != 3 || wallet.calls != 2 {
+		t.Fatal("Habilitacion incompleta.")
+	}
+	var wg sync.WaitGroup
+	statuses := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, _ := request("POST", "/auth/refresh", "", refreshRequest{session.RefreshToken})
+			statuses <- status
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	counts := map[int]int{}
+	for status := range statuses {
+		counts[status]++
+	}
+	if counts[200] != 1 || counts[401] != 1 {
+		t.Fatalf("Resultados de rotacion: %v", counts)
+	}
+	must("POST", "/auth/logout", session.AccessToken, nil)
+	if status, _ := request("GET", "/me", session.AccessToken, nil); status != 401 {
+		t.Fatal("La sesion sigue activa.")
+	}
+	must("POST", "/auth/otp/send", "", otpRequest{"recuperar_password", email})
+	must("POST", "/auth/otp/verify", "", verifyRequest{otpRequest: otpRequest{"recuperar_password", email}, Codigo: otp.code, Password: uuid.NewString()})
+	if status, _ := request("POST", "/auth/login", "", map[string]string{"correo": email, "password": password}); status != 401 {
+		t.Fatal("Password anterior aun valido.")
+	}
+
+}
