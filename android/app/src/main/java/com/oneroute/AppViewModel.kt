@@ -11,6 +11,9 @@ import com.oneroute.core.network.SharedPreferencesTokenStore
 import com.oneroute.data.remote.auth.AuthApi
 import com.oneroute.data.remote.auth.AuthRepository
 import com.oneroute.data.remote.auth.AuthSessionController
+import com.oneroute.data.remote.routes.RoutesApi
+import com.oneroute.data.remote.routes.RoutesController
+import com.oneroute.data.remote.routes.RoutesRepository
 import com.oneroute.data.remote.bookings.BookingsApi
 import com.oneroute.data.remote.bookings.BookingsController
 import com.oneroute.data.remote.bookings.BookingsRepository
@@ -45,6 +48,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         scope = viewModelScope
     )
 
+    // Modulo 2 (routes_trips)
+    val routesController = RoutesController(
+        state = state,
+        repository = RoutesRepository(
+            api = networkModule.createService<RoutesApi>(),
+            gson = networkModule.gson
+        ),
+        scope = viewModelScope
+    )
+
+    // Modulo 3 (search_bookings)
     val bookingsRepository = BookingsRepository(
         api = networkModule.createService<BookingsApi>(),
         gson = networkModule.gson

@@ -53,8 +53,7 @@ func viajePublicado(t *testing.T, svc *Service, pool *pgxpool.Pool, conductorID 
 
 func TestTripPortEntregaLaFotoDelViaje(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	svc := NewService(NewRepository(pool), Dependencies{Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: true}})
 	viaje := viajePublicado(t, svc, pool, conductorID)
@@ -119,8 +118,7 @@ func TestTripPortRechazaViajeInexistente(t *testing.T) {
 
 func TestTripPortAgregaParadaOperativa(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	svc := NewService(NewRepository(pool), Dependencies{Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: true}})
 	viaje := viajePublicado(t, svc, pool, conductorID)
@@ -200,8 +198,7 @@ func TestTripPortRechazaParadaInvalida(t *testing.T) {
 
 func TestCancelTripCancelaViajeYDelegaLasReservas(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	booking := &stubBooking{canceladas: []contracts.CancelledBookingInfo{
 		{ReservaID: uuid.New(), PasajeroID: uuid.New(), PrecioTotal: 16.00, WasPaidDigital: true},
@@ -258,8 +255,7 @@ func TestCancelTripCancelaViajeYDelegaLasReservas(t *testing.T) {
 
 func TestCancelTripRevierteTodoSiFallaElModuloDeReservas(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	booking := &stubBooking{err: errors.New("search_bookings no disponible")}
 	svc := NewService(NewRepository(pool), Dependencies{

@@ -15,9 +15,6 @@ import (
 	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 )
 
-// conductorSeedID es el conductor aprobado que trae seed_dev.sql.
-const conductorSeedID = "10000000-0000-0000-0000-000000000002"
-
 // newTestPool abre un pool contra la base indicada en DATABASE_URL.
 // En local apunta a PostgreSQL con PostGIS; en CI apunta a la rama dev de Neon.
 func newTestPool(t *testing.T) *pgxpool.Pool {
@@ -53,7 +50,7 @@ func cleanupRoute(t *testing.T, pool *pgxpool.Pool, rutaID string) {
 
 func TestCreateRoutePersisteRutaYPuntosConFracciones(t *testing.T) {
 	pool := newTestPool(t)
-	creatorID := uuid.MustParse(conductorSeedID)
+	creatorID := nuevoConductorDePrueba(t, pool).ID
 
 	// Se usa el proveedor mock para no depender de la red en esta prueba:
 	// lo que se valida aqui es la persistencia y el calculo de PostGIS.
@@ -125,7 +122,7 @@ func TestCreateRoutePersisteRutaYPuntosConFracciones(t *testing.T) {
 
 func TestListMyRoutesDevuelveLaRutaCreadaConMeta(t *testing.T) {
 	pool := newTestPool(t)
-	creatorID := uuid.MustParse(conductorSeedID)
+	creatorID := nuevoConductorDePrueba(t, pool).ID
 	svc := NewService(NewRepository(pool), Dependencies{Routing: geo.NewMockRoutingProvider()})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

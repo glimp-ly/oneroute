@@ -17,9 +17,6 @@ import (
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 )
 
-// vehiculoSeedID es el vehiculo aprobado ABC-782 del conductor de seed_dev.sql.
-const placaSeed = "ABC-782"
-
 // stubWallet simula el puerto de payments_wallets mientras ese modulo no existe.
 type stubWallet struct {
 	suficiente bool
@@ -41,58 +38,13 @@ func vehiculoAprobadoID(t *testing.T, pool *pgxpool.Pool, conductorID uuid.UUID)
         SELECT v.id
         FROM vehiculo v
         JOIN perfil_conductor pc ON pc.id = v.perfil_conductor_id
-        WHERE pc.usuario_id = $1 AND v.estado = 'aprobado' AND v.placa = $2`,
-		conductorID, placaSeed).Scan(&id)
+        WHERE pc.usuario_id = $1 AND v.estado = 'aprobado'
+        LIMIT 1`,
+		conductorID).Scan(&id)
 	if err != nil {
 		t.Fatalf("no se encontro el vehiculo aprobado del conductor: %v", err)
 	}
 	return id
-}
-
-// liberarViajeActivo cancela los viajes activos del conductor para que el
-// indice uq_conductor_viaje_activo no bloquee la prueba, y los restaura al final.
-func liberarViajeActivo(t *testing.T, pool *pgxpool.Pool, conductorID uuid.UUID) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	rows, err := pool.Query(ctx,
-		`SELECT id, estado FROM viaje WHERE conductor_id = $1 AND estado IN ('publicado','en_curso')`,
-		conductorID)
-	if err != nil {
-		t.Fatalf("no se pudieron leer los viajes activos: %v", err)
-	}
-
-	type previo struct {
-		id     uuid.UUID
-		estado string
-	}
-	var previos []previo
-	for rows.Next() {
-		var p previo
-		if err := rows.Scan(&p.id, &p.estado); err != nil {
-			rows.Close()
-			t.Fatalf("no se pudo leer el viaje activo: %v", err)
-		}
-		previos = append(previos, p)
-	}
-	rows.Close()
-
-	for _, p := range previos {
-		if _, err := pool.Exec(ctx, `UPDATE viaje SET estado = 'completado' WHERE id = $1`, p.id); err != nil {
-			t.Fatalf("no se pudo liberar el viaje activo %s: %v", p.id, err)
-		}
-	}
-
-	t.Cleanup(func() {
-		ctxRestore, cancelRestore := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancelRestore()
-		for _, p := range previos {
-			if _, err := pool.Exec(ctxRestore, `UPDATE viaje SET estado = $2 WHERE id = $1`, p.id, p.estado); err != nil {
-				t.Logf("no se pudo restaurar el viaje %s a %s: %v", p.id, p.estado, err)
-			}
-		}
-	})
 }
 
 func cleanupTrip(t *testing.T, pool *pgxpool.Pool, viajeID string) {
@@ -140,8 +92,7 @@ func nuevoRequestDeViaje(rutaID, vehiculoID string) CreateTripRequest {
 
 func TestCreateTripPublicaConRutaOperativaYSegmentoInicial(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	svc := NewService(NewRepository(pool), Dependencies{Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: true}})
 	ruta := nuevaRutaDePrueba(t, svc, pool, conductorID)
@@ -217,8 +168,7 @@ func TestCreateTripPublicaConRutaOperativaYSegmentoInicial(t *testing.T) {
 
 func TestCreateTripRechazaSegundoViajeActivo(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	svc := NewService(NewRepository(pool), Dependencies{Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: true}})
 	ruta := nuevaRutaDePrueba(t, svc, pool, conductorID)
@@ -250,7 +200,7 @@ func TestCreateTripRechazaSegundoViajeActivo(t *testing.T) {
 
 func TestCreateTripRechazaSaldoDeComisionesInsuficiente(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	svc := NewService(NewRepository(pool), Dependencies{Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: false}})
 	vehiculoID := vehiculoAprobadoID(t, pool, conductorID)

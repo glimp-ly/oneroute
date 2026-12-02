@@ -64,7 +64,10 @@ data class ScheduledTrip(
     val trackingShareUrl: String? = null,
     val noShowMarked: Boolean = false,
     val acceptsNewBookings: Boolean = true,
-    val autoAccept: Boolean = false
+    val autoAccept: Boolean = false,
+    // Codigo corto del viaje en el backend (viaje.codigo). El id sigue siendo el
+    // UUID con el que se llama a la API; este campo es solo para mostrar.
+    val tripCode: String? = null
 )
 
 enum class HistoryStatus { COMPLETED, CANCELLED, AS_DRIVER }
@@ -88,21 +91,31 @@ data class HistoryTrip(
 )
 
 data class TripDraft(
-    val origin: String = "Miraflores (Parque Kennedy)",
-    val destination: String = "San Isidro (Centro Empresarial)",
+    val origin: String = "Chiclayo (Plaza de Armas)",
+    val destination: String = "Pimentel (Malecón)",
     val dateLabel: String = "Hoy",
     val time: String = "18:30",
     val seats: Int = 3,
-    val pricePerSeat: Int = 24,
+    val pricePerSeat: Int = 8,
     val luggage: String = "Medio (Mochila / Maletín)",
     val rules: Set<String> = setOf("No fumar", "Aire acondicionado"),
-    val pickupPoint: String = "Av. José Larco 123",
-    val pickupReference: String = "Frente al paradero del Parque Kennedy",
+    val pickupPoint: String = "Av. Balta y Elías Aguirre",
+    val pickupReference: String = "Frente a la Catedral de Chiclayo",
     val acceptsNewBookings: Boolean = true,
     val autoAccept: Boolean = false,
-    val distanceKm: Double = 14.8
+    val distanceKm: Double = 14.8,
+    // Coordenadas para el Modulo 2 (routes_trips): el backend calcula la ruta con
+    // OSRM a partir de ellas. Null significa que el punto aun no fue elegido.
+    val originLat: Double? = -6.7714,
+    val originLng: Double? = -79.8409,
+    val destinationLat: Double? = -6.8370,
+    val destinationLng: Double? = -79.9340,
+    val durationMin: Int? = null
 ) {
     val earnings: Int get() = seats * pricePerSeat
+
+    val hasRouteCoordinates: Boolean
+        get() = originLat != null && originLng != null && destinationLat != null && destinationLng != null
 }
 
 enum class RideRequestStatus(val label: String) {
