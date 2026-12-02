@@ -1,0 +1,20 @@
+# Configuracion de SOPS + age para secretos compartidos de desarrollo (solo dev).
+#
+# REGLAS CRITICAS:
+# 1. Este archivo cifra unicamente backend/.env.dev.enc (rama Neon dev y mocks locales).
+# 2. NUNCA guardar secretos de production en Git, ni siquiera cifrados con SOPS.
+# 3. Cada integrante debe generar su par de llaves con:
+#      age-keygen -o ~/.config/sops/age/keys.txt   (Linux/macOS)
+#    y entregar unicamente su llave publica (age1...) al lider para reemplazar
+#    los marcadores de abajo. Nunca compartir keys.txt ni AGE-SECRET-KEY-*.
+
+creation_rules:
+  - path_regex: ^(backend/)?\.env\.dev(\.enc)?$
+    key_groups:
+      - age:
+          - age1ak29ld6fta9sjcegttepaqkj2jg64y0zxd9fsgdm0g0rgy45xv2sd46v72
+          - age127rmhssugwjz3epfjzvw2nqs0394djtxrep6a0ytynvaxjlfcsyskrsef2
+          - age1a4qlq4zejppy6d2qwh7s0eywu9geg0vfzjlgg720ex0flnxzpa6q488dyk
+      #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_4 # Integrante 4 - active_trip_gps
+      #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_5 # Integrante 5 - payments_wallets
+      #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_6 # Integrante 6 - messaging_safety_support

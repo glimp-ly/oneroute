@@ -11,7 +11,7 @@ Antes de implementar una tarea en un módulo:
 2. Verificar qué **archivos puedes modificar**:
    - **Permitido libremente:** todo dentro de `backend/internal/modules/<tu_modulo>/`, tus tests `*_test.go` y las pantallas asignadas dentro de `android/app/src/main/java/.../feature/<tu_feature>/`.
    - **Con coordinación:** `backend/cmd/api/main.go`, `android/.../core/navigation/Route.kt` y `AppNavHost.kt`.
-   - **Prohibido editar directamente** sin PR aprobado por el líder: `backend/internal/shared/*`, `backend/*.sql`, `backend/docker-compose.yml`, `backend/.env.example` y módulos de otros integrantes.
+   - **Prohibido editar directamente** sin PR aprobado por el líder: `backend/internal/shared/*`, `backend/*.sql`, `backend/migrations/*`, `backend/docker-compose.yml`, `backend/.env.example`, `.sops.yaml`, `backend/.env.dev.enc` y módulos de otros integrantes.
 3. **Nunca escribir SQL `INSERT/UPDATE/DELETE` contra tablas de otro módulo.** Si falta un método en `shared/contracts`, pedirlo al líder o proponerlo en un PR separado hacia `shared/contracts`.
 
 ---
@@ -42,7 +42,7 @@ Antes de implementar una tarea en un módulo:
 
 ## 4. Pruebas mínimas obligatorias (Integración y Concurrencia)
 
-Antes de dar por cerrado un módulo, el repositorio debe contar con pruebas reales contra la BD PostgreSQL + PostGIS de Docker (`go test -tags=integration ./...`):
+Antes de dar por cerrado un módulo, el repositorio debe contar con pruebas reales contra la BD centralizada **Neon `dev`** (`cd backend && make test-integration` y `make test-neon`). Como `dev` es compartida por los 6 integrantes, toda prueba debe aislar sus datos usando transacciones con `ROLLBACK` o fixtures con UUID único eliminados en `t.Cleanup`:
 
 | Prueba crítica | Módulo(s) | Qué valida |
 |---|---|---|
@@ -66,12 +66,14 @@ En `android/app/build.gradle.kts`:
 
 ### 5.2 Checklist de despliegue en nube (a definir proveedor: Railway / Render / Fly.io / VPS)
 1. Configurar **`Root Directory = backend`** en el servicio cloud del backend (para no redesplegar por cambios en `android/`).
-2. Provisionar **PostgreSQL 16 con PostGIS habilitado** (`CREATE EXTENSION postgis; CREATE EXTENSION pgcrypto;`) y ejecutar `backend/db_rutaCompartida.sql` + `backend/seed_bd.sql` (y `backend/seed_dev.sql` solo si es ambiente de pruebas/staging).
-2. Provisionar bucket S3 compatible (Cloudflare R2, AWS S3 o MinIO gestionado) con 1 bucket público y 1 privado.
-3. Configurar variables de entorno de producción (`.env.example` como plantilla):
+2. Usar la rama **`production`** de **Neon PostgreSQL 18 con PostGIS** (nunca mezclar `dev` en `production`) aplicando migraciones `goose` con `DATABASE_URL_DIRECT` + `backend/seed_bd.sql` (nunca `seed_dev.sql` en producción).
+3. Usar los buckets de **Neon Object Storage** de `production`: `public-media` (público) y `private-docs` (privado con URLs firmadas).
+4. Configurar variables de entorno de producción directamente en el panel del hosting o *GitHub Actions Secrets* (`.env.example` como plantilla; **nunca** subir secretos de producción a Git ni a SOPS):
    - `APP_ENV=production`
+   - `DATABASE_URL` (pooled `-pooler`) y credenciales S3 de `production`
    - Secretos JWT fuertes (`openssl rand -hex 32`)
+   - `SCHEDULER_ENABLED=true`
    - `CORS_ALLOWED_ORIGINS` restringido
    - `ROUTING_PROVIDER=osrm_public` (para MVP; o instancia OSRM propia)
    - `CLOUD_PUBLIC_API_URL=https://...`
-4. Verificar endpoint de salud `GET /healthz` (que compruebe `SELECT PostGIS_Version()` en PostgreSQL y conectividad con Storage) y probar flujo completo con **2 teléfonos físicos** (1 conductor + 1 pasajero) en datos reales antes de la entrega final.
+5. Verificar endpoint de salud `GET /healthz` (que compruebe `SELECT PostGIS_Version()` en Neon y conectividad con Neon Object Storage) y probar flujo completo con **2 teléfonos físicos** (1 conductor + 1 pasajero) en datos reales antes de la entrega final.

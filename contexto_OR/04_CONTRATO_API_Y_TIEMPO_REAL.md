@@ -55,13 +55,13 @@ Todos los endpoints siguen el prefijo `/api/v1`, formato JSON `camelCase` o `sna
 | `POST` | `/routes/preview` | `Auth` | Calcula polilínea y distancia vía OSRM sin guardar. |
 | `POST` | `/routes` | `ApprovedDriver` | Crea `ruta` + `ruta_punto` con fracciones PostGIS. |
 | `GET` | `/routes/mine` | `ApprovedDriver` | Rutas frecuentes del conductor. |
-| `POST` | `/trips` | `ApprovedDriver` | Publica `viaje` (precio definido por conductor, valida comisiones y 1 viaje activo). |
+| `POST` | `/trips` | `ApprovedDriver` | Publica `viaje` (`por_asiento` exige `precio_asiento_completo > 0` y deriva `tarifa_km`; `por_km` exige `tarifa_km > 0` y deriva `precio_asiento_completo`; valida comisiones y 1 viaje activo). |
 | `GET` | `/trips/mine/driver` | `ApprovedDriver` | Viajes del conductor (activos/historial). |
 | `PATCH` | `/trips/{id}/accepting` | `ApprovedDriver` | Activa/pausa `acepta_reservas` y `aceptacion_automatica`. |
 | `POST` | `/trips/{id}/cancel` | `ApprovedDriver` | Cancela viaje completo y todas sus reservas con reembolso 100%. |
-| `GET` | `/trips/{id}/requests` | `ApprovedDriver` | Lista solicitudes pendientes del viaje (con `expira_at`). |
-| `POST` | `/requests/{id}/accept` | `ApprovedDriver` | Acepta solicitud manual → crea retención 60 s (`esperando_pasajero`). |
-| `POST` | `/requests/{id}/reject` | `ApprovedDriver` | Rechaza solicitud con motivo (consume intento). |
+| `GET` | `/trips/{id}/requests` | `ApprovedDriver` | Lista solicitudes pendientes del viaje (con `expira_at`, solo lectura). |
+| `POST` | `/requests/{id}/accept` | `ApprovedDriver` | Acepta solicitud manual vía `BookingPort.AcceptRequestAndCreateHold` → crea retención 60 s (`esperando_pasajero`). |
+| `POST` | `/requests/{id}/reject` | `ApprovedDriver` | Rechaza solicitud con motivo vía `BookingPort.RejectRequest` (consume intento). |
 
 ### Módulo 3: `search_bookings`
 | Método | Ruta | Auth / Guard | Propósito |

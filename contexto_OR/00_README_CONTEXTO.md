@@ -1,6 +1,6 @@
 # RutaCompartida / OneRoute — Contexto Técnico Maestro
 
-Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo `oneroute/` para el equipo de **6 integrantes** y para cualquier agente de IA que participe en el desarrollo del backend en **Go** (`backend/`), la base de datos **PostgreSQL 16 + PostGIS** (`backend/*.sql`) y la aplicación móvil en **Kotlin (`android/`)**.
+Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo `oneroute/` para el equipo de **6 integrantes** y para cualquier agente de IA que participe en el desarrollo del backend en **Go** (`backend/`), la base de datos centralizada en **Neon Serverless PostgreSQL 18 + PostGIS** (`backend/*.sql` y migraciones `goose`) y la aplicación móvil en **Kotlin (`android/`)**.
 
 > **Importante:** Antes de escribir código o abrir una rama, todo integrante o agente debe leer este documento, `01_ARQUITECTURA_Y_SHARED.md`, `03_MODULOS_Y_DIVISION_EQUIPO.md` (en especial su módulo asignado) y `06_GUIA_AGENTES_Y_PRUEBAS.md`.
 
@@ -12,7 +12,7 @@ Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo 
 |---|---|
 | [00_README_CONTEXTO.md](./00_README_CONTEXTO.md) | Visión general, stack definitivo, reglas de negocio y mapa del equipo. |
 | [01_ARQUITECTURA_Y_SHARED.md](./01_ARQUITECTURA_Y_SHARED.md) | Estructura Go modular, regla anti-conflictos, matriz de propiedad de las 73 tablas y especificación completa de `internal/shared/`. |
-| [02_DOCKER_BD_Y_ENTORNO.md](./02_DOCKER_BD_Y_ENTORNO.md) | Documentación técnica de `docker-compose.yml`, PostGIS, Mailpit, MinIO, OSRM, `seed_bd.sql`, `seed_dev.sql` y `.env.example`. |
+| [02_DOCKER_BD_Y_ENTORNO.md](./02_DOCKER_BD_Y_ENTORNO.md) | Entorno centralizado en Neon (`dev` Postgres + S3), gestión de secretos (`SOPS` + `age`), seeds, `.env.example` y Docker auxiliar (Mailpit/OSRM). |
 | [03_MODULOS_Y_DIVISION_EQUIPO.md](./03_MODULOS_Y_DIVISION_EQUIPO.md) | División exacta en **6 módulos independientes** (Líder + 5 compañeros), tablas propias, puertos, pantallas Android, mocks vs real y DoD. |
 | [04_CONTRATO_API_Y_TIEMPO_REAL.md](./04_CONTRATO_API_Y_TIEMPO_REAL.md) | Contrato REST (`/api/v1/...`), códigos de error de negocio, paginación, idempotencia y eventos WebSocket (`/ws`). |
 | [05_INTEGRACIONES_MOCK_Y_PRODUCCION.md](./05_INTEGRACIONES_MOCK_Y_PRODUCCION.md) | OSRM (ruteo/polilíneas), pasarela de pagos mock, verificación DNI + OTP mock (Mailpit/consola) y cómo reemplazarlos por servicios reales. |
@@ -25,19 +25,19 @@ Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo 
 | Capa | Tecnología | Notas clave |
 |---|---|---|
 | **App Móvil** | **Kotlin + Jetpack Compose (Material 3)** | Subproyecto en `android/` (`minSdk 29`, `compileSdk 37`, AGP `9.4.1`, Kotlin `2.2.10`). |
-| **Backend API & Realtime** | **Go 1.23+** (monolito modular) | Subproyecto en `backend/`: router `chi/v5`, driver `pgx/v5` (`pgxpool`), `golang-jwt/jwt/v5`, `gorilla/websocket`, `minio-go/v7`, `golang-migrate`. |
-| **Base de Datos** | **PostgreSQL 16 + PostGIS 3.4 + pgcrypto** | Esquema en `../backend/db_rutaCompartida.sql` (**73 tablas**, 17 índices `GIST`, 23 triggers, 16 funciones, 4 vistas) + `../backend/seed_bd.sql` + `../backend/seed_dev.sql`. |
+| **Backend API & Realtime** | **Go 1.23+** (monolito modular) | Subproyecto en `backend/`: router `chi/v5`, driver `pgx/v5` (`pgxpool`), `golang-jwt/jwt/v5`, `gorilla/websocket`, `aws-sdk-go-v2/service/s3`, `goose`. |
+| **Base de Datos** | **Neon Serverless PostgreSQL 18 + PostGIS + pgcrypto** | BD centralizada para todo el equipo en rama `dev` (esquema inicial en `../backend/db_rutaCompartida.sql`: **73 tablas**, 17 índices `GIST`, 23 triggers, 16 funciones, 4 vistas + `../backend/seed_bd.sql` + `../backend/seed_dev.sql`). Migraciones futuras con `goose`. |
 | **Ruteo y Polilíneas** | **OSRM** + PostGIS | OSRM público (`router.project-osrm.org`) para MVP sin fricción, con soporte plug-and-play para OSRM local en Docker (`--profile osrm-local`) y mock offline. |
-| **Almacenamiento** | **MinIO (S3-compatible)** | Bucket público (`rutacompartida-public`) y privado con URLs firmadas (`rutacompartida-private`). |
-| **Correos / OTP Dev** | **Mailpit (SMTP + UI Web)** | Captura OTPs en `http://localhost:8025` e imprime en consola en `APP_ENV=development`. |
-| **Despliegue / Pruebas Móvil** | **Docker Compose + Nube a definir** | Entorno local idéntico con Docker; despliegue en nube (Railway / Render / Fly.io / VPS) para probar con 2 teléfonos Android físicos. |
+| **Almacenamiento** | **Neon Object Storage (S3-compatible)** | Bucket público (`public-media`) y privado con URLs firmadas (`private-docs`), ambos centralizados por rama en Neon. |
+| **Correos / OTP Dev** | **Mailpit opcional + Logs Go** | En `APP_ENV=development` imprime los OTPs en consola (`slog`) y opcionalmente los envía a Mailpit (`docker compose up -d`, UI en `http://localhost:8025`). |
+| **Secretos & Despliegue** | **SOPS + `age` / Nube Go** | Secretos `dev` cifrados en `backend/.env.dev.enc`; despliegue Go en nube (Railway / Render / Fly.io / VPS) apuntando a Neon `production`. |
 
 ---
 
 ## 3. Reglas de negocio innegociables del dominio
 
 1. **Transporte compartido por tramos:** Un conductor publica un recorrido; los pasajeros reservan segmentos (`fraccion_recogida` → `fraccion_destino` entre `0.0` y `1.0`). Un asiento se reutiliza automáticamente en tramos posteriores que no se superpongan.
-2. **El conductor define el precio:** Al publicar el viaje, el conductor fija la tarifa (`tipo_tarifa`: `'por_asiento'` o `'por_km'`; la plataforma solo sugiere una referencia de `S/ 2.00/km` en `configuracion`). No hay tarifa base obligatoria ni multiplicadores automáticos.
+2. **El conductor define el precio:** Al publicar el viaje, el conductor fija la tarifa (`tipo_tarifa`: `'por_asiento'` o `'por_km'`; la plataforma solo sugiere una referencia de `S/ 2.00/km` en `configuracion`). No hay tarifa base obligatoria ni multiplicadores automáticos. Como `viaje.tarifa_km` es `NOT NULL` en BD, `routes_trips` valida el campo correspondiente en `service.go` (`precio_asiento_completo > 0` si `'por_asiento'`, o `tarifa_km > 0` si `'por_km'`) y deriva automáticamente el campo complementario usando `distancia_operativa_km` sin requerir cambios de esquema en Neon.
 3. **Verificación previa:**
    - Explorar la app no exige DNI verificado.
    - **Solicitar o confirmar** una reserva exige `usuario.identidad_verificada = TRUE` (DNI aprobado).
@@ -73,7 +73,7 @@ Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo 
 
 | Rol / Módulo | Carpeta Go | Responsable | Resumen de cobertura |
 |---|---|---|---|
-| **Core compartido** | `internal/shared/` | **Tú (Líder técnico)** | Conexión PostgreSQL/tx, errores, envelope HTTP, JWT/roles, helpers PostGIS + OSRM, MinIO Storage, Hub WebSocket, Scheduler y `contracts`. |
+| **Core compartido** | `internal/shared/` | **Tú (Líder técnico)** | Conexión Neon PostgreSQL/tx, errores, envelope HTTP, JWT/roles, helpers PostGIS + OSRM, Neon S3 Storage, Hub WebSocket, Scheduler y `contracts`. |
 | **Módulo 1** | `internal/modules/auth_identity/` | **Integrante 1** *(o tú según asignación)* | Registro, login, JWT refresh, OTP (mock→real), verificación DNI (mock→real), perfil conductor, vehículos, documentos privados y contactos de emergencia. |
 | **Módulo 2** | `internal/modules/routes_trips/` | **Integrante 2** | Rutas base, OSRM polilíneas, publicar/editar/cancelar viaje, paradas operativas, segmentos, pausar reservas y aceptar/rechazar solicitudes (60 s). |
 | **Módulo 3** | `internal/modules/search_bookings/` | **Integrante 3** | Búsqueda espacial PostGIS (`ST_DWithin`), cotización por tramo, solicitar viaje (auto/manual), confirmar hold 60 s, límite 3 intentos y modificaciones de reserva. |

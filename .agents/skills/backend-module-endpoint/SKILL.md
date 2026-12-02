@@ -21,8 +21,8 @@ Sigue este procedimiento para implementar o modificar un endpoint dentro de `bac
    - Matriz de propiedad de tablas y contratos: [01_ARQUITECTURA_Y_SHARED.md](../../../contexto_OR/01_ARQUITECTURA_Y_SHARED.md)
 
 3. **Validar limites entre modulos:**
-   - Confirma que toda operacion `INSERT`, `UPDATE` o `DELETE` en `repository.go` afecte unicamente tablas propias del modulo.
-   - Si necesitas mutar datos de otro modulo (por ejemplo `billetera`, `reserva` o `notificacion`), usa el puerto correspondiente de `internal/shared/contracts`.
+   - Confirma que toda operacion `INSERT`, `UPDATE` o `DELETE` en `repository.go` afecte unicamente tablas propias del modulo (`SELECT` de solo lectura si esta permitido).
+   - Si necesitas mutar datos de otro modulo (por ejemplo `billetera`, `reserva`, `solicitud_reserva` o `notificacion`), invoca el puerto correspondiente de `internal/shared/contracts` (por ejemplo, `routes_trips` delega aceptar/rechazar a `BookingPort.AcceptRequestAndCreateHold` y `BookingPort.RejectRequest`, usando stubs en sus tests unitarios para no bloquearse).
 
 4. **Implementar respetando las 4 capas del modulo:**
    - `dto.go`: structs de request/response con etiquetas JSON alineadas a `04_CONTRATO_API_Y_TIEMPO_REAL.md` y validaciones de entrada.
@@ -35,6 +35,9 @@ Sigue este procedimiento para implementar o modificar un endpoint dentro de `bac
    - Crea o actualiza `*_test.go` dentro del mismo modulo (incluyendo pruebas de concurrencia o idempotencia cuando aplique).
    - Ejecuta desde `backend/`:
      ```bash
-     go build ./... && go test ./...
+     make build && make test
      ```
-   - Si hay pruebas contra Docker Postgres: `go test -tags=integration ./...`.
+   - Si hay pruebas de integracion contra Neon `dev`: `make test-integration`.
+
+6. **Sincronizar consumo en Android (`fullstack-feature-sync`):**
+   - Salvo que el usuario haya pedido explicitamente **"solo backend"**, aplica [fullstack-feature-sync](../fullstack-feature-sync/SKILL.md) y [android-screen](../android-screen/SKILL.md) para conectar el endpoint nuevo o modificado desde `android/` (modelos `snake_case`, cliente HTTP/WS, manejo de errores, estado y pantalla Compose) y valida con `cd android && ./gradlew testDebugUnitTest assembleDebug --no-daemon`.

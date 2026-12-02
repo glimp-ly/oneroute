@@ -17,11 +17,11 @@ Usa este procedimiento para construir pruebas solidas (unitarias, integracion y 
 
 2. **Pruebas unitarias en Go (`backend/internal/modules/<modulo>/*_test.go`):**
    - Usa pruebas dirigidas por tabla (`[]struct{ name string; ... }` con `t.Run`).
-   - Simula puertos externos de `internal/shared/contracts` mediante stubs/mocks en memoria en el paquete de test; evita llamadas de red reales.
-   - Cubre validaciones de DTO, calculos en `PEN`, transiciones de estado y mapeo de errores.
+   - Simula puertos externos de `internal/shared/contracts` (incluidos `BookingPort.AcceptRequestAndCreateHold` / `RejectRequest`, `WalletPort`, etc.) mediante stubs/mocks en memoria en el paquete de test; evita llamadas de red reales o esperar la implementacion de otro modulo.
+   - Cubre validaciones de DTO, calculos en `PEN` (como derivacion de `tarifa_km` / `precio_asiento_completo` en `routes_trips`), transiciones de estado y mapeo de errores.
 
 3. **Pruebas de integracion y concurrencia en Go (`//go:build integration`):**
-   - Ejecutalas contra PostgreSQL + PostGIS del Docker local (`rutacompartida_postgres`) con fixtures aislados (UUIDs unicos por test o transaccion revertida con `ROLLBACK`).
+   - Ejecutalas contra la rama **`dev`** centralizada de **Neon PostgreSQL 18 + PostGIS** con aislamiento estricto (transaccion revertida con `ROLLBACK` o fixtures con UUIDs unicos eliminados en `t.Cleanup`). Nunca modifiques ni borres datos ajenos en `dev`.
    - Casos obligatorios segun modulo (ver [06_GUIA_AGENTES_Y_PRUEBAS.md](../../../contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md)):
      - **Carrera de ultimo asiento (`search_bookings`):** 2 goroutines con `sync.WaitGroup` reservando tramos solapados; exactamente 1 triunfa y 1 falla por `trg_validar_capacidad_reserva` (`409 INSUFFICIENT_CAPACITY`).
      - **Hold 60 s y cascada (`search_bookings` + `routes_trips`):** confirmar una retencion cancela solicitudes activas en otros viajes; expirar >60 s devuelve `HOLD_EXPIRED`.
@@ -36,11 +36,11 @@ Usa este procedimiento para construir pruebas solidas (unitarias, integracion y 
 5. **Ejecutar y validar sin cache enganosa:**
    - Backend Go unitarias:
      ```bash
-     cd backend && go test -v -race ./...
+     cd backend && make test
      ```
-   - Backend Go integracion (con Docker arriba):
+   - Backend Go integracion y conectividad contra Neon `dev` (cargando `.env.dev.enc` en memoria via SOPS):
      ```bash
-     cd backend && go test -tags=integration -v -race ./...
+     cd backend && make test-neon && make test-integration
      ```
    - Android unitarias + compilacion debug:
      ```bash
