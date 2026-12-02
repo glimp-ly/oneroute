@@ -91,18 +91,19 @@ fun WalletPaymentsScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var selectedWalletTab by remember { mutableIntStateOf(1) } // 0=Pasajero, 1=Ganancias, 2=Comisiones
+    val availableWallets = if (state.driverModeEnabled) {
+        listOf(WalletType.GANANCIAS, WalletType.COMISIONES)
+    } else {
+        listOf(WalletType.PASAJERO)
+    }
+    var selectedWalletTab by remember(state.driverModeEnabled) { mutableIntStateOf(0) }
     var withdrawDialog by remember { mutableStateOf(false) }
     var withdrawAmount by remember { mutableStateOf("100") }
     var withdrawMethod by remember { mutableStateOf("Transferencia CCI") }
     var rechargeTarget by remember { mutableStateOf<WalletType?>(null) }
     var rechargeAmount by remember { mutableStateOf("50") }
 
-    val activeWallet = when (selectedWalletTab) {
-        0 -> WalletType.PASAJERO
-        1 -> WalletType.GANANCIAS
-        else -> WalletType.COMISIONES
-    }
+    val activeWallet = availableWallets.getOrElse(selectedWalletTab) { availableWallets.first() }
     val activeBalance = when (activeWallet) {
         WalletType.PASAJERO -> state.passengerWalletBalance
         WalletType.GANANCIAS -> state.earningsWalletBalance
@@ -186,10 +187,17 @@ fun WalletPaymentsScreen(state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         Column(Modifier.padding(top = padding.calculateTopPadding())) {
-            PrimaryTabRow(selectedTabIndex = selectedWalletTab, containerColor = CardSurface, contentColor = PrimaryBlue) {
-                Tab(selected = selectedWalletTab == 0, onClick = { selectedWalletTab = 0 }, text = { Text("Pasajero") })
-                Tab(selected = selectedWalletTab == 1, onClick = { selectedWalletTab = 1 }, text = { Text("Ganancias") })
-                Tab(selected = selectedWalletTab == 2, onClick = { selectedWalletTab = 2 }, text = { Text("Comisiones") })
+            if (availableWallets.size > 1) {
+                PrimaryTabRow(selectedTabIndex = selectedWalletTab, containerColor = CardSurface, contentColor = PrimaryBlue) {
+                    availableWallets.forEachIndexed { idx, wallet ->
+                        val title = when (wallet) {
+                            WalletType.PASAJERO -> "Pasajero"
+                            WalletType.GANANCIAS -> "Ganancias"
+                            WalletType.COMISIONES -> "Comisiones"
+                        }
+                        Tab(selected = selectedWalletTab == idx, onClick = { selectedWalletTab = idx }, text = { Text(title) })
+                    }
+                }
             }
 
             ScreenList(

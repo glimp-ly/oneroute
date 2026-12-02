@@ -19,9 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NearMe
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -57,9 +59,11 @@ import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
+import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.model.TripRole
 import com.oneroute.data.remote.bookings.LocalBookingsController
 import java.time.LocalDate
 import java.time.ZoneId
@@ -75,6 +79,8 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.core.theme.WarningAmber
+import com.oneroute.core.theme.WarningContainer
 
 @Composable
 fun HomeScreen(state: AppState, nav: AppNavigator) {
@@ -110,17 +116,24 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
             )
         },
         bottomBar = {
-            AppBottomBar(MainTab.INICIO, onSelect = nav::selectTab, tripBadge = state.scheduledTrips.size)
+            AppBottomBar(
+                MainTab.INICIO,
+                onSelect = nav::selectTab,
+                tripBadge = state.scheduledTripsForActiveRole.size,
+                driverMode = state.driverModeEnabled
+            )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { nav.navigate(Route.CreateTrip) },
-                containerColor = PrimaryBlue,
-                contentColor = Color.White,
-                shape = CircleShape,
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Publicar viaje", style = MaterialTheme.typography.labelLarge) }
-            )
+            if (state.driverModeEnabled) {
+                ExtendedFloatingActionButton(
+                    onClick = { nav.navigate(Route.CreateTrip) },
+                    containerColor = PrimaryBlue,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Publicar viaje", style = MaterialTheme.typography.labelLarge) }
+                )
+            }
         },
         containerColor = CanvasBackground
     ) { padding ->
@@ -128,108 +141,183 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Hola, ${state.currentUser.firstName}", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
-                    Text("¿A dónde viajas hoy?", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
+                    Text(
+                        if (state.driverModeEnabled) "Gestiona tus rutas y pasajeros de hoy" else "¿A dónde viajas hoy?",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill("Miraflores, Lima", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
-                        StatusPill("En tiempo real", container = SoftContainer, content = PrimaryBlue)
-                    }
-                }
-            }
-
-            item {
-                AppCard(container = SoftContainer, corner = 28) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.fillMaxWidth()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                SearchPointBox(
-                                    label = "PUNTO DE SALIDA",
-                                    value = origin,
-                                    onValueChange = { origin = it },
-                                    dotColor = PrimaryBlue,
-                                    filledDot = false
-                                )
-                                SearchPointBox(
-                                    label = "DESTINO",
-                                    value = destination,
-                                    onValueChange = { destination = it },
-                                    dotColor = DangerRed,
-                                    filledDot = true
-                                )
-                            }
-                            Surface(
-                                onClick = {
-                                    val tmp = origin
-                                    origin = destination
-                                    destination = tmp
-                                },
-                                shape = CircleShape,
-                                color = PrimaryContainer,
-                                shadowElevation = 2.dp,
-                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.SwapVert, contentDescription = "Intercambiar", tint = PrimaryBlueDark)
-                                }
-                            }
-                        }
-
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            QuickSelectorCard(
-                                label = "Horario",
-                                value = schedules[scheduleIndex],
-                                icon = Icons.Rounded.Schedule,
-                                onClick = { scheduleIndex = (scheduleIndex + 1) % schedules.size },
-                                modifier = Modifier.weight(1f)
-                            )
-                            QuickSelectorCard(
-                                label = "Pasajeros",
-                                value = if (passengers == 1) "1 pasajero" else "$passengers pasajeros",
-                                icon = Icons.Rounded.Person,
-                                onClick = { passengers = (passengers % 3) + 1 },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        PrimaryPillButton(
-                            text = "Buscar viaje",
-                            icon = Icons.Rounded.Search,
-                            onClick = {
-                                val todayLima = LocalDate.now(ZoneId.of("America/Lima"))
-                                val dateIso = if (scheduleIndex == 2) {
-                                    todayLima.plusDays(1).toString()
-                                } else {
-                                    todayLima.toString()
-                                }
-                                bookingsController?.searchTrips(
-                                    originText = origin,
-                                    destinationText = destination,
-                                    seats = passengers,
-                                    useSpatialFilter = true,
-                                    dateIso = dateIso
-                                ) ?: state.updateSearchFilters(origin, destination, passengers)
-                                nav.selectTab(MainTab.BUSCAR)
-                            }
+                        StatusPill(
+                            if (state.driverModeEnabled) "Modo Conductor" else "Modo Pasajero",
+                            container = SoftContainer,
+                            content = PrimaryBlue
                         )
                     }
                 }
             }
 
-            item {
-                SectionHeader(
-                    title = "Viajes disponibles hoy",
-                    badge = "En ruta",
-                    action = "Ver todos",
-                    onAction = { nav.selectTab(MainTab.BUSCAR) }
-                )
-            }
-
-            state.availableTrips.firstOrNull()?.let { trip ->
+            if (state.driverModeEnabled) {
                 item {
-                    AvailableTripCard(
-                        trip = trip,
-                        compact = true,
-                        onClick = { nav.navigate(Route.TripDetail(trip.id)) }
+                    AppCard(container = SoftContainer, corner = 28) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                IconBubble(Icons.Rounded.DirectionsCar, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
+                                Column(Modifier.weight(1f)) {
+                                    Text("Panel de Conductor", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(
+                                        "${state.vehicle.model} ${state.vehicle.year} • ${state.vehicle.plate}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            PrimaryPillButton(
+                                text = "Publicar nuevo viaje",
+                                icon = Icons.Rounded.Add,
+                                onClick = { nav.navigate(Route.CreateTrip) }
+                            )
+                            TonalPillButton(
+                                text = "Ver mis viajes publicados",
+                                icon = Icons.Rounded.DirectionsCar,
+                                onClick = { nav.selectTab(MainTab.MIS_VIAJES) }
+                            )
+                        }
+                    }
+                }
+
+                if (state.incomingPendingRequests.isNotEmpty()) {
+                    item {
+                        AppCard(onClick = { nav.selectTab(MainTab.MIS_VIAJES) }, container = WarningContainer, corner = 20) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                IconBubble(Icons.Rounded.NotificationsActive, size = 38, container = CardSurface, tint = WarningAmber)
+                                Column(Modifier.weight(1f)) {
+                                    Text("${state.incomingPendingRequests.size} solicitud(es) de pasajero", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("Revisa y responde desde Mis Viajes", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                                StatusPill("Revisar", container = PrimaryBlue, content = Color.White)
+                            }
+                        }
+                    }
+                }
+
+                state.scheduledTrips.firstOrNull { it.role == TripRole.DRIVER }?.let { nextDriverTrip ->
+                    item {
+                        SectionHeader(
+                            title = "Tu próximo viaje publicado",
+                            badge = nextDriverTrip.dateTag,
+                            action = "Mis viajes",
+                            onAction = { nav.selectTab(MainTab.MIS_VIAJES) }
+                        )
+                    }
+                    item {
+                        AppCard(onClick = { nav.navigate(Route.ActiveTrip(nextDriverTrip.id)) }, corner = 22) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${nextDriverTrip.origin} a ${nextDriverTrip.destination}", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    StatusPill(nextDriverTrip.departure, container = PrimaryContainer, content = PrimaryBlueDark)
+                                }
+                                Text(nextDriverTrip.seatInfo, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    AppCard(container = SoftContainer, corner = 28) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SearchPointBox(
+                                        label = "PUNTO DE SALIDA",
+                                        value = origin,
+                                        onValueChange = { origin = it },
+                                        dotColor = PrimaryBlue,
+                                        filledDot = false
+                                    )
+                                    SearchPointBox(
+                                        label = "DESTINO",
+                                        value = destination,
+                                        onValueChange = { destination = it },
+                                        dotColor = DangerRed,
+                                        filledDot = true
+                                    )
+                                }
+                                Surface(
+                                    onClick = {
+                                        val tmp = origin
+                                        origin = destination
+                                        destination = tmp
+                                    },
+                                    shape = CircleShape,
+                                    color = PrimaryContainer,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.SwapVert, contentDescription = "Intercambiar", tint = PrimaryBlueDark)
+                                    }
+                                }
+                            }
+
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                QuickSelectorCard(
+                                    label = "Horario",
+                                    value = schedules[scheduleIndex],
+                                    icon = Icons.Rounded.Schedule,
+                                    onClick = { scheduleIndex = (scheduleIndex + 1) % schedules.size },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSelectorCard(
+                                    label = "Pasajeros",
+                                    value = if (passengers == 1) "1 pasajero" else "$passengers pasajeros",
+                                    icon = Icons.Rounded.Person,
+                                    onClick = { passengers = (passengers % 3) + 1 },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            PrimaryPillButton(
+                                text = "Buscar viaje",
+                                icon = Icons.Rounded.Search,
+                                onClick = {
+                                    val todayLima = LocalDate.now(ZoneId.of("America/Lima"))
+                                    val dateIso = if (scheduleIndex == 2) {
+                                        todayLima.plusDays(1).toString()
+                                    } else {
+                                        todayLima.toString()
+                                    }
+                                    bookingsController?.searchTrips(
+                                        originText = origin,
+                                        destinationText = destination,
+                                        seats = passengers,
+                                        useSpatialFilter = true,
+                                        dateIso = dateIso
+                                    ) ?: state.updateSearchFilters(origin, destination, passengers)
+                                    nav.selectTab(MainTab.BUSCAR)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    SectionHeader(
+                        title = "Viajes disponibles hoy",
+                        badge = "En ruta",
+                        action = "Ver todos",
+                        onAction = { nav.selectTab(MainTab.BUSCAR) }
                     )
+                }
+
+                state.availableTrips.firstOrNull()?.let { trip ->
+                    item {
+                        AvailableTripCard(
+                            trip = trip,
+                            compact = true,
+                            onClick = { nav.navigate(Route.TripDetail(trip.id)) }
+                        )
+                    }
                 }
             }
 

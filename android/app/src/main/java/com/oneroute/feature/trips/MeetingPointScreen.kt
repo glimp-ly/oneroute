@@ -58,6 +58,7 @@ import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -145,7 +146,15 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 .padding(top = padding.calculateTopPadding())
                 .verticalScroll(rememberScrollState())
         ) {
-            StylizedMapCanvas(Modifier.fillMaxWidth().height(230.dp), progress = 0.7f) {
+            val originPoint = LimaCoordinates.resolve(activeTrip.origin)
+            val destPoint = LimaCoordinates.resolve(activeTrip.destination, LimaCoordinates.defaultDestination)
+            StylizedMapCanvas(
+                modifier = Modifier.fillMaxWidth().height(230.dp),
+                progress = 0.7f,
+                origin = originPoint,
+                destination = destPoint,
+                interactive = false
+            ) {
                 MapOverlayPill(
                     "$firstName • 4 min",
                     container = TextPrimary,

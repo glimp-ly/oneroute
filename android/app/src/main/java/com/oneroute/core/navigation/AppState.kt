@@ -51,8 +51,14 @@ class AppState {
         private set
     var receivedReportCases by mutableStateOf(MockRepository.receivedReportCases)
         private set
-    var driverModeEnabled by mutableStateOf(true)
+    var driverModeEnabled by mutableStateOf(false)
         private set
+
+    val activeTripRole: TripRole
+        get() = if (driverModeEnabled) TripRole.DRIVER else TripRole.PASSENGER
+
+    val scheduledTripsForActiveRole: List<ScheduledTrip>
+        get() = scheduledTrips.filter { it.role == activeTripRole }
     var isAuthenticated by mutableStateOf(false)
         private set
     var remoteUserId by mutableStateOf<String?>(null)

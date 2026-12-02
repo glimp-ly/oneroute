@@ -100,7 +100,12 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
             )
         },
         bottomBar = {
-            AppBottomBar(MainTab.INICIO, onSelect = nav::selectTab, tripBadge = state.scheduledTrips.size)
+            AppBottomBar(
+                MainTab.INICIO,
+                onSelect = nav::selectTab,
+                tripBadge = state.scheduledTripsForActiveRole.size,
+                driverMode = state.driverModeEnabled
+            )
         },
         containerColor = CanvasBackground
     ) { padding ->

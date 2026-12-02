@@ -105,9 +105,9 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
             bookingsController.syncMyBookings()
         }
     }
-    var roleIndex by rememberSaveable(initialRole) { mutableIntStateOf(initialRole) }
-    val selectedRole = if (roleIndex == 0) TripRole.PASSENGER else TripRole.DRIVER
-    val filteredTrips = state.scheduledTrips.filter { it.role == selectedRole }
+    val isDriver = state.driverModeEnabled
+    val selectedRole = state.activeTripRole
+    val filteredTrips = state.scheduledTripsForActiveRole
 
     var showIncomingRequests by remember { mutableStateOf(false) }
     var holdDialogRequest by remember { mutableStateOf<RideRequest?>(null) }
@@ -151,17 +151,24 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
             )
         },
         bottomBar = {
-            AppBottomBar(MainTab.MIS_VIAJES, onSelect = nav::selectTab, tripBadge = state.scheduledTrips.size)
+            AppBottomBar(
+                MainTab.MIS_VIAJES,
+                onSelect = nav::selectTab,
+                tripBadge = filteredTrips.size,
+                driverMode = isDriver
+            )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { nav.navigate(Route.CreateTrip) },
-                containerColor = PrimaryBlue,
-                contentColor = Color.White,
-                shape = CircleShape,
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Publicar Viaje", style = MaterialTheme.typography.labelLarge) }
-            )
+            if (isDriver) {
+                ExtendedFloatingActionButton(
+                    onClick = { nav.navigate(Route.CreateTrip) },
+                    containerColor = PrimaryBlue,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Publicar Viaje", style = MaterialTheme.typography.labelLarge) }
+                )
+            }
         },
         containerColor = CanvasBackground
     ) { padding ->
@@ -170,7 +177,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                 Tab(
                     selected = true,
                     onClick = {},
-                    text = { Text("Próximos (${state.scheduledTrips.size})", style = MaterialTheme.typography.labelLarge) }
+                    text = { Text("Próximos (${filteredTrips.size})", style = MaterialTheme.typography.labelLarge) }
                 )
                 Tab(
                     selected = false,
@@ -183,11 +190,22 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                 padding = androidx.compose.foundation.layout.PaddingValues(bottom = padding.calculateBottomPadding())
             ) {
                 item {
-                    Surface(color = SoftContainer, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(4.dp)) {
-                            RolePill("Como Pasajero", Icons.Rounded.Person, roleIndex == 0, Modifier.weight(1f)) { roleIndex = 0 }
-                            RolePill("Como Conductor", Icons.Rounded.DirectionsCar, roleIndex == 1, Modifier.weight(1f)) { roleIndex = 1 }
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill(
+                            text = if (isDriver) "Vista: Modo Conductor" else "Vista: Modo Pasajero",
+                            container = PrimaryContainer,
+                            content = PrimaryBlueDark,
+                            icon = if (isDriver) Icons.Rounded.DirectionsCar else Icons.Rounded.Person
+                        )
+                        Text(
+                            text = "Cambia en el menú",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
                     }
                 }
 
@@ -276,7 +294,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                Toast.makeText(context, "Mostrando viajes de ${if (roleIndex == 0) "pasajero" else "conductor"}", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Mostrando viajes de ${if (!isDriver) "pasajero" else "conductor"}", Toast.LENGTH_SHORT).show()
                             }.padding(6.dp)
                         ) {
                             Icon(Icons.Rounded.FilterList, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
@@ -291,8 +309,8 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("No tienes viajes agendados en este rol", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                 PrimaryPillButton(
-                                    text = if (roleIndex == 0) "Buscar viaje" else "Publicar viaje",
-                                    onClick = { if (roleIndex == 0) nav.selectTab(MainTab.BUSCAR) else nav.navigate(Route.CreateTrip) }
+                                    text = if (!isDriver) "Buscar viaje" else "Publicar viaje",
+                                    onClick = { if (!isDriver) nav.selectTab(MainTab.BUSCAR) else nav.navigate(Route.CreateTrip) }
                                 )
                             }
                         }

@@ -30,6 +30,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,8 @@ import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.RoutePreviewResult
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -154,13 +160,25 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             Text("Itinerario y Recorrido", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             StatusPill(draft.dateLabel, container = SoftContainer, content = TextSecondary)
                         }
-                        StylizedMapCanvas(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp)), progress = 0.5f) {
+                        var previewRoute by remember { mutableStateOf<RoutePreviewResult?>(null) }
+                        val originPt = LimaCoordinates.resolve(draft.origin)
+                        val destPt = LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
+                        StylizedMapCanvas(
+                            modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp)),
+                            progress = 0.5f,
+                            origin = originPt,
+                            destination = destPt,
+                            interactive = false,
+                            onRouteResolved = { previewRoute = it }
+                        ) {
                             Row(
                                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                MapOverlayPill("14.8 km • ~45 min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                                MapOverlayPill("Vía Constituyentes", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                                val km = previewRoute?.distanceKm ?: draft.distanceKm
+                                val min = previewRoute?.durationMin ?: 35
+                                MapOverlayPill("${"%.1f".format(km)} km • ~$min min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                                MapOverlayPill("Vía Av. Arequipa", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
                             }
                         }
                         RouteTimeline(

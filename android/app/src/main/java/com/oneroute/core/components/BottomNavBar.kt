@@ -35,10 +35,16 @@ fun AppBottomBar(
     current: MainTab,
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
-    tripBadge: Int = 0
+    tripBadge: Int = 0,
+    driverMode: Boolean = false
 ) {
+    val visibleTabs = if (driverMode) {
+        MainTab.entries.filter { it != MainTab.BUSCAR }
+    } else {
+        MainTab.entries
+    }
     NavigationBar(containerColor = CardSurface, tonalElevation = 3.dp, modifier = modifier) {
-        MainTab.entries.forEach { tab ->
+        visibleTabs.forEach { tab ->
             NavigationBarItem(
                 selected = tab == current,
                 onClick = { onSelect(tab) },

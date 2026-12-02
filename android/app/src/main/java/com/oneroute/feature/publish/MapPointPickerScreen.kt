@@ -36,16 +36,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.IconBubble
@@ -53,7 +52,9 @@ import com.oneroute.core.components.MapOverlayPill
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.OneRouteMapView
+import com.oneroute.core.maps.PublicMapsClient
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -64,7 +65,8 @@ import com.oneroute.core.theme.PrimaryContainer
 import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
-import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 private data class SuggestedPickup(val name: String, val address: String, val detail: String, val lat: Double, val lon: Double)
 
@@ -79,25 +81,44 @@ private val suggestedPickups = listOf(
 fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
     val draft = state.tripDraft
     var selectedPreset by remember { mutableIntStateOf(0) }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragY by remember { mutableFloatStateOf(0f) }
     val preset = suggestedPickups[selectedPreset]
-    val lat = preset.lat + dragY * 0.0001
-    val lon = preset.lon + dragX * 0.0001
+    var targetPoint by remember { mutableStateOf(MapLatLng(preset.lat, preset.lon)) }
+    var currentCenter by remember { mutableStateOf(MapLatLng(preset.lat, preset.lon)) }
+    var recenterNonce by remember { mutableIntStateOf(0) }
+    var resolvedDetail by remember { mutableStateOf(preset.detail) }
+
+    LaunchedEffect(currentCenter) {
+        delay(600L)
+        val place = PublicMapsClient.shared.reverseGeocode(currentCenter)
+        if (place != null) {
+            resolvedDetail = place.detail
+            state.updateDraft { it.copy(pickupPoint = place.shortAddress) }
+        }
+    }
+
+    val lat = currentCenter.lat
+    val lon = currentCenter.lng
+    val latHem = if (lat < 0) "S" else "N"
+    val lonHem = if (lon < 0) "O" else "E"
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .pointerInput(Unit) {
-                    detectDragGestures { _, drag ->
-                        dragX = (dragX + drag.x).coerceIn(-60f, 60f)
-                        dragY = (dragY + drag.y).coerceIn(-60f, 60f)
-                    }
-                }
         ) {
-            StylizedMapCanvas(Modifier.fillMaxSize(), progress = 0.5f)
+            OneRouteMapView(
+                modifier = Modifier.fillMaxSize(),
+                origin = targetPoint,
+                destination = null,
+                showRoute = false,
+                interactive = true,
+                pickerMode = true,
+                centerTarget = targetPoint,
+                recenterNonce = recenterNonce,
+                zoomLevel = 16.0,
+                onCenterChanged = { moved -> currentCenter = moved }
+            )
 
             Row(
                 Modifier
@@ -117,7 +138,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
             }
 
             Column(
-                Modifier.align(Alignment.Center).offset { IntOffset(dragX.roundToInt(), dragY.roundToInt()) },
+                Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -130,7 +151,14 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(color = CardSurface, shape = CircleShape, shadowElevation = 3.dp) {
-                    IconButton(onClick = { dragX = 0f; dragY = 0f }) {
+                    IconButton(onClick = {
+                        val resetPt = MapLatLng(preset.lat, preset.lon)
+                        targetPoint = resetPt
+                        currentCenter = resetPt
+                        resolvedDetail = preset.detail
+                        state.updateDraft { it.copy(pickupPoint = preset.address) }
+                        recenterNonce++
+                    }) {
                         Icon(Icons.Rounded.MyLocation, contentDescription = "Centrar", tint = PrimaryBlue)
                     }
                 }
@@ -142,7 +170,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
             }
 
             MapOverlayPill(
-                text = "GPS: ${"%.4f".format(lat)}° N, ${"%.4f".format(lon)}° O",
+                text = "GPS: ${"%.4f".format(abs(lat))}° $latHem, ${"%.4f".format(abs(lon))}° $lonHem",
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
             )
         }
@@ -166,10 +194,10 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("RECOGIDA DE PASAJEROS", style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
-                            StatusPill("Auto-detectado", container = SoftContainer, content = TextSecondary)
+                            StatusPill("OpenStreetMap", container = SoftContainer, content = TextSecondary)
                         }
                         Text(draft.pickupPoint, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                        Text(preset.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(resolvedDetail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     IconBubble(Icons.Rounded.Search, size = 38, container = SoftContainer, tint = TextSecondary)
                 }
@@ -195,8 +223,11 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                             selected = selectedPreset == idx,
                             onClick = {
                                 selectedPreset = idx
-                                dragX = 0f
-                                dragY = 0f
+                                val nextPt = MapLatLng(item.lat, item.lon)
+                                targetPoint = nextPt
+                                currentCenter = nextPt
+                                resolvedDetail = item.detail
+                                recenterNonce++
                                 state.updateDraft { it.copy(pickupPoint = item.address) }
                             }
                         )

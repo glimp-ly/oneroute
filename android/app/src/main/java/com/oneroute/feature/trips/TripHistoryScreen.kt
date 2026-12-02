@@ -87,16 +87,27 @@ import com.oneroute.data.model.HistoryTrip
 @Composable
 fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
-    val filters = listOf("Todos", "Completados", "Cancelados", "Como Conductor")
-    var selectedFilter by rememberSaveable { mutableIntStateOf(0) }
+    val isDriver = state.driverModeEnabled
+    val filters = if (isDriver) {
+        listOf("Como Conductor", "Cancelados")
+    } else {
+        listOf("Todos", "Completados", "Cancelados")
+    }
+    var selectedFilter by rememberSaveable(isDriver) { mutableIntStateOf(0) }
     var refundDialogText by remember { mutableStateOf<String?>(null) }
 
     val filtered = state.historyTrips.filter { trip ->
-        when (selectedFilter) {
-            1 -> trip.status == HistoryStatus.COMPLETED
-            2 -> trip.status == HistoryStatus.CANCELLED
-            3 -> trip.status == HistoryStatus.AS_DRIVER
-            else -> true
+        if (isDriver) {
+            when (selectedFilter) {
+                0 -> trip.status == HistoryStatus.AS_DRIVER
+                else -> trip.status == HistoryStatus.CANCELLED
+            }
+        } else {
+            trip.status != HistoryStatus.AS_DRIVER && when (selectedFilter) {
+                1 -> trip.status == HistoryStatus.COMPLETED
+                2 -> trip.status == HistoryStatus.CANCELLED
+                else -> true
+            }
         }
     }
     val grouped = filtered.groupBy { it.month }

@@ -66,6 +66,7 @@ import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -203,12 +204,17 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             StatusPill("Fluido", container = SuccessContainer, content = SuccessGreen, icon = Icons.Rounded.Traffic)
                         }
 
+                        val originPoint = LimaCoordinates.resolve(origin)
+                        val destPoint = LimaCoordinates.resolve(destination, LimaCoordinates.defaultDestination)
                         StylizedMapCanvas(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(18.dp)),
-                            progress = 0.65f
+                            progress = 0.65f,
+                            origin = originPoint,
+                            destination = destPoint,
+                            interactive = false
                         ) {
                             Box(Modifier.matchParentSize().padding(10.dp)) {
                                 Surface(
@@ -219,7 +225,7 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 ) {
                                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Icon(Icons.Rounded.Navigation, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
-                                        Text("Constituyentes Pte. • Abrir guía", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                        Text("Av. Arequipa • Abrir guía", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                                     }
                                 }
                                 StatusPill(
@@ -262,7 +268,7 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                         Text("$destination ($destinationDetail)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                         StatusPill("Próxima parada", container = SoftContainer, content = PrimaryBlue)
                                     }
-                                    Text("Tráfico fluido por Vía Constituyentes (12 min restantes)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Tráfico fluido por Av. Arequipa (12 min restantes)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }

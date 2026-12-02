@@ -73,6 +73,7 @@ import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -333,7 +334,15 @@ private fun ChatBubbleItem(msg: ChatMessage, peerInitials: String, onOpenGps: ()
                 ChatMessageType.LOCATION_PIN -> {
                     AppCard(corner = 20, modifier = Modifier.widthIn(max = 280.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StylizedMapCanvas(Modifier.fillMaxWidth().height(110.dp), progress = 0.5f) {
+                            val pinPoint = LimaCoordinates.resolve(msg.extra ?: "Parque Kennedy")
+                            StylizedMapCanvas(
+                                modifier = Modifier.fillMaxWidth().height(110.dp),
+                                showRoute = false,
+                                progress = 0.5f,
+                                origin = pinPoint,
+                                destination = null,
+                                interactive = false
+                            ) {
                                 MapOverlayPill("Bahía Carlos", container = TextPrimary, content = Color.White, modifier = Modifier.align(Alignment.Center))
                             }
                             Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

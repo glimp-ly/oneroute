@@ -62,6 +62,7 @@ import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -358,9 +359,14 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
 
         ScreenList(padding) {
             item {
+                val originPoint = LimaCoordinates.resolve(trip.origin)
+                val destPoint = LimaCoordinates.resolve(trip.destination, LimaCoordinates.defaultDestination)
                 StylizedMapCanvas(
                     modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(24.dp)),
-                    progress = 0.35f
+                    progress = 0.35f,
+                    origin = originPoint,
+                    destination = destPoint,
+                    interactive = false
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(12.dp),

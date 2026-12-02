@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.StylizedQrCode
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -171,8 +173,18 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            val originPoint = LimaCoordinates.resolve(effectiveTrip.origin)
+            val destPoint = LimaCoordinates.resolve(effectiveTrip.destination, LimaCoordinates.defaultDestination)
+            var recenterNonce by remember { mutableIntStateOf(0) }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                StylizedMapCanvas(Modifier.fillMaxSize(), progress = liveProgress)
+                StylizedMapCanvas(
+                    modifier = Modifier.fillMaxSize(),
+                    progress = liveProgress,
+                    origin = originPoint,
+                    destination = destPoint,
+                    interactive = true,
+                    recenterNonce = recenterNonce
+                )
 
                 Surface(
                     color = CardSurface,
@@ -187,7 +199,7 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 Text("En 200 m", style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
                                 Text("carril derecho", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
-                            Text("Gira a la derecha en Av. Vasco de Quiroga", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            Text("Gira a la derecha en Av. Javier Prado Oeste", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         }
                         IconButton(onClick = { muted = !muted }) {
                             Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Audio", tint = TextSecondary)
@@ -212,7 +224,10 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         }
                     }
                     Surface(color = CardSurface, shape = CircleShape, shadowElevation = 3.dp) {
-                        IconButton(onClick = { Toast.makeText(context, "Mapa centrado", Toast.LENGTH_SHORT).show() }) {
+                        IconButton(onClick = {
+                            recenterNonce++
+                            Toast.makeText(context, "Mapa centrado", Toast.LENGTH_SHORT).show()
+                        }) {
                             Icon(Icons.Rounded.MyLocation, contentDescription = "Centrar", tint = TextPrimary)
                         }
                     }

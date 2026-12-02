@@ -92,7 +92,7 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
     val selectedTags = remember { mutableStateListOf("Conducción segura", "Muy puntual", "Auto limpio y cómodo") }
     var tipIndex by rememberSaveable { mutableIntStateOf(2) }
     var customTip by rememberSaveable { mutableStateOf("") }
-    var comment by rememberSaveable { mutableStateOf("$firstName fue muy puntual, el auto estaba impecable y el viaje fue muy tranquilo por Constituyentes.") }
+    var comment by rememberSaveable { mutableStateOf("$firstName fue muy puntual, el auto estaba impecable y el viaje fue muy tranquilo por Av. Arequipa.") }
     var anonymous by rememberSaveable { mutableStateOf(false) }
 
     val tipAmount = when (tipIndex) {
