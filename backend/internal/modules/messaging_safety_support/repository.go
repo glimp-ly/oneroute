@@ -33,7 +33,7 @@ func (r *Repository) CreateNotification(ctx context.Context, tx pgx.Tx, userID u
 		RETURNING id, usuario_id, categoria, titulo, mensaje, datos, prioridad, leida_at, created_at
 	`
 
-	var runner db.QueryRunner = r.pool
+	var runner db.DBTX = r.pool
 	if tx != nil {
 		runner = tx
 	}
@@ -147,7 +147,7 @@ func (r *Repository) CreateReservationChat(ctx context.Context, tx pgx.Tx, reser
 		VALUES ($1, TRUE)
 		ON CONFLICT (reserva_id) DO UPDATE SET activo = TRUE
 	`
-	var runner db.QueryRunner = r.pool
+	var runner db.DBTX = r.pool
 	if tx != nil {
 		runner = tx
 	}
@@ -162,7 +162,7 @@ func (r *Repository) CloseReservationChat(ctx context.Context, tx pgx.Tx, reserv
 		SET activo = FALSE, cerrado_at = NOW()
 		WHERE reserva_id = $1
 	`
-	var runner db.QueryRunner = r.pool
+	var runner db.DBTX = r.pool
 	if tx != nil {
 		runner = tx
 	}
@@ -630,7 +630,7 @@ func (r *Repository) GetTicketMessages(ctx context.Context, ticketID, userID uui
 		SELECT tm.id, tm.ticket_id, tm.autor_id, tm.mensaje, tm.interno, tm.created_at
 		FROM ticket_mensaje tm
 		JOIN ticket_soporte ts ON ts.id = tm.ticket_id
-		WHERE tm.ticket_id = $1 AND (ts.usuario_id = $2 OR tm.interno = FALSE)
+		WHERE tm.ticket_id = $1 AND ts.usuario_id = $2 AND tm.interno = FALSE
 		ORDER BY tm.created_at ASC
 	`
 	rows, err := r.pool.Query(ctx, query, ticketID, userID)

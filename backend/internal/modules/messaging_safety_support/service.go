@@ -48,7 +48,7 @@ func (s *Service) Notify(ctx context.Context, cmd contracts.NotifyCmd) error {
 	}
 
 	if cmd.SendPush && s.pushProvider != nil {
-		_ = s.pushProvider.SendPushNotification(ctx, cmd.UserID, cmd.Title, cmd.Message, cmd.Data)
+		_ = s.pushProvider.SendPush(ctx, cmd.UserID, cmd.Title, cmd.Message, cmd.Category, cmd.Data)
 	}
 
 	return nil

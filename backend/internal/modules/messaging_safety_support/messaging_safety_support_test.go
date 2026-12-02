@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	messagingsafetysupport "github.com/glimp-ly/oneroute/backend/internal/modules/messaging_safety_support"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
@@ -31,7 +32,7 @@ func (m *mockIdentityPort) GetEmergencyContacts(ctx context.Context, userID uuid
 	}, nil
 }
 
-func (m *mockIdentityPort) RecalculateRatingStats(ctx context.Context, tx any, userID uuid.UUID, rol string) error {
+func (m *mockIdentityPort) RecalculateRatingStats(ctx context.Context, tx pgx.Tx, userID uuid.UUID, rol string) error {
 	return nil
 }
 

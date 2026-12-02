@@ -21,7 +21,7 @@ func NewHandler(service *Service) *Handler {
 }
 
 func (h *Handler) GetChats(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -33,11 +33,11 @@ func (h *Handler) GetChats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, chats, nil)
+	httpx.WriteJSON(w, http.StatusOK, chats, nil)
 }
 
 func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -59,11 +59,11 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, msgs, nil)
+	httpx.WriteJSON(w, http.StatusOK, msgs, nil)
 }
 
 func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -88,11 +88,11 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.Created(w, msg)
+	httpx.WriteJSON(w, http.StatusCreated, msg, nil)
 }
 
 func (h *Handler) ReportChatMessage(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -116,11 +116,11 @@ func (h *Handler) ReportChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, map[string]string{"message": "message reported successfully"}, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "message reported successfully"}, nil)
 }
 
 func (h *Handler) GetNotifications(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -135,11 +135,11 @@ func (h *Handler) GetNotifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, notifs, nil)
+	httpx.WriteJSON(w, http.StatusOK, notifs, nil)
 }
 
 func (h *Handler) MarkNotificationsRead(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -157,11 +157,11 @@ func (h *Handler) MarkNotificationsRead(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	httpx.OK(w, map[string]string{"message": "notifications marked as read"}, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "notifications marked as read"}, nil)
 }
 
 func (h *Handler) GetNotificationPreferences(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -173,11 +173,11 @@ func (h *Handler) GetNotificationPreferences(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	httpx.OK(w, prefs, nil)
+	httpx.WriteJSON(w, http.StatusOK, prefs, nil)
 }
 
 func (h *Handler) UpdateNotificationPreferences(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -195,11 +195,11 @@ func (h *Handler) UpdateNotificationPreferences(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	httpx.OK(w, pref, nil)
+	httpx.WriteJSON(w, http.StatusOK, pref, nil)
 }
 
 func (h *Handler) TriggerSOS(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -217,11 +217,11 @@ func (h *Handler) TriggerSOS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.Created(w, sos)
+	httpx.WriteJSON(w, http.StatusCreated, sos, nil)
 }
 
 func (h *Handler) CreateIncident(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -239,11 +239,11 @@ func (h *Handler) CreateIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.Created(w, inc)
+	httpx.WriteJSON(w, http.StatusCreated, inc, nil)
 }
 
 func (h *Handler) CreateReport(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -261,11 +261,11 @@ func (h *Handler) CreateReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.Created(w, rep)
+	httpx.WriteJSON(w, http.StatusCreated, rep, nil)
 }
 
 func (h *Handler) GetReceivedReports(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -277,11 +277,11 @@ func (h *Handler) GetReceivedReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, reports, nil)
+	httpx.WriteJSON(w, http.StatusOK, reports, nil)
 }
 
 func (h *Handler) PresentDefense(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -305,11 +305,11 @@ func (h *Handler) PresentDefense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, map[string]string{"message": "defense submitted successfully"}, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "defense submitted successfully"}, nil)
 }
 
 func (h *Handler) SubmitAppeal(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -333,11 +333,11 @@ func (h *Handler) SubmitAppeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, map[string]string{"message": "appeal submitted successfully"}, nil)
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"message": "appeal submitted successfully"}, nil)
 }
 
 func (h *Handler) GetTickets(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -349,11 +349,11 @@ func (h *Handler) GetTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, tickets, nil)
+	httpx.WriteJSON(w, http.StatusOK, tickets, nil)
 }
 
 func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -371,11 +371,11 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.Created(w, ticket)
+	httpx.WriteJSON(w, http.StatusCreated, ticket, nil)
 }
 
 func (h *Handler) GetTicketMessages(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -394,11 +394,11 @@ func (h *Handler) GetTicketMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.OK(w, msgs, nil)
+	httpx.WriteJSON(w, http.StatusOK, msgs, nil)
 }
 
 func (h *Handler) AddTicketMessage(w http.ResponseWriter, r *http.Request) {
-	claims, ok := auth.GetClaims(r.Context())
+	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
 		return
@@ -423,5 +423,5 @@ func (h *Handler) AddTicketMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.Created(w, msg)
+	httpx.WriteJSON(w, http.StatusCreated, msg, nil)
 }
