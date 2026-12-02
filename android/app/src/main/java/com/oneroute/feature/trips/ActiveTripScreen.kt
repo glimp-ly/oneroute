@@ -88,19 +88,19 @@ import com.oneroute.core.theme.TextSecondary
 private data class TripPassenger(val name: String, val initials: String, val rating: Double, val trips: Int, val seat: String, val status: String, val destination: String, val extra: String, val verified: Boolean)
 
 private val activePassengers = listOf(
-    TripPassenger("Sofía Morales", "SM", 4.9, 32, "Copiloto", "A bordo (QR Validado)", "Torre Arcos", "", true),
-    TripPassenger("Diego Valdés", "DV", 4.8, 18, "Trasero Izq.", "A bordo (PIN: 8492)", "Samara Shops", "", false),
-    TripPassenger("Andrea Ruiz", "AR", 5.0, 45, "Trasero Der.", "Punto próximo (en 400m)", "Espera en acera", "", true)
+    TripPassenger("Sofía Morales", "SM", 4.9, 32, "Copiloto", "A bordo (QR Validado)", "Centro Empresarial", "", true),
+    TripPassenger("Diego Valdés", "DV", 4.8, 18, "Trasero Izq.", "A bordo (PIN: 8492)", "Plaza Begonias", "", false),
+    TripPassenger("Andrea Ruiz", "AR", 5.0, 45, "Trasero Der.", "Punto próximo (en 400m)", "Espera en vereda", "", true)
 )
 
 @Composable
 fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val trip = state.scheduledTrip(tripId) ?: state.scheduledTrips.firstOrNull()
-    val origin = trip?.origin ?: "Condesa"
-    val originDetail = trip?.originDetail ?: "Parque México"
-    val destination = trip?.destination ?: "Santa Fe"
-    val destinationDetail = trip?.destinationDetail ?: "Torre Arcos"
+    val origin = trip?.origin ?: "Miraflores"
+    val originDetail = trip?.originDetail ?: "Parque Kennedy"
+    val destination = trip?.destination ?: "San Isidro"
+    val destinationDetail = trip?.destinationDetail ?: "Centro Empresarial"
     val departure = trip?.departure ?: "18:35"
     var showSosDialog by remember { mutableStateOf(false) }
     var showTrackingDialog by remember { mutableStateOf(false) }

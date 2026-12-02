@@ -24,7 +24,7 @@ object MockRepository {
         vin = "3VW2K7AJ9042",
         seats = 3,
         luggage = "Mediano (1 carry-on por viajero)",
-        amenities = setOf("Aire Acondicionado (A/C)", "Cargador USB-C", "Audio Bluetooth", "Cajuela Amplia", "Asientos de Piel", "Sanitizado Diario")
+        amenities = setOf("Aire Acondicionado (A/C)", "Cargador USB-C", "Audio Bluetooth", "Maletera Amplia", "Asientos de Piel", "Sanitizado Diario")
     )
 
     val documents = listOf(
@@ -43,7 +43,7 @@ object MockRepository {
         AvailableTrip("at1", carlos, "HOY", "18:30", "19:15", "Miraflores", "Óvalo de Miraflores", "San Isidro", "Centro Empresarial", 45, 24, 2, "Vía Av. Arequipa", listOf("Equipaje mediano", "Aire acondicionado", "Auto libre de humo", "Carga de celular"), autoAccept = false, gpsReliable = true, distanceKm = 12.0),
         AvailableTrip("at2", roberto, "HOY", "18:40", "19:25", "Barranco", "Parque Municipal", "San Borja", "La Rambla", 45, 22, 2, "Vía Circuito / Javier Prado", listOf("A/C", "No fumar"), autoAccept = true, gpsReliable = true, distanceKm = 11.4),
         AvailableTrip("at3", valeria, "HOY", "19:00", "19:40", "Surco", "Óvalo Higuereta", "San Isidro", "Plaza Begonias", 40, 20, 1, "Por Av. Tomás Marsano", listOf("A/C"), autoAccept = false, gpsReliable = true, distanceKm = 9.8),
-        AvailableTrip("at4", fernando, "HOY", "19:15", "20:05", "Magdalena", "Plaza Túpac Amaru", "La Molina", "Óvalo Fontana", 50, 28, 3, "Vía Javier Prado", listOf("Cajuela amplia"), autoAccept = false, gpsReliable = false, distanceKm = 14.5)
+        AvailableTrip("at4", fernando, "HOY", "19:15", "20:05", "Magdalena", "Plaza Túpac Amaru", "La Molina", "Óvalo Fontana", 50, 28, 3, "Vía Javier Prado", listOf("Maletera amplia"), autoAccept = false, gpsReliable = false, distanceKm = 14.5)
     )
 
     val scheduledTrips = listOf(
@@ -94,7 +94,7 @@ object MockRepository {
             messages = listOf(
                 ChatMessage("m1", false, "¡Hola! Qué tal. Confirmo tu reserva para las 18:30 hrs hacia San Isidro.", "11:20 hrs"),
                 ChatMessage("m2", true, "¡Hola Carlos! Excelente. ¿El punto de encuentro es en el paradero frente al parque?", "11:25 hrs"),
-                ChatMessage("m3", false, "Exactamente en la bahía lateral del Óvalo. Te comparto el pin exacto abajo 👇", "11:28 hrs"),
+                ChatMessage("m3", false, "Exactamente en la bahía lateral del Óvalo. Te comparto el pin exacto abajo.", "11:28 hrs"),
                 ChatMessage("m4", false, "Punto de Recogida Confirmado", "11:29 hrs", ChatMessageType.LOCATION_PIN, "Av. José Larco 123, Miraflores"),
                 ChatMessage("m5", true, "Perfecto, ahí estaré 5 minutos antes con mochila negra. ¡Gracias!", "11:32 hrs"),
                 ChatMessage("m6", false, "\"Listo, ya voy en ruta por Av. Arequipa, llego en aprox. 10 minutos.\"", "11:40 hrs", ChatMessageType.VOICE_NOTE, "0:18")

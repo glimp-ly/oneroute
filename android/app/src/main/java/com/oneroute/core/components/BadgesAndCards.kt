@@ -278,7 +278,7 @@ fun DriverMiniCard(
                     RatingLabel(driver.rating)
                 }
                 Text(
-                    "${driver.vehicle} ${driver.color} • Placas ${driver.plate}",
+                    "${driver.vehicle} ${driver.color} • Placa ${driver.plate}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

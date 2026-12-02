@@ -100,13 +100,13 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
     if (showSosDialog) {
         AlertDialog(
             onDismissRequest = { showSosDialog = false },
-            title = { Text("Línea Crítica SOS 911") },
+            title = { Text("Línea Crítica SOS 105") },
             text = { Text("Esta línea atiende emergencias reales durante un trayecto activo con prioridad inmediata.") },
             confirmButton = {
                 TextButton(onClick = {
                     showSosDialog = false
                     Toast.makeText(context, "Conectando con línea crítica SOS...", Toast.LENGTH_SHORT).show()
-                }) { Text("Llamar 911", color = DangerRed) }
+                }) { Text("Llamar 105", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { showSosDialog = false }) { Text("Cancelar") } }
         )
@@ -200,7 +200,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                         icon = Icons.Rounded.Warning,
                         badge = "SOS",
                         title = "Línea Crítica",
-                        subtitle = "Prioridad 911",
+                        subtitle = "Prioridad 105",
                         container = DangerContainer,
                         iconBg = DangerRed,
                         iconTint = Color.White,

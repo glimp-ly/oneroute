@@ -88,16 +88,16 @@ data class HistoryTrip(
 )
 
 data class TripDraft(
-    val origin: String = "Condesa (Parque México)",
-    val destination: String = "Santa Fe (Edificio Arcos)",
+    val origin: String = "Miraflores (Parque Kennedy)",
+    val destination: String = "San Isidro (Centro Empresarial)",
     val dateLabel: String = "Hoy",
     val time: String = "18:30",
     val seats: Int = 3,
-    val pricePerSeat: Int = 65,
+    val pricePerSeat: Int = 24,
     val luggage: String = "Medio (Mochila / Maletín)",
     val rules: Set<String> = setOf("No fumar", "Aire acondicionado"),
-    val pickupPoint: String = "Av. México 123",
-    val pickupReference: String = "Frente al quiosco del Parque México",
+    val pickupPoint: String = "Av. José Larco 123",
+    val pickupReference: String = "Frente al paradero del Parque Kennedy",
     val acceptsNewBookings: Boolean = true,
     val autoAccept: Boolean = false,
     val distanceKm: Double = 14.8

@@ -75,7 +75,7 @@ private val slides = listOf(
     ),
     OnboardingSlide(
         title = "Comparte gastos en cada trayecto diario",
-        body = "Divide gasolina y casetas con personas de confianza, con tarifas claras y pagos directos desde tu billetera.",
+        body = "Divide combustible y peajes con personas de confianza, con tarifas claras y pagos directos desde tu billetera.",
         badgeTop = "0% comisión inicial",
         badgeBottom = "Ahorra hasta 65%"
     ),

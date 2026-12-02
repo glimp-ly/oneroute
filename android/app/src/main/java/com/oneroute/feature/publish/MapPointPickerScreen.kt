@@ -69,9 +69,9 @@ import kotlin.math.roundToInt
 private data class SuggestedPickup(val name: String, val address: String, val detail: String, val lat: Double, val lon: Double)
 
 private val suggestedPickups = listOf(
-    SuggestedPickup("Parque México", "Av. México 123", "Hipódromo Condesa, Cuauhtémoc, 06100, CDMX", 19.4124, 99.1691),
-    SuggestedPickup("Glorieta Popocatépetl", "Plaza Popocatépetl 42", "Hipódromo, Cuauhtémoc, 06100, CDMX", 19.4102, 99.1715),
-    SuggestedPickup("Metro Chilpancingo", "Av. Insurgentes Sur 360", "Roma Sur, Cuauhtémoc, 06760, CDMX", 19.4061, 99.1684)
+    SuggestedPickup("Parque Kennedy", "Av. José Larco 123", "Miraflores, Lima 15074", -12.1211, -77.0292),
+    SuggestedPickup("Óvalo Gutiérrez", "Av. Santa Cruz 850", "Miraflores / San Isidro, Lima", -12.1112, -77.0370),
+    SuggestedPickup("Centro Empresarial", "Av. Camino Real 456", "San Isidro, Lima 15073", -12.0968, -77.0365)
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -207,7 +207,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Shield, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(18.dp))
                         Text(
-                            "Zona permitida para ascenso rápido según normativa de movilidad CDMX. Sin fotomultas por detención momentánea.",
+                            "Zona permitida para ascenso rápido según normativa de tránsito de Lima. Sin fotopapeletas por detención momentánea.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

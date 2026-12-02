@@ -187,7 +187,7 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                                 IconBubble(Icons.Rounded.DirectionsCar, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
                                 Column {
                                     Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("${vehicle.colorName} • Placas ${vehicle.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${vehicle.colorName} • Placa ${vehicle.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }
@@ -216,9 +216,9 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconBubble(Icons.Rounded.Shield, size = 40, container = CardSurface, tint = PrimaryBlueDark)
                         Column {
-                            Text("Cobertura Total GNP & One Route", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Cobertura Total Rímac & OneRoute", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                "Viaje 100% protegido con póliza de seguro GNP para ocupantes y monitoreo telemático GPS satelital 24/7.",
+                                "Viaje 100% protegido con póliza de seguro SOAT y cobertura Rímac para ocupantes con monitoreo GPS 24/7.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -231,7 +231,7 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AvatarBadge(state.currentUser.initials, size = 36)
                     Text(
-                        "Publicas como ${state.currentUser.firstName} (${state.currentUser.rating} ★ • ${state.currentUser.sharedTrips} viajes). Los pasajeros podrán enviarte solicitudes al instante.",
+                        "Publicas como ${state.currentUser.firstName} (${state.currentUser.rating}/5 • ${state.currentUser.sharedTrips} viajes). Los pasajeros podrán enviarte solicitudes al instante.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )

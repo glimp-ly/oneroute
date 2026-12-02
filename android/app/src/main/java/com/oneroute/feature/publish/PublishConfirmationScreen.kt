@@ -62,13 +62,13 @@ import com.oneroute.core.theme.TextSecondary
 fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val trip = state.scheduledTrip(tripCode)
-    val origin = trip?.origin ?: "Condesa"
-    val originDetail = trip?.originDetail ?: "Parque México (Foro Lindbergh)"
-    val destination = trip?.destination ?: "Santa Fe"
-    val destinationDetail = trip?.destinationDetail ?: "Centro Financiero / Torre Arcos"
+    val origin = trip?.origin ?: "Miraflores"
+    val originDetail = trip?.originDetail ?: "Parque Kennedy (Av. José Larco)"
+    val destination = trip?.destination ?: "San Isidro"
+    val destinationDetail = trip?.destinationDetail ?: "Centro Empresarial / Av. Camino Real"
     val time = trip?.departure ?: "18:30"
     val arrival = trip?.arrival ?: "19:15"
-    val price = trip?.price ?: 195
+    val price = trip?.price ?: 72
 
     Scaffold(
         topBar = {

@@ -303,7 +303,7 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         Icon(Icons.Rounded.Warning, contentDescription = null, tint = WarningAmber)
                                         Text("Reportar Incidente en Viaje", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                     }
-                                    Text("Registra fallas mecánicas, desvíos, conflictos o acoso (distinto al botón SOS 911).", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Registra fallas mecánicas, desvíos, conflictos o acoso (distinto al botón SOS 105).", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         MockRepository.incidentCategories.forEach { cat ->
                                             SelectChip(text = cat, selected = incidentCat == cat, onClick = { incidentCat = cat })
