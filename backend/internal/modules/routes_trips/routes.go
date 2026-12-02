@@ -30,36 +30,25 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 		}
 	})
 
-	r.Route("/trips", func(trips chi.Router) {
-		if mw != nil {
-			trips.Use(mw.RequireAuth)
-			trips.With(mw.RequireApprovedDriver).Post("/", h.handleCreateTrip)
-		} else {
-			trips.Post("/", h.handleCreateTrip)
-		}
+	// Rutas planas sobre /api/v1 para coexistir con search_bookings y active_trip_gps sin colision de subrouters.
+	if mw != nil {
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/trips", h.handleCreateTrip)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Get("/trips/mine/driver", h.handleListDriverTrips)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Patch("/trips/{id}/accepting", h.handleToggleAccepting)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Get("/trips/{id}/requests", h.handleListRequests)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/trips/{id}/cancel", h.handleCancelTrip)
 
-		if mw != nil {
-			trips.With(mw.RequireApprovedDriver).Get("/mine/driver", h.handleListDriverTrips)
-			trips.With(mw.RequireApprovedDriver).Patch("/{id}/accepting", h.handleToggleAccepting)
-			trips.With(mw.RequireApprovedDriver).Get("/{id}/requests", h.handleListRequests)
-			trips.With(mw.RequireApprovedDriver).Post("/{id}/cancel", h.handleCancelTrip)
-		} else {
-			trips.Get("/mine/driver", h.handleListDriverTrips)
-			trips.Patch("/{id}/accepting", h.handleToggleAccepting)
-			trips.Get("/{id}/requests", h.handleListRequests)
-			trips.Post("/{id}/cancel", h.handleCancelTrip)
-		}
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/requests/{id}/accept", h.handleAcceptRequest)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/requests/{id}/reject", h.handleRejectRequest)
+	} else {
+		r.Post("/trips", h.handleCreateTrip)
+		r.Post("/trips/", h.handleCreateTrip)
+		r.Get("/trips/mine/driver", h.handleListDriverTrips)
+		r.Patch("/trips/{id}/accepting", h.handleToggleAccepting)
+		r.Get("/trips/{id}/requests", h.handleListRequests)
+		r.Post("/trips/{id}/cancel", h.handleCancelTrip)
 
-	})
-
-	r.Route("/requests", func(requests chi.Router) {
-		if mw != nil {
-			requests.Use(mw.RequireAuth)
-			requests.With(mw.RequireApprovedDriver).Post("/{id}/accept", h.handleAcceptRequest)
-			requests.With(mw.RequireApprovedDriver).Post("/{id}/reject", h.handleRejectRequest)
-		} else {
-			requests.Post("/{id}/accept", h.handleAcceptRequest)
-			requests.Post("/{id}/reject", h.handleRejectRequest)
-		}
-	})
+		r.Post("/requests/{id}/accept", h.handleAcceptRequest)
+		r.Post("/requests/{id}/reject", h.handleRejectRequest)
+	}
 }

@@ -20,6 +20,7 @@ import (
 	authidentity "github.com/glimp-ly/oneroute/backend/internal/modules/auth_identity"
 	messagingsafetysupport "github.com/glimp-ly/oneroute/backend/internal/modules/messaging_safety_support"
 	routestrips "github.com/glimp-ly/oneroute/backend/internal/modules/routes_trips"
+	searchbookings "github.com/glimp-ly/oneroute/backend/internal/modules/search_bookings"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
@@ -121,18 +122,31 @@ func NewRouter(deps AppDependencies) http.Handler {
 			}
 
 			if deps.AuthMiddleware != nil {
-				routestrips.NewHandler(routestrips.NewService(
-					routestrips.NewRepository(deps.Pool),
-					routestrips.Dependencies{
-						Routing:      deps.Routing,
+				searchBookingsSvc := searchbookings.NewService(
+					searchbookings.NewRepository(deps.Pool),
+					searchbookings.Dependencies{
 						Wallet:       deps.Wallet,
 						Notification: notificationPort,
 						Hub:          deps.Hub,
 						Logger:       logger,
 					},
-				)).RegisterRoutes(rest, deps.AuthMiddleware)
+				)
+				routesTripsSvc := routestrips.NewService(
+					routestrips.NewRepository(deps.Pool),
+					routestrips.Dependencies{
+						Routing:      deps.Routing,
+						Wallet:       deps.Wallet,
+						Booking:      searchBookingsSvc.Port(),
+						Notification: notificationPort,
+						Hub:          deps.Hub,
+						Logger:       logger,
+					},
+				)
+				searchBookingsSvc.SetTripPort(routesTripsSvc.Port())
+
+				routestrips.NewHandler(routesTripsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
+				searchbookings.NewHandler(searchBookingsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
-			// - search_bookings: searchBookingsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 		})

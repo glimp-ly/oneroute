@@ -66,6 +66,7 @@ import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.remote.routes.LocalRoutesController
+import com.oneroute.data.remote.bookings.LocalBookingsController
 import kotlinx.coroutines.delay
 
 @Composable
@@ -197,6 +198,7 @@ fun PassengerHoldConfirmationDialog(
     onConfirmed: (ScheduledTrip) -> Unit
 ) {
     val context = LocalContext.current
+    val bookingsController = LocalBookingsController.current
     var secondsLeft by remember(request.id) { mutableIntStateOf(request.remainingSeconds.coerceIn(1, 60)) }
 
     LaunchedEffect(request.id) {
@@ -239,24 +241,61 @@ fun PassengerHoldConfirmationDialog(
         },
         confirmButton = {
             PrimaryPillButton(
-                text = "Confirmar reserva ahora",
+                text = if (state.bookingsBusy) "Confirmando..." else "Confirmar reserva ahora",
                 icon = Icons.Rounded.CheckCircle,
-                enabled = secondsLeft > 0,
+                enabled = secondsLeft > 0 && !state.bookingsBusy,
                 onClick = {
-                    val booked = state.confirmHeldRequest(request.id)
-                    if (booked != null) {
-                        Toast.makeText(context, "¡Reserva confirmada! Otras solicitudes activas fueron canceladas.", Toast.LENGTH_LONG).show()
-                        onConfirmed(booked)
+                    if (bookingsController != null && state.isAuthenticated) {
+                        bookingsController.confirmHold(
+                            reservationId = request.id,
+                            onSuccess = { confirmed ->
+                                Toast.makeText(context, "Reserva ${confirmed.codigo} confirmada.", Toast.LENGTH_LONG).show()
+                                val match = state.scheduledTrip(confirmed.reservaId) ?: ScheduledTrip(
+                                    id = confirmed.reservaId,
+                                    role = com.oneroute.data.model.TripRole.PASSENGER,
+                                    dateTag = "Hoy",
+                                    seatInfo = "${confirmed.asientosReservados} asiento(s)",
+                                    status = "Confirmada",
+                                    departure = "08:00",
+                                    arrival = "08:30",
+                                    origin = request.pickupPoint,
+                                    originDetail = request.pickupPoint,
+                                    destination = request.destinationPoint,
+                                    destinationDetail = request.destinationPoint,
+                                    durationMin = 30,
+                                    price = confirmed.precioTotal.toInt(),
+                                    boardingCode = confirmed.codigo,
+                                    seatsCount = confirmed.asientosReservados
+                                )
+                                onConfirmed(match)
+                            },
+                            onError = { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        )
                     } else {
-                        Toast.makeText(context, "No se pudo confirmar la reserva", Toast.LENGTH_SHORT).show()
+                        val booked = state.confirmHeldRequest(request.id)
+                        if (booked != null) {
+                            Toast.makeText(context, "¡Reserva confirmada! Otras solicitudes activas fueron canceladas.", Toast.LENGTH_LONG).show()
+                            onConfirmed(booked)
+                        } else {
+                            Toast.makeText(context, "No se pudo confirmar la reserva", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             )
         },
         dismissButton = {
             TextButton(onClick = {
-                state.cancelPendingRequestByPassenger(request.id)
-                onDismiss()
+                if (bookingsController != null && state.isAuthenticated) {
+                    bookingsController.cancelRequest(request.id) { _, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    }
+                } else {
+                    state.cancelPendingRequestByPassenger(request.id)
+                    onDismiss()
+                }
             }) { Text("Cancelar retención", color = DangerRed) }
         }
     )
@@ -270,6 +309,7 @@ fun ModifyReservationDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val bookingsController = LocalBookingsController.current
     var mode by remember { mutableIntStateOf(initialTab) }
     var newPickup by remember(trip.id) { mutableStateOf(trip.originDetail) }
     var newDest by remember(trip.id) { mutableStateOf(trip.destinationDetail) }
@@ -303,9 +343,11 @@ fun ModifyReservationDialog(
                         } else {
                             Text("Solo se permite 1 cambio de destino sobre la ruta operativa. Si reduce tarifa, se acredita a tu Saldo Pasajero.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             AppTextField(value = newDest, onValueChange = { newDest = it }, label = "Nuevo destino en ruta", leadingIcon = Icons.Rounded.LocationOn)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SelectChip("-S/ 4 (Más cerca)", priceDelta == -4, { priceDelta = -4 })
-                                SelectChip("+S/ 6 (Más lejos)", priceDelta == 6, { priceDelta = 6 })
+                            if (!state.isAuthenticated) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SelectChip("-S/ 4 (Más cerca)", priceDelta == -4, { priceDelta = -4 })
+                                    SelectChip("+S/ 6 (Más lejos)", priceDelta == 6, { priceDelta = 6 })
+                                }
                             }
                         }
                     }
@@ -315,7 +357,7 @@ fun ModifyReservationDialog(
                             Text("Nueva cantidad:", style = MaterialTheme.typography.titleSmall)
                             CounterStepper(value = newSeats, onChange = { newSeats = it }, range = 1..4)
                         }
-                        if (newSeats < trip.seatsCount) {
+                        if (newSeats < trip.seatsCount && !state.isAuthenticated) {
                             SelectChip(
                                 text = if (paidAlready) "Ya pagado (retención 24 h)" else "Antes de pagar",
                                 selected = paidAlready,
@@ -327,15 +369,32 @@ fun ModifyReservationDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val ok = when (mode) {
-                    0 -> state.modifyTripPickup(trip.id, newPickup)
-                    1 -> state.modifyTripDestination(trip.id, newDest, priceDelta)
-                    else -> state.modifyTripSeats(trip.id, newSeats, paidAlready)
+            val limitReached = (mode == 0 && trip.pickupChangesUsed >= 1) ||
+                (mode == 1 && trip.destinationChangesUsed >= 1)
+            TextButton(
+                enabled = !state.bookingsBusy && !limitReached,
+                onClick = {
+                    if (bookingsController != null && state.isAuthenticated) {
+                        val onRes: (Boolean, String) -> Unit = { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            if (ok) onDismiss()
+                        }
+                        when (mode) {
+                            0 -> bookingsController.modifyPickup(trip.id, newPickup, "Cambio de recogida", onRes)
+                            1 -> bookingsController.modifyDestination(trip.id, newDest, "Cambio de destino", onRes)
+                            else -> bookingsController.modifySeats(trip.id, newSeats, "Cambio de asientos", onRes)
+                        }
+                    } else {
+                        val ok = when (mode) {
+                            0 -> state.modifyTripPickup(trip.id, newPickup)
+                            1 -> state.modifyTripDestination(trip.id, newDest, priceDelta)
+                            else -> state.modifyTripSeats(trip.id, newSeats, paidAlready)
+                        }
+                        Toast.makeText(context, if (ok) "Modificación aplicada" else "No se pudo aplicar la modificación", Toast.LENGTH_SHORT).show()
+                        if (ok) onDismiss()
+                    }
                 }
-                Toast.makeText(context, if (ok) "Modificación aplicada" else "No se pudo aplicar la modificación", Toast.LENGTH_SHORT).show()
-                if (ok) onDismiss()
-            }) { Text("Aplicar cambio") }
+            ) { Text("Aplicar cambio") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } }
     )

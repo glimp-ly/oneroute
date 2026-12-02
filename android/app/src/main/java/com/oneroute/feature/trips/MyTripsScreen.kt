@@ -43,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,11 +95,17 @@ import com.oneroute.data.model.RideRequestStatus
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.model.TripRole
 import com.oneroute.data.remote.routes.LocalRoutesController
-import androidx.compose.runtime.LaunchedEffect
+import com.oneroute.data.remote.bookings.LocalBookingsController
 
 @Composable
 fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val bookingsController = LocalBookingsController.current
+    LaunchedEffect(bookingsController, state.isAuthenticated) {
+        if (bookingsController != null && state.isAuthenticated) {
+            bookingsController.syncMyBookings()
+        }
+    }
     var roleIndex by rememberSaveable(initialRole) { mutableIntStateOf(initialRole) }
     val selectedRole = if (roleIndex == 0) TripRole.PASSENGER else TripRole.DRIVER
     val filteredTrips = state.scheduledTrips.filter { it.role == selectedRole }
@@ -225,7 +232,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                                             modifier = Modifier.weight(1f),
                                             onClick = { holdDialogRequest = req }
                                         )
-                                    } else {
+                                    } else if (!state.isAuthenticated) {
                                         TonalPillButton(
                                             text = "Simular aceptación",
                                             modifier = Modifier.weight(1f),
@@ -235,7 +242,15 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                                     OutlinedPillButton(
                                         text = "Cancelar",
                                         modifier = Modifier.weight(0.7f),
-                                        onClick = { state.cancelPendingRequestByPassenger(req.id) }
+                                        onClick = {
+                                            if (bookingsController != null && state.isAuthenticated) {
+                                                bookingsController.cancelRequest(req.id) { _, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                state.cancelPendingRequestByPassenger(req.id)
+                                            }
+                                        }
                                     )
                                 }
                             }

@@ -16,6 +16,8 @@ import com.oneroute.data.remote.auth.AuthSessionController
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.routes.RoutesController
+import com.oneroute.data.remote.bookings.BookingsController
+import com.oneroute.data.remote.bookings.LocalBookingsController
 import kotlinx.coroutines.launch
 import com.oneroute.feature.auth.ForgotPasswordScreen
 import com.oneroute.feature.auth.LoginScreen
@@ -59,7 +61,8 @@ fun AppNavHost(
     state: AppState,
     nav: AppNavigator,
     authController: AuthSessionController? = null,
-    routesController: RoutesController? = null
+    routesController: RoutesController? = null,
+    bookingsController: BookingsController? = null
 ) {
     val route = nav.current
     val isAuth = route.isAuthRoute()
@@ -92,7 +95,8 @@ fun AppNavHost(
         CompositionLocalProvider(
             LocalOpenAppMenu provides if (isAuth) null else ({ scope.launch { drawerState.open() } }),
             LocalAuthController provides authController,
-            LocalRoutesController provides routesController
+            LocalRoutesController provides routesController,
+            LocalBookingsController provides bookingsController
         ) {
             if (variant == null) {
                 screen()

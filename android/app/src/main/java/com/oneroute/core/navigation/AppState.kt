@@ -67,6 +67,18 @@ class AppState {
         private set
     var authError by mutableStateOf<String?>(null)
         private set
+    var bookingsBusy by mutableStateOf(false)
+        private set
+    var bookingsError by mutableStateOf<String?>(null)
+        private set
+    var searchOriginQuery by mutableStateOf("Ovalo de Miraflores")
+        private set
+    var searchDestinationQuery by mutableStateOf("Centro Empresarial San Isidro")
+        private set
+    var searchPassengers by mutableStateOf(1)
+        private set
+
+    private var remoteAttemptsByTrip by mutableStateOf<Map<String, Int>>(emptyMap())
 
     private var publishedCounter = 0
     private var generatedId = 0
@@ -155,6 +167,66 @@ class AppState {
         driverApproved = false
         authBusy = false
         authError = null
+        bookingsBusy = false
+        bookingsError = null
+        availableTrips = emptyList()
+        scheduledTrips = emptyList()
+        rideRequests = emptyList()
+        historyTrips = emptyList()
+        emergencyContacts = emptyList()
+        remoteAttemptsByTrip = emptyMap()
+    }
+
+    fun updateBookingsBusy(busy: Boolean) {
+        bookingsBusy = busy
+    }
+
+    fun updateBookingsError(message: String?) {
+        bookingsError = message
+    }
+
+    fun updateSearchFilters(origin: String, destination: String, seats: Int) {
+        searchOriginQuery = origin
+        searchDestinationQuery = destination
+        searchPassengers = seats.coerceIn(1, 4)
+    }
+
+    fun applyRemoteAvailableTrips(trips: List<AvailableTrip>) {
+        availableTrips = trips
+    }
+
+    fun upsertRemoteAvailableTrip(trip: AvailableTrip) {
+        availableTrips = if (availableTrips.any { it.id == trip.id }) {
+            availableTrips.map { if (it.id == trip.id) trip else it }
+        } else {
+            listOf(trip) + availableTrips
+        }
+    }
+
+    fun setTripAttemptsUsed(tripId: String, attempts: Int) {
+        remoteAttemptsByTrip = remoteAttemptsByTrip + (tripId to attempts)
+    }
+
+    fun upsertPassengerRequest(request: RideRequest) {
+        rideRequests = listOf(request) + rideRequests.filterNot { it.id == request.id || (!it.isIncomingForDriver && it.tripId == request.tripId && it.status == RideRequestStatus.PENDIENTE) }
+    }
+
+    fun removePassengerRequest(id: String) {
+        rideRequests = rideRequests.filterNot { it.id == id }
+    }
+
+    fun applyRemoteMyBookings(
+        scheduledPassengerTrips: List<ScheduledTrip>,
+        driverTripsToKeep: List<ScheduledTrip>,
+        passengerRequests: List<RideRequest>,
+        incomingDriverRequestsToKeep: List<RideRequest>,
+        historyTrips: List<HistoryTrip>? = null
+    ) {
+        scheduledTrips = scheduledPassengerTrips + driverTripsToKeep
+        rideRequests = passengerRequests + incomingDriverRequestsToKeep
+        if (historyTrips != null) {
+            this.historyTrips = historyTrips
+        }
     }
 
     fun registerUser(name: String, email: String, phone: String) {
@@ -169,10 +241,12 @@ class AppState {
 
     fun availableTrip(id: String): AvailableTrip? = availableTrips.firstOrNull { it.id == id }
 
-    fun attemptsUsedForTrip(tripId: String): Int =
-        rideRequests
+    fun attemptsUsedForTrip(tripId: String): Int {
+        val local = rideRequests
             .filter { !it.isIncomingForDriver && it.tripId == tripId }
             .maxOfOrNull { it.attemptsUsed } ?: 0
+        return maxOf(local, remoteAttemptsByTrip[tripId] ?: 0)
+    }
 
     /**
      * Flujo del Word: Solicitud -> Aceptación (manual o automática) -> Hold 60 s -> Confirmación del pasajero.

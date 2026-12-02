@@ -14,6 +14,9 @@ import com.oneroute.data.remote.auth.AuthSessionController
 import com.oneroute.data.remote.routes.RoutesApi
 import com.oneroute.data.remote.routes.RoutesController
 import com.oneroute.data.remote.routes.RoutesRepository
+import com.oneroute.data.remote.bookings.BookingsApi
+import com.oneroute.data.remote.bookings.BookingsController
+import com.oneroute.data.remote.bookings.BookingsRepository
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state = AppState()
@@ -52,6 +55,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             api = networkModule.createService<RoutesApi>(),
             gson = networkModule.gson
         ),
+        scope = viewModelScope
+    )
+
+    // Modulo 3 (search_bookings)
+    val bookingsRepository = BookingsRepository(
+        api = networkModule.createService<BookingsApi>(),
+        gson = networkModule.gson
+    )
+
+    val bookingsController = BookingsController(
+        state = state,
+        repository = bookingsRepository,
+        webSocketClient = networkModule.webSocketClient,
         scope = viewModelScope
     )
 

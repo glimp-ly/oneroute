@@ -25,7 +25,8 @@ class MainActivity : ComponentActivity() {
                     state = viewModel.state,
                     nav = viewModel.navigator,
                     authController = viewModel.authController,
-                    routesController = viewModel.routesController
+                    routesController = viewModel.routesController,
+                    bookingsController = viewModel.bookingsController
                 )
             }
         }
