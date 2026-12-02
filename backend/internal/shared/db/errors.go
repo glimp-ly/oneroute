@@ -96,6 +96,13 @@ func MapPgError(err error) error {
 			Message: "Formato de identificador o parametro invalido.",
 			Cause:   pgErr,
 		}
+	case "40P01": // deadlock_detected
+		return &PgAppError{
+			Status:  http.StatusConflict,
+			Code:    "CONCURRENCY_CONFLICT",
+			Message: "Conflicto de concurrencia al actualizar la reserva. Intenta nuevamente.",
+			Cause:   pgErr,
+		}
 	case "P0001": // raise_exception from triggers/functions
 		return mapRaiseException(pgErr)
 	default:

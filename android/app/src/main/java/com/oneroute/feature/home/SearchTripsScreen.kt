@@ -32,6 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,10 @@ import com.oneroute.core.components.SelectChip
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.core.theme.DangerContainer
+import com.oneroute.data.remote.bookings.LocalBookingsController
+import java.time.LocalDate
+import java.time.ZoneId
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -70,13 +75,33 @@ import com.oneroute.core.theme.TextSecondary
 @Composable
 fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
-    var origin by rememberSaveable { mutableStateOf("Metro Insurgentes") }
-    var destination by rememberSaveable { mutableStateOf("Centro Comercial Santa Fe") }
-    val dates = listOf("Hoy", "Mañana", "Viernes 24")
+    val bookingsController = LocalBookingsController.current
+    var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
+    var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
+    val dates = listOf("Todos", "Hoy", "Mañana")
     var selectedDate by rememberSaveable { mutableIntStateOf(0) }
-    var passengers by rememberSaveable { mutableIntStateOf(1) }
+    var passengers by rememberSaveable { mutableIntStateOf(state.searchPassengers) }
     val sortOptions = listOf("Menor precio", "Salida próxima", "Calificación 4.8+")
     var selectedSort by rememberSaveable { mutableIntStateOf(0) }
+
+    val selectedDateIso: String? = when (selectedDate) {
+        1 -> LocalDate.now(ZoneId.of("America/Lima")).toString()
+        2 -> LocalDate.now(ZoneId.of("America/Lima")).plusDays(1).toString()
+        else -> null
+    }
+
+    LaunchedEffect(bookingsController, state.isAuthenticated, origin, destination, passengers, selectedDateIso) {
+        if (bookingsController != null && state.isAuthenticated) {
+            kotlinx.coroutines.delay(350L)
+            bookingsController.searchTrips(
+                originText = origin,
+                destinationText = destination,
+                seats = passengers,
+                useSpatialFilter = true,
+                dateIso = selectedDateIso
+            )
+        }
+    }
 
     val filteredTrips = state.availableTrips
         .filter { it.seatsLeft >= passengers }
@@ -192,7 +217,24 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
                     Text("${filteredTrips.size} viajes disponibles", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                        Text("Actualizado en vivo", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(
+                            if (state.bookingsBusy) "Actualizando..." else "Actualizado en vivo",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            if (!state.bookingsError.isNullOrBlank()) {
+                item {
+                    AppCard(container = DangerContainer, corner = 16) {
+                        Text(
+                            text = state.bookingsError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DangerRed,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
             }

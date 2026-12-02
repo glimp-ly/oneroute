@@ -65,6 +65,8 @@ import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.bookings.LocalBookingsController
+import com.oneroute.data.remote.bookings.QuoteResponseDto
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerContainer
@@ -86,7 +88,12 @@ import kotlinx.coroutines.delay
 @Composable
 fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val bookingsController = LocalBookingsController.current
     val trip = state.availableTrip(tripId)
+
+    LaunchedEffect(tripId, bookingsController) {
+        bookingsController?.loadTripDetail(tripId)
+    }
 
     var showRequestSheet by remember { mutableStateOf(false) }
     var pickupInput by remember(trip?.id) { mutableStateOf(trip?.originDetail ?: "") }
@@ -94,11 +101,44 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
     var seatsInput by remember { mutableIntStateOf(1) }
     var selectedPayId by remember(state.selectedPaymentId) { mutableStateOf(state.selectedPaymentId) }
     var activeRequestId by remember { mutableStateOf<String?>(null) }
+    var liveQuote by remember(tripId) { mutableStateOf<QuoteResponseDto?>(null) }
+    var quoteError by remember(tripId) { mutableStateOf<String?>(null) }
 
-    val activeRequest = activeRequestId?.let { id -> state.rideRequests.firstOrNull { it.id == id } }
+    LaunchedEffect(showRequestSheet, pickupInput, destInput, seatsInput, bookingsController, state.isAuthenticated) {
+        if (showRequestSheet && bookingsController != null && state.isAuthenticated && trip != null) {
+            delay(250L)
+            bookingsController.quoteTrip(
+                tripId = trip.id,
+                pickupText = pickupInput,
+                destinationText = destInput,
+                seats = seatsInput,
+                onQuoted = {
+                    liveQuote = it
+                    quoteError = null
+                },
+                onError = { msg ->
+                    liveQuote = null
+                    quoteError = msg
+                }
+            )
+        }
+    }
+
+    val activeRequest = activeRequestId?.let { id ->
+        state.rideRequests.firstOrNull { it.id == id } ?: run {
+            val tripRequests = state.rideRequests.filter { it.tripId == tripId && !it.isIncomingForDriver }
+            tripRequests.firstOrNull { it.status == RideRequestStatus.ACEPTADA_HOLD }
+                ?: tripRequests.firstOrNull { it.status == RideRequestStatus.PENDIENTE }
+                ?: tripRequests.firstOrNull {
+                    it.status == RideRequestStatus.RECHAZADA || it.status == RideRequestStatus.EXPIRADA
+                }
+        }
+    }
     val attemptsUsed = trip?.let { state.attemptsUsedForTrip(it.id) } ?: 0
 
     if (showRequestSheet && trip != null) {
+        val estimatedTotalLabel = liveQuote?.let { "S/ ${"%.2f".format(it.precioTotal)} PEN (${it.distanciaTramoKm} km)" }
+            ?: "S/ ${trip.price * seatsInput}.00 PEN"
         AlertDialog(
             onDismissRequest = { showRequestSheet = false },
             title = { Text("Solicitar Tramo de Viaje") },
@@ -122,20 +162,41 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             SelectChip(text = pm.name, selected = selectedPayId == pm.id, onClick = { selectedPayId = pm.id })
                         }
                     }
-                    Text("Total estimado: S/ ${trip.price * seatsInput}.00 PEN • Intentos usados: $attemptsUsed/3", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
+                    Text("Total estimado: $estimatedTotalLabel • Intentos usados: $attemptsUsed/3", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
+                    if (!quoteError.isNullOrBlank()) {
+                        Text(quoteError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = DangerRed)
+                    }
                 }
             },
             confirmButton = {
                 PrimaryPillButton(
-                    text = "Enviar solicitud",
+                    text = if (state.bookingsBusy) "Enviando..." else "Enviar solicitud",
+                    enabled = !state.bookingsBusy,
                     onClick = {
-                        val methodName = state.paymentMethods.firstOrNull { it.id == selectedPayId }?.name
-                        val req = state.requestTrip(trip.id, pickupInput, destInput, seatsInput, methodName)
-                        showRequestSheet = false
-                        if (req != null) {
-                            activeRequestId = req.id
+                        val methodName = state.paymentMethods.firstOrNull { it.id == selectedPayId }?.name ?: "Pago digital"
+                        if (bookingsController != null && state.isAuthenticated) {
+                            bookingsController.createRequest(
+                                tripId = trip.id,
+                                pickupText = pickupInput,
+                                destinationText = destInput,
+                                seats = seatsInput,
+                                paymentMethodName = methodName,
+                                onSuccess = { created ->
+                                    showRequestSheet = false
+                                    activeRequestId = created.id
+                                },
+                                onError = { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            )
                         } else {
-                            Toast.makeText(context, "No se pudo enviar (verifica cupo o límite de 3 intentos)", Toast.LENGTH_LONG).show()
+                            val req = state.requestTrip(trip.id, pickupInput, destInput, seatsInput, methodName)
+                            showRequestSheet = false
+                            if (req != null) {
+                                activeRequestId = req.id
+                            } else {
+                                Toast.makeText(context, "No se pudo enviar (verifica cupo o límite de 3 intentos)", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                 )
@@ -147,7 +208,7 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
     if (activeRequest != null) {
         when (activeRequest.status) {
             RideRequestStatus.PENDIENTE -> {
-                var secondsLeft by remember(activeRequest.id) { mutableIntStateOf(60) }
+                var secondsLeft by remember(activeRequest.id) { mutableIntStateOf(activeRequest.remainingSeconds.coerceIn(1, 60)) }
                 LaunchedEffect(activeRequest.id) {
                     while (secondsLeft > 0) {
                         delay(1000L)
@@ -166,17 +227,26 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Tu solicitud fue enviada a ${activeRequest.driverName}. Si cancelas ahora antes de que responda, no consumes un intento.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            TonalPillButton(
-                                text = "Simular aceptación del conductor",
-                                onClick = { state.acceptRideRequest(activeRequest.id) }
-                            )
+                            if (!state.isAuthenticated) {
+                                TonalPillButton(
+                                    text = "Simular aceptación del conductor",
+                                    onClick = { state.acceptRideRequest(activeRequest.id) }
+                                )
+                            }
                         }
                     },
                     confirmButton = {
                         TextButton(onClick = {
-                            state.cancelPendingRequestByPassenger(activeRequest.id)
-                            activeRequestId = null
-                            Toast.makeText(context, "Solicitud cancelada sin consumir intento", Toast.LENGTH_SHORT).show()
+                            if (bookingsController != null && state.isAuthenticated) {
+                                bookingsController.cancelRequest(activeRequest.id) { ok, msg ->
+                                    if (ok) activeRequestId = null
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                state.cancelPendingRequestByPassenger(activeRequest.id)
+                                activeRequestId = null
+                                Toast.makeText(context, "Solicitud cancelada sin consumir intento", Toast.LENGTH_SHORT).show()
+                            }
                         }) { Text("Cancelar solicitud", color = DangerRed) }
                     }
                 )
@@ -198,7 +268,7 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     title = { Text(if (activeRequest.status == RideRequestStatus.EXPIRADA) "Solicitud Expirada" else "Solicitud Rechazada") },
                     text = {
                         Text(
-                            "Motivo: ${activeRequest.rejectionReason ?: "Tiempo de respuesta vencido"}. Intentos consumidos: ${activeRequest.attemptsUsed}/${activeRequest.maxAttempts}.",
+                            "Motivo: ${activeRequest.rejectionReason?.takeIf { it.isNotBlank() } ?: "Tiempo de respuesta vencido"}. Intentos consumidos: ${activeRequest.attemptsUsed}/${activeRequest.maxAttempts}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

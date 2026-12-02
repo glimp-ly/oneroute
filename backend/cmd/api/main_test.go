@@ -270,3 +270,34 @@ func TestIdentityModuleMounted(t *testing.T) {
 		t.Fatal("La ruta /api/v1/me debe exigir sesion.")
 	}
 }
+
+func TestSearchBookingsAndRoutesTripsCoexistWithoutRouteCollision(t *testing.T) {
+	router := NewRouter(AppDependencies{
+		Logger:         newTestLogger(),
+		AuthMiddleware: auth.NewMiddleware(nil, nil),
+	})
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/trips/search"},
+		{http.MethodGet, "/api/v1/trips/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/trips/11111111-1111-1111-1111-111111111111/quote"},
+		{http.MethodPost, "/api/v1/trips/11111111-1111-1111-1111-111111111111/requests"},
+		{http.MethodDelete, "/api/v1/requests/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/reservations/11111111-1111-1111-1111-111111111111/confirm"},
+		{http.MethodGet, "/api/v1/reservations/mine"},
+		{http.MethodGet, "/api/v1/trips/mine/driver"},
+		{http.MethodPost, "/api/v1/requests/11111111-1111-1111-1111-111111111111/accept"},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
+			t.Errorf("%s %s devolvio %d (colision de rutas)", tc.method, tc.path, rec.Code)
+		}
+	}
+}

@@ -37,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,9 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.bookings.LocalBookingsController
+import java.time.LocalDate
+import java.time.ZoneId
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -74,11 +78,18 @@ import com.oneroute.core.theme.TextSecondary
 
 @Composable
 fun HomeScreen(state: AppState, nav: AppNavigator) {
-    var origin by rememberSaveable { mutableStateOf("Mi ubicación actual") }
-    var destination by rememberSaveable { mutableStateOf("Santa Fe, Ciudad de México") }
+    val bookingsController = LocalBookingsController.current
+    var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
+    var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
     val schedules = listOf("Hoy, 18:30", "Hoy, 19:00", "Mañana, 07:30")
     var scheduleIndex by rememberSaveable { mutableIntStateOf(0) }
-    var passengers by rememberSaveable { mutableIntStateOf(1) }
+    var passengers by rememberSaveable { mutableIntStateOf(state.searchPassengers) }
+
+    LaunchedEffect(bookingsController, state.isAuthenticated) {
+        if (bookingsController != null && state.isAuthenticated) {
+            bookingsController.searchTrips(useSpatialFilter = false)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -116,10 +127,10 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
         ScreenList(padding) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Hola, ${state.currentUser.firstName} 👋", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                    Text("Hola, ${state.currentUser.firstName}", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                     Text("¿A dónde viajas hoy?", style = MaterialTheme.typography.bodyLarge, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill("Av. Reforma, CDMX", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
+                        StatusPill("Miraflores, Lima", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
                         StatusPill("En tiempo real", container = SoftContainer, content = PrimaryBlue)
                     }
                 }
@@ -182,7 +193,22 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                         PrimaryPillButton(
                             text = "Buscar viaje",
                             icon = Icons.Rounded.Search,
-                            onClick = { nav.selectTab(MainTab.BUSCAR) }
+                            onClick = {
+                                val todayLima = LocalDate.now(ZoneId.of("America/Lima"))
+                                val dateIso = if (scheduleIndex == 2) {
+                                    todayLima.plusDays(1).toString()
+                                } else {
+                                    todayLima.toString()
+                                }
+                                bookingsController?.searchTrips(
+                                    originText = origin,
+                                    destinationText = destination,
+                                    seats = passengers,
+                                    useSpatialFilter = true,
+                                    dateIso = dateIso
+                                ) ?: state.updateSearchFilters(origin, destination, passengers)
+                                nav.selectTab(MainTab.BUSCAR)
+                            }
                         )
                     }
                 }

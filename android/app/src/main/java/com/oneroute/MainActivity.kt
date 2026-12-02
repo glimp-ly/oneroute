@@ -24,7 +24,8 @@ class MainActivity : ComponentActivity() {
                 AppNavHost(
                     state = viewModel.state,
                     nav = viewModel.navigator,
-                    authController = viewModel.authController
+                    authController = viewModel.authController,
+                    bookingsController = viewModel.bookingsController
                 )
             }
         }
