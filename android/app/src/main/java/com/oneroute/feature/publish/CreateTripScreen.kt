@@ -69,6 +69,7 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.core.theme.WarningAmber
 import kotlin.math.roundToInt
 
 private val luggageOptions = listOf(
@@ -153,10 +154,39 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                         )
                         AppTextField(
                             value = draft.destination,
-                            onValueChange = { v -> state.updateDraft { it.copy(destination = v) } },
+                            // Un destino escrito a mano no tiene coordenadas: se pide elegirlo de la lista.
+                            onValueChange = { v ->
+                                state.updateDraft { it.copy(destination = v, destinationLat = null, destinationLng = null) }
+                            },
                             label = "Destino final",
                             leadingIcon = Icons.Rounded.LocationOn
                         )
+
+                        Text("Destinos frecuentes", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            frequentDestinations.forEach { place ->
+                                SelectChip(
+                                    text = place.name,
+                                    selected = draft.destinationLat == place.lat && draft.destinationLng == place.lng,
+                                    onClick = {
+                                        state.updateDraft {
+                                            it.copy(
+                                                destination = place.draftLabel(),
+                                                destinationLat = place.lat,
+                                                destinationLng = place.lng
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        if (draft.destinationLat == null) {
+                            Text(
+                                "Elige un destino de la lista para que podamos calcular la ruta.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
+                            )
+                        }
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Surface(
@@ -170,7 +200,19 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                                 }
                             }
                             Surface(
-                                onClick = { state.updateDraft { it.copy(origin = it.destination, destination = it.origin) } },
+                                // Al intercambiar, las coordenadas viajan con su texto.
+                                onClick = {
+                                    state.updateDraft {
+                                        it.copy(
+                                            origin = it.destination,
+                                            destination = it.origin,
+                                            originLat = it.destinationLat,
+                                            originLng = it.destinationLng,
+                                            destinationLat = it.originLat,
+                                            destinationLng = it.originLng
+                                        )
+                                    }
+                                },
                                 color = PrimaryContainer,
                                 shape = CircleShape
                             ) {

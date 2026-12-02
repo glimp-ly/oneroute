@@ -59,12 +59,25 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.remote.routes.LocalRoutesController
+import com.oneroute.core.theme.DangerRed
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.runtime.LaunchedEffect
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
     val draft = state.tripDraft
     val vehicle = state.vehicle
+    val routes = LocalRoutesController.current
+    // Con backend, el saldo de comisiones lo valida el servidor (COMMISSION_BALANCE_LOW).
+    val canPublish = if (routes != null) !state.routesBusy else state.canPublishTrip()
+
+    // Distancia y duracion reales de OSRM para el resumen.
+    LaunchedEffect(Unit) {
+        routes?.clearError()
+        routes?.previewDraftRoute()
+    }
 
     Scaffold(
         topBar = {
@@ -90,15 +103,26 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                         onClick = { nav.back() }
                     )
                     PrimaryPillButton(
-                        text = if (state.canPublishTrip()) "Publicar viaje ahora" else "Recarga comisiones primero",
+                        text = when {
+                            state.routesBusy -> "Publicando..."
+                            canPublish -> "Publicar viaje ahora"
+                            else -> "Recarga comisiones primero"
+                        },
                         trailingIcon = Icons.Rounded.RocketLaunch,
-                        enabled = state.canPublishTrip(),
+                        enabled = canPublish,
                         modifier = Modifier.weight(1.6f),
                         onClick = {
-                            val published = state.publishDraftTrip()
-                            if (published != null) {
-                                nav.resetTo(Route.Home)
-                                nav.navigate(Route.PublishConfirmation(published.id))
+                            if (routes != null) {
+                                routes.publishDraft { tripId ->
+                                    nav.resetTo(Route.Home)
+                                    nav.navigate(Route.PublishConfirmation(tripId))
+                                }
+                            } else {
+                                val published = state.publishDraftTrip()
+                                if (published != null) {
+                                    nav.resetTo(Route.Home)
+                                    nav.navigate(Route.PublishConfirmation(published.id))
+                                }
                             }
                         }
                     )
@@ -108,6 +132,9 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         ScreenList(padding) {
+            state.routesError?.let { mensaje ->
+                item { PublishErrorBanner(mensaje) }
+            }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     StatusPill("Paso final de publicación", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.CheckCircle)
@@ -266,6 +293,21 @@ private fun SeatBox(label: String, status: String, active: Boolean, modifier: Mo
             )
             Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
             Text(status, style = MaterialTheme.typography.labelSmall, color = if (active) PrimaryBlue else TextMuted)
+        }
+    }
+}
+
+/** Aviso de error del backend al publicar, con los colores del tema. */
+@Composable
+private fun PublishErrorBanner(message: String) {
+    Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = DangerRed, modifier = Modifier.size(20.dp))
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = DangerRed)
         }
     }
 }

@@ -95,8 +95,7 @@ const motivoDePrueba = "Se averio el vehiculo camino al punto de recogida"
 // transaccion, y aviso a todos los pasajeros afectados.
 func TestCancelTripReembolsaLoDigitalYAvisaATodos(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	reservas := tresReservasCanceladas()
 	wallet := &walletSpy{}
@@ -173,8 +172,7 @@ func TestCancelTripReembolsaLoDigitalYAvisaATodos(t *testing.T) {
 // Escenario 2: si un reembolso falla, nada se aplica.
 func TestCancelTripRevierteSiFallaUnReembolso(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	notifier := &notifierSpy{}
 	svc := NewService(NewRepository(pool), Dependencies{
@@ -204,8 +202,7 @@ func TestCancelTripRevierteSiFallaUnReembolso(t *testing.T) {
 // Escenario 3: sin el modulo de reservas no se cancela a medias.
 func TestCancelTripSinModuloDeReservasNoCancelaAMedias(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	svc := NewService(NewRepository(pool), Dependencies{
 		Routing: geo.NewMockRoutingProvider(),
@@ -229,8 +226,7 @@ func TestCancelTripSinModuloDeReservasNoCancelaAMedias(t *testing.T) {
 // Escenario 4: nunca se cancela una reserva pagada sin poder reembolsarla.
 func TestCancelTripSinModuloDePagosNoCancelaSinReembolsar(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	// El viaje se publica con un servicio que si tiene billetera...
 	publicador := NewService(NewRepository(pool), Dependencies{
@@ -270,8 +266,7 @@ func TestAcceptRequestAvisaAlPasajero(t *testing.T) {
 	for _, caso := range casos {
 		t.Run(caso.nombre, func(t *testing.T) {
 			pool := newTestPool(t)
-			conductorID := uuid.MustParse(conductorSeedID)
-			liberarViajeActivo(t, pool, conductorID)
+			conductorID := nuevoConductorDePrueba(t, pool).ID
 
 			notifier := &notifierSpy{fallar: caso.pushFalla}
 			svc := NewService(NewRepository(pool), Dependencies{

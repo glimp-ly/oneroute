@@ -92,8 +92,7 @@ func solicitudDePrueba(t *testing.T, pool *pgxpool.Pool, viajeID uuid.UUID, segu
 
 func TestAcceptRequestCotizaElTramoYDelegaLaReserva(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	spy := &bookingSpy{}
 	svc := NewService(NewRepository(pool), Dependencies{
@@ -172,8 +171,7 @@ func TestAcceptRequestCotizaElTramoYDelegaLaReserva(t *testing.T) {
 
 func TestAcceptRequestRechazaSolicitudVencida(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	spy := &bookingSpy{}
 	svc := NewService(NewRepository(pool), Dependencies{
@@ -202,8 +200,7 @@ func TestAcceptRequestRechazaSolicitudVencida(t *testing.T) {
 
 func TestAcceptRequestRechazaViajeConReservasPausadas(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	spy := &bookingSpy{}
 	svc := NewService(NewRepository(pool), Dependencies{
@@ -234,8 +231,7 @@ func TestAcceptRequestRechazaViajeConReservasPausadas(t *testing.T) {
 
 func TestAcceptRequestRevierteLasParadasSiFallaElModuloDeReservas(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	spy := &bookingSpy{err: errors.New("sin asientos en el tramo")}
 	svc := NewService(NewRepository(pool), Dependencies{
@@ -267,8 +263,7 @@ func TestAcceptRequestRevierteLasParadasSiFallaElModuloDeReservas(t *testing.T) 
 
 func TestRejectRequestDelegaElRechazo(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	spy := &bookingSpy{}
 	svc := NewService(NewRepository(pool), Dependencies{
@@ -296,8 +291,7 @@ func TestRejectRequestDelegaElRechazo(t *testing.T) {
 
 func TestAcceptRequestDeOtroConductorDa404(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	spy := &bookingSpy{}
 	svc := NewService(NewRepository(pool), Dependencies{
