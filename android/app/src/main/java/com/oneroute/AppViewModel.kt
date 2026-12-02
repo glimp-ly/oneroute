@@ -11,6 +11,9 @@ import com.oneroute.core.network.SharedPreferencesTokenStore
 import com.oneroute.data.remote.auth.AuthApi
 import com.oneroute.data.remote.auth.AuthRepository
 import com.oneroute.data.remote.auth.AuthSessionController
+import com.oneroute.data.remote.routes.RoutesApi
+import com.oneroute.data.remote.routes.RoutesController
+import com.oneroute.data.remote.routes.RoutesRepository
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state = AppState()
@@ -39,6 +42,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         state = state,
         repository = authRepository,
         webSocketClient = networkModule.webSocketClient,
+        scope = viewModelScope
+    )
+
+    // Modulo 2 (routes_trips)
+    val routesController = RoutesController(
+        state = state,
+        repository = RoutesRepository(
+            api = networkModule.createService<RoutesApi>(),
+            gson = networkModule.gson
+        ),
         scope = viewModelScope
     )
 

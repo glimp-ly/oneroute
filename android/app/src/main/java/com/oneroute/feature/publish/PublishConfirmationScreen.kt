@@ -62,6 +62,9 @@ import com.oneroute.core.theme.TextSecondary
 fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val trip = state.scheduledTrip(tripCode)
+    // tripCode es el id con el que se busca el viaje; al usuario se le muestra el
+    // codigo corto que genera el backend cuando existe.
+    val displayCode = trip?.tripCode ?: tripCode
     val origin = trip?.origin ?: "Condesa"
     val originDetail = trip?.originDetail ?: "Parque México (Foro Lindbergh)"
     val destination = trip?.destination ?: "Santa Fe"
@@ -105,7 +108,7 @@ fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigat
                 AppCard(container = SoftContainer, corner = 24) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            StatusPill("ID: #$tripCode", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.ConfirmationNumber)
+                            StatusPill("ID: #$displayCode", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.ConfirmationNumber)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
                                 Text("Hoy a las $time hrs", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
@@ -135,7 +138,7 @@ fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigat
                                 }
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StylizedQrCode(code = tripCode, modifier = Modifier.size(88.dp).clip(RoundedCornerShape(12.dp)))
+                                StylizedQrCode(code = displayCode, modifier = Modifier.size(88.dp).clip(RoundedCornerShape(12.dp)))
                                 Text("Pase Conductor", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             }
                         }
@@ -167,7 +170,7 @@ fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigat
                     TonalPillButton(
                         text = "Compartir enlace del viaje",
                         icon = Icons.Rounded.Share,
-                        onClick = { Toast.makeText(context, "Enlace del viaje #$tripCode copiado", Toast.LENGTH_SHORT).show() }
+                        onClick = { Toast.makeText(context, "Enlace del viaje #$displayCode copiado", Toast.LENGTH_SHORT).show() }
                     )
                     TextButton(onClick = { nav.resetTo(Route.Home) }) {
                         Text("Ir al Inicio", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)

@@ -66,13 +66,12 @@ import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import kotlin.math.roundToInt
 
-private data class SuggestedPickup(val name: String, val address: String, val detail: String, val lat: Double, val lon: Double)
-
-private val suggestedPickups = listOf(
-    SuggestedPickup("Parque México", "Av. México 123", "Hipódromo Condesa, Cuauhtémoc, 06100, CDMX", 19.4124, 99.1691),
-    SuggestedPickup("Glorieta Popocatépetl", "Plaza Popocatépetl 42", "Hipódromo, Cuauhtémoc, 06100, CDMX", 19.4102, 99.1715),
-    SuggestedPickup("Metro Chilpancingo", "Av. Insurgentes Sur 360", "Roma Sur, Cuauhtémoc, 06760, CDMX", 19.4061, 99.1684)
-)
+/** "6.7714 S, 79.8409 O": en Lambayeque la latitud es sur y la longitud oeste. */
+private fun gpsLabel(lat: Double, lng: Double): String {
+    val ns = if (lat < 0) "S" else "N"
+    val eo = if (lng < 0) "O" else "E"
+    return "GPS: ${"%.4f".format(kotlin.math.abs(lat))}° $ns, ${"%.4f".format(kotlin.math.abs(lng))}° $eo"
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,9 +80,10 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
     var selectedPreset by remember { mutableIntStateOf(0) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
-    val preset = suggestedPickups[selectedPreset]
-    val lat = preset.lat + dragY * 0.0001
-    val lon = preset.lon + dragX * 0.0001
+    val preset = suggestedPickupPlaces[selectedPreset]
+    // Arrastrar hacia abajo mueve el punto al sur y hacia la derecha al este.
+    val lat = preset.lat - dragY * 0.0001
+    val lon = preset.lng + dragX * 0.0001
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Box(
@@ -142,7 +142,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
             }
 
             MapOverlayPill(
-                text = "GPS: ${"%.4f".format(lat)}° N, ${"%.4f".format(lon)}° O",
+                text = gpsLabel(lat, lon),
                 modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
             )
         }
@@ -189,7 +189,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
 
                 Text("Puntos sugeridos cercanos sin tráfico:", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    suggestedPickups.forEachIndexed { idx, item ->
+                    suggestedPickupPlaces.forEachIndexed { idx, item ->
                         SelectChip(
                             text = item.name,
                             selected = selectedPreset == idx,
@@ -207,7 +207,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.Shield, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(18.dp))
                         Text(
-                            "Zona permitida para ascenso rápido según normativa de movilidad CDMX. Sin fotomultas por detención momentánea.",
+                            "Elige un punto donde el pasajero pueda subir sin bloquear el tránsito y respeta la señalización local.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -218,7 +218,11 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                 PrimaryPillButton(
                     text = "Fijar este punto de recogida",
                     icon = Icons.Rounded.CheckCircle,
-                    onClick = { nav.navigate(Route.PublishPreview) }
+                    onClick = {
+                        // El backend calcula la ruta desde estas coordenadas (Modulo 2).
+                        state.updateDraft { it.copy(originLat = lat, originLng = lon) }
+                        nav.navigate(Route.PublishPreview)
+                    }
                 )
             }
         }

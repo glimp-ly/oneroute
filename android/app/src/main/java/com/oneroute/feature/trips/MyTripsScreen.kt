@@ -93,6 +93,8 @@ import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.RideRequestStatus
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.routes.LocalRoutesController
+import androidx.compose.runtime.LaunchedEffect
 
 @Composable
 fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
@@ -100,6 +102,12 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
     var roleIndex by rememberSaveable(initialRole) { mutableIntStateOf(initialRole) }
     val selectedRole = if (roleIndex == 0) TripRole.PASSENGER else TripRole.DRIVER
     val filteredTrips = state.scheduledTrips.filter { it.role == selectedRole }
+    val routes = LocalRoutesController.current
+
+    // Modulo 2: los viajes del conductor y sus solicitudes vienen del backend.
+    LaunchedEffect(selectedRole) {
+        if (selectedRole == TripRole.DRIVER) routes?.refreshDriverTrips()
+    }
 
     var showIncomingRequests by remember { mutableStateOf(false) }
     var holdDialogRequest by remember { mutableStateOf<RideRequest?>(null) }
@@ -288,7 +296,13 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                             onOpenActive = { nav.navigate(Route.ActiveTrip(trip.id)) },
                             onOpenMeeting = { nav.navigate(Route.MeetingPoint(trip.id)) },
                             onModify = { modifyTripTarget = trip },
-                            onToggleAccepting = { state.toggleTripAcceptsBookings(trip.id) },
+                            onToggleAccepting = {
+                                if (routes != null) {
+                                    routes.setAccepting(trip.id, acceptsBookings = !trip.acceptsNewBookings)
+                                } else {
+                                    state.toggleTripAcceptsBookings(trip.id)
+                                }
+                            },
                             onOpenIncoming = { showIncomingRequests = true },
                             onOpenChat = {
                                 val driverName = trip.driver?.name?.substringBefore(' ')

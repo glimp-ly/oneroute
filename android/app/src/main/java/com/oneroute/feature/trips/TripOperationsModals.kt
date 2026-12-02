@@ -65,6 +65,7 @@ import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.ScheduledTrip
+import com.oneroute.data.remote.routes.LocalRoutesController
 import kotlinx.coroutines.delay
 
 @Composable
@@ -76,11 +77,15 @@ fun IncomingRequestsDialog(
     val context = LocalContext.current
     var rejectTargetId by remember { mutableStateOf<String?>(null) }
     var rejectReason by remember { mutableStateOf("Desvío fuera de ruta operativa") }
-    var remainingSeconds by remember(requests.size) { mutableIntStateOf(60) }
+    val routes = LocalRoutesController.current
+    // Parte del tiempo real que informa el servidor (segundos_restantes); los datos
+    // de prueba traen 60 por defecto, asi que sin backend el comportamiento no cambia.
+    val serverSeconds = requests.minOfOrNull { it.remainingSeconds } ?: 60
+    var remainingSeconds by remember(requests.size) { mutableIntStateOf(serverSeconds) }
 
     LaunchedEffect(requests.size) {
         if (requests.isNotEmpty()) {
-            remainingSeconds = 60
+            remainingSeconds = serverSeconds
             while (remainingSeconds > 0) {
                 delay(1000L)
                 remainingSeconds--
@@ -104,9 +109,15 @@ fun IncomingRequestsDialog(
             confirmButton = {
                 TextButton(onClick = {
                     val target = rejectTargetId!!
-                    state.rejectRideRequest(target, rejectReason)
                     rejectTargetId = null
-                    Toast.makeText(context, "Solicitud rechazada", Toast.LENGTH_SHORT).show()
+                    if (routes != null) {
+                        routes.rejectIncoming(target, rejectReason) { _, message ->
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        state.rejectRideRequest(target, rejectReason)
+                        Toast.makeText(context, "Solicitud rechazada", Toast.LENGTH_SHORT).show()
+                    }
                 }) { Text("Confirmar rechazo", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { rejectTargetId = null }) { Text("Volver") } }
@@ -136,7 +147,12 @@ fun IncomingRequestsDialog(
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(req.passengerName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("S/ ${req.estimatedPrice}.00 PEN", style = MaterialTheme.typography.titleSmall, color = PrimaryBlue)
+                                    // Con backend el precio del tramo se calcula al aceptar.
+                                    Text(
+                                        if (req.estimatedPrice > 0) "S/ ${req.estimatedPrice}.00 PEN" else "Precio al aceptar",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = PrimaryBlue
+                                    )
                                 }
                                 Text(req.tripTitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 Text("Recogida: ${req.pickupPoint} → ${req.destinationPoint}", style = MaterialTheme.typography.bodySmall, color = TextMuted)
@@ -152,8 +168,14 @@ fun IncomingRequestsDialog(
                                         enabled = remainingSeconds > 0,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
-                                            state.acceptRideRequest(req.id)
-                                            Toast.makeText(context, "Aceptada: el pasajero tiene 60 s para confirmar", Toast.LENGTH_SHORT).show()
+                                            if (routes != null) {
+                                                routes.acceptIncoming(req.id) { _, message ->
+                                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                state.acceptRideRequest(req.id)
+                                                Toast.makeText(context, "Aceptada: el pasajero tiene 60 s para confirmar", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     )
                                 }

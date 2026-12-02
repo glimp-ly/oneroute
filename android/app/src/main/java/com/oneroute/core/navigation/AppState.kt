@@ -728,6 +728,64 @@ class AppState {
             NotificationItem("n-${++generatedId}", title, body, "Ahora", "Hoy", category, kind, read = false)
         ) + notifications
     }
+
+    // ---------- Modulo 2 (routes_trips): estado conectado al backend ----------
+
+    var routesBusy by mutableStateOf(false)
+        private set
+    var routesError by mutableStateOf<String?>(null)
+        private set
+
+    fun updateRoutesBusy(busy: Boolean) {
+        routesBusy = busy
+    }
+
+    fun updateRoutesError(message: String?) {
+        routesError = message
+    }
+
+    /** Guarda en el borrador la distancia y la duracion reales calculadas por OSRM. */
+    fun applyRoutePreview(distanceKm: Double, durationMin: Int) {
+        tripDraft = tripDraft.copy(distanceKm = distanceKm, durationMin = durationMin)
+    }
+
+    /** Registra un viaje ya publicado en el backend y reinicia el borrador. */
+    fun applyPublishedTrip(trip: ScheduledTrip): ScheduledTrip {
+        val esNuevo = scheduledTrips.none { it.id == trip.id }
+        scheduledTrips = scheduledTrips.filterNot { it.id == trip.id } + trip
+        if (esNuevo) {
+            pushNotification(
+                title = "Viaje publicado",
+                body = "Tu ruta ${trip.origin} → ${trip.destination} ya es visible para los pasajeros.",
+                category = NotificationCategory.TRIPS,
+                kind = NotificationKind.TRIP
+            )
+        }
+        tripDraft = TripDraft()
+        return trip
+    }
+
+    /**
+     * Reemplaza los viajes del conductor por los que devuelve el backend y descarta
+     * las solicitudes entrantes anteriores: se vuelven a cargar del servidor, y las
+     * de prueba tienen ids que el backend no reconoce.
+     */
+    fun applyDriverTrips(trips: List<ScheduledTrip>) {
+        scheduledTrips = scheduledTrips.filter { it.role != TripRole.DRIVER } + trips
+        rideRequests = rideRequests.filterNot { it.isIncomingForDriver }
+    }
+
+    /** Reemplaza las solicitudes entrantes de un viaje por las del backend. */
+    fun applyIncomingRequests(tripId: String, requests: List<RideRequest>) {
+        rideRequests = rideRequests.filterNot { it.isIncomingForDriver && it.tripId == tripId } + requests
+    }
+
+    /** Fija la recepcion de reservas con el valor confirmado por el backend. */
+    fun setTripAcceptsBookings(tripId: String, accepts: Boolean) {
+        scheduledTrips = scheduledTrips.map {
+            if (it.id == tripId) it.copy(acceptsNewBookings = accepts) else it
+        }
+    }
 }
 
 private fun String.arrivalAfter(minutes: Int): String {
