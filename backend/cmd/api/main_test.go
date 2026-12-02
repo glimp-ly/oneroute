@@ -25,9 +25,9 @@ import (
 )
 
 type healthResponseEnvelope struct {
-	Success bool              `json:"success"`
-	Data    map[string]any    `json:"data"`
-	Error   *httpx.ErrorBody  `json:"error"`
+	Success bool             `json:"success"`
+	Data    map[string]any   `json:"data"`
+	Error   *httpx.ErrorBody `json:"error"`
 }
 
 type noopAuthDB struct{}
@@ -252,5 +252,21 @@ func TestCORSAndWebSocketAuthWiring(t *testing.T) {
 	}
 	if err := authorizer(context.Background(), selfID, "invalid-room"); err == nil {
 		t.Error("invalid room format should be rejected")
+	}
+}
+
+func TestIdentityModuleMounted(t *testing.T) {
+	server := httptest.NewServer(NewRouter(AppDependencies{Logger: newTestLogger(), AuthMiddleware: auth.NewMiddleware(nil, nil)}))
+	defer server.Close()
+	resp, err := server.Client().Get(server.URL + "/api/v1/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Error *httpx.ErrorBody `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusUnauthorized || body.Error == nil || body.Error.Code != "UNAUTHORIZED" {
+		t.Fatal("La ruta /api/v1/me debe exigir sesion.")
 	}
 }

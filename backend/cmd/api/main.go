@@ -17,8 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	authidentity "github.com/glimp-ly/oneroute/backend/internal/modules/auth_identity"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
@@ -36,6 +38,7 @@ const (
 
 // AppDependencies groups initialized shared infrastructure and providers.
 type AppDependencies struct {
+	Wallet           contracts.WalletPort
 	Config           *config.Config
 	Logger           *slog.Logger
 	Pool             *pgxpool.Pool
@@ -90,13 +93,26 @@ func NewRouter(deps AppDependencies) http.Handler {
 			rest.Use(httpx.Timeout(defaultRESTTimeout))
 
 			// Module mount hooks (each module owns its routes.go and wires here with coordination):
-			// - auth_identity: authIdentityHandler.RegisterRoutes(rest, deps.AuthMiddleware)
+			if deps.AuthMiddleware != nil {
+				repo := authidentity.NewRepository(deps.Pool)
+				store, _ := deps.Storage.(storage.PresignedStorage)
+				moduleDeps := authidentity.Dependencies{Wallet: deps.Wallet, Storage: store}
+				if deps.Config != nil && (deps.Config.App.IsDevelopment() || deps.Config.App.Env == "test") {
+					if deps.Config.Providers.OTPProvider == "mailpit_console" {
+						moduleDeps.OTP = deps.OTPProvider
+					}
+					if deps.Config.Providers.IdentityProvider == "mock" {
+						moduleDeps.Identity = deps.IdentityProvider
+					}
+					moduleDeps.OTPTTL = deps.Config.Providers.OTPTTL
+				}
+				authidentity.NewHandler(authidentity.NewService(repo, deps.AuthManager, moduleDeps)).RegisterRoutes(rest, deps.AuthMiddleware)
+			}
 			// - routes_trips: routesTripsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - search_bookings: searchBookingsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - messaging_safety_support: messagingSupportHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			_ = rest
 		})
 	})
 
@@ -271,6 +287,7 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 	push := realtime.NewMockPushProvider(hub, logger)
 
 	runner := scheduler.NewRunner(pool, scheduler.Options{
+		RatingRecalculator:       authidentity.NewRepository(pool),
 		HoldPollInterval:         cfg.Scheduler.HoldPollInterval,
 		CreditsPollInterval:      cfg.Scheduler.CreditsPollInterval,
 		RatingsPollInterval:      cfg.Scheduler.RatingsPollInterval,
