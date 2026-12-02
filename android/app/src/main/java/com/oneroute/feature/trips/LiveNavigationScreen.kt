@@ -138,7 +138,7 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
             .ifBlank { "Sin contactos configurados." }
         AlertDialog(
             onDismissRequest = { showSos = false },
-            title = { Text("Emergencia SOS 105 / 911") },
+            title = { Text("Emergencia SOS 105 / 106") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Se enviará tu ubicación GPS en tiempo real al centro de seguridad y a tus contactos:\n$contactsText", style = MaterialTheme.typography.bodySmall)

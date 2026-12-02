@@ -76,9 +76,9 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val historyItem = state.historyTrips.firstOrNull { it.id == "ht-done-$tripId" || it.id == tripId }
     val scheduledItem = state.scheduledTrip(tripId)
     val driver = scheduledItem?.driver ?: MockRepository.carlos
-    val origin = historyItem?.origin ?: scheduledItem?.origin ?: "Condesa"
-    val destination = historyItem?.destination ?: scheduledItem?.destination ?: "Santa Fe"
-    val price = historyItem?.amount ?: scheduledItem?.price ?: 65
+    val origin = historyItem?.origin ?: scheduledItem?.origin ?: "Miraflores"
+    val destination = historyItem?.destination ?: scheduledItem?.destination ?: "San Isidro"
+    val price = historyItem?.amount ?: scheduledItem?.price ?: 24
     val vehicleLabel = "${driver.vehicle} • ${driver.color}"
 
     Scaffold(
@@ -102,7 +102,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     }
                     Text("¡Has llegado a tu destino!", style = MaterialTheme.typography.headlineMedium, color = TextPrimary, textAlign = TextAlign.Center)
                     Text("Viaje completado con éxito • Hoy, 19:18 hrs", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    StatusPill("$origin  ➔  $destination", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
+                    StatusPill("$origin a $destination", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
                 }
             }
 
@@ -119,7 +119,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricCard(Icons.Rounded.Savings, "S/ 45.00", "Ahorro vs. Taxi/VTC", "-68%", Modifier.weight(1f))
+                        MetricCard(Icons.Rounded.Savings, "S/ 45.00", "Ahorro vs. Taxi", "-68%", Modifier.weight(1f))
                         MetricCard(Icons.Rounded.Eco, "3.4 kg", "CO₂ evitado hoy", "Huella", Modifier.weight(1f), eco = true)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -134,7 +134,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconBubble(Icons.Rounded.Park, size = 40, container = CanvasBackground, tint = PrimaryBlue)
                         Text(
-                            "Tu viaje compartido equivale a salvar 1 árbol joven urbano 🌱 ¡Gracias por reducir el tráfico en CDMX!",
+                            "Tu viaje compartido equivale a salvar 1 árbol joven urbano. ¡Gracias por reducir el tráfico en Lima!",
                             style = MaterialTheme.typography.bodySmall,
                             color = PrimaryBlueDark
                         )
@@ -178,11 +178,11 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
 
                         RouteTimeline(
                             departure = scheduledItem?.departure ?: "18:35 hrs",
-                            origin = "$origin (Parque México)",
-                            originDetail = "Av. México esq. Michoacán",
+                            origin = "$origin (Parque Kennedy)",
+                            originDetail = "Av. José Larco esq. Av. Diagonal",
                             arrival = scheduledItem?.arrival ?: "19:17 hrs",
-                            destination = "$destination (Torre Arcos)",
-                            destinationDetail = "Paseo de los Tamarindos 400"
+                            destination = "$destination (Centro Empresarial)",
+                            destinationDetail = "Av. Camino Real 456"
                         )
                     }
                 }

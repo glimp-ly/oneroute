@@ -234,8 +234,8 @@ private fun SupportBubble(msg: ChatMessage) {
                 val parts = msg.extra.split('|')
                 val id = parts.getOrElse(0) { "VIAJE ID #VF-8821" }
                 val date = parts.getOrElse(1) { "23 Octubre • 08:15 hrs" }
-                val from = parts.getOrElse(2) { "Condesa" }
-                val to = parts.getOrElse(3) { "Santa Fe" }
+                val from = parts.getOrElse(2) { "Miraflores" }
+                val to = parts.getOrElse(3) { "San Isidro" }
                 val amount = parts.getOrElse(4) { "S/ 72.00" }
                 AppCard(corner = 20, modifier = Modifier.widthIn(max = 290.dp)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

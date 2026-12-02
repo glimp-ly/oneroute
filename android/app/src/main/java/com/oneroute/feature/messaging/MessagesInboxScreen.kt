@@ -166,7 +166,7 @@ fun MessagesInboxScreen(state: AppState, nav: AppNavigator) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("VIAJE EN CURSO HOY", style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
                             Text(
-                                "Salida hoy a las 18:30 hrs • Tu conductor Carlos M. está en camino al punto de encuentro en Parque México.",
+                                "Salida hoy a las 18:30 hrs • Tu conductor Carlos M. está en camino al punto de encuentro en Parque Kennedy.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextPrimary
                             )

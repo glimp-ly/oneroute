@@ -65,13 +65,13 @@ fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigat
     // tripCode es el id con el que se busca el viaje; al usuario se le muestra el
     // codigo corto que genera el backend cuando existe.
     val displayCode = trip?.tripCode ?: tripCode
-    val origin = trip?.origin ?: "Condesa"
-    val originDetail = trip?.originDetail ?: "Parque México (Foro Lindbergh)"
-    val destination = trip?.destination ?: "Santa Fe"
-    val destinationDetail = trip?.destinationDetail ?: "Centro Financiero / Torre Arcos"
+    val origin = trip?.origin ?: "Chiclayo"
+    val originDetail = trip?.originDetail ?: "Plaza de Armas"
+    val destination = trip?.destination ?: "Pimentel"
+    val destinationDetail = trip?.destinationDetail ?: "Malecón"
     val time = trip?.departure ?: "18:30"
     val arrival = trip?.arrival ?: "19:15"
-    val price = trip?.price ?: 195
+    val price = trip?.price ?: 24
 
     Scaffold(
         topBar = {

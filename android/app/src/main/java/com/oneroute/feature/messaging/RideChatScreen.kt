@@ -223,11 +223,11 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                                    Text("Condesa (Parque México)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("Miraflores (Parque Kennedy)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(DangerRed))
-                                    Text("Santa Fe (Torre Arcos)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("San Isidro (Centro Empresarial)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -240,7 +240,7 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                                 Column {
                                     Text("Punto de encuentro fijado", style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
-                                    Text("Frente al Foro Lindbergh (bahía sin tráfico sobre Av. México)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Frente al Parque Kennedy (paradero autorizado sobre Av. José Larco)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }
