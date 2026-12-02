@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	authidentity "github.com/glimp-ly/oneroute/backend/internal/modules/auth_identity"
+	routestrips "github.com/glimp-ly/oneroute/backend/internal/modules/routes_trips"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
@@ -108,7 +109,12 @@ func NewRouter(deps AppDependencies) http.Handler {
 				}
 				authidentity.NewHandler(authidentity.NewService(repo, deps.AuthManager, moduleDeps)).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
-			// - routes_trips: routesTripsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
+			if deps.AuthMiddleware != nil {
+				routestrips.NewHandler(routestrips.NewService(
+					routestrips.NewRepository(deps.Pool),
+					routestrips.Dependencies{Routing: deps.Routing, Wallet: deps.Wallet, Hub: deps.Hub, Logger: logger},
+				)).RegisterRoutes(rest, deps.AuthMiddleware)
+			}
 			// - search_bookings: searchBookingsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
