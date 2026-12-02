@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	routestrips "github.com/glimp-ly/oneroute/backend/internal/modules/routes_trips"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
@@ -96,7 +97,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - messaging_safety_support: messagingSupportHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			_ = rest
+			routestrips.NewHandler(routestrips.NewService(
+				routestrips.NewRepository(deps.Pool),
+				routestrips.Dependencies{Routing: deps.Routing, Hub: deps.Hub, Logger: logger},
+			)).RegisterRoutes(rest, deps.AuthMiddleware)
 		})
 	})
 
