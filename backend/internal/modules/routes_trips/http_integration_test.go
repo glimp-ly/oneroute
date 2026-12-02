@@ -116,8 +116,7 @@ func hacer(t *testing.T, r http.Handler, token, metodo, ruta, cuerpo string) (in
 // con un token real: vista previa, crear ruta, listar rutas y publicar viaje.
 func TestFlujoHTTPCompletoDelConductor(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	token := sesionDePrueba(t, pool, conductorID)
 	r := routerDePrueba(t, pool)
@@ -228,8 +227,7 @@ func TestEndpointsRechazanSinToken(t *testing.T) {
 // reservas y el listado de solicitudes pendientes.
 func TestGestionDeViajePorHTTP(t *testing.T) {
 	pool := newTestPool(t)
-	conductorID := uuid.MustParse(conductorSeedID)
-	liberarViajeActivo(t, pool, conductorID)
+	conductorID := nuevoConductorDePrueba(t, pool).ID
 
 	token := sesionDePrueba(t, pool, conductorID)
 	r := routerDePrueba(t, pool)
