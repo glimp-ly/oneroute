@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	authidentity "github.com/glimp-ly/oneroute/backend/internal/modules/auth_identity"
+	messagingsafetysupport "github.com/glimp-ly/oneroute/backend/internal/modules/messaging_safety_support"
 	routestrips "github.com/glimp-ly/oneroute/backend/internal/modules/routes_trips"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
@@ -94,8 +95,9 @@ func NewRouter(deps AppDependencies) http.Handler {
 			rest.Use(httpx.Timeout(defaultRESTTimeout))
 
 			// Module mount hooks (each module owns its routes.go and wires here with coordination):
+			var authRepo *authidentity.Repository
 			if deps.AuthMiddleware != nil {
-				repo := authidentity.NewRepository(deps.Pool)
+				authRepo = authidentity.NewRepository(deps.Pool)
 				store, _ := deps.Storage.(storage.PresignedStorage)
 				moduleDeps := authidentity.Dependencies{Wallet: deps.Wallet, Storage: store}
 				if deps.Config != nil && (deps.Config.App.IsDevelopment() || deps.Config.App.Env == "test") {
@@ -107,18 +109,32 @@ func NewRouter(deps AppDependencies) http.Handler {
 					}
 					moduleDeps.OTPTTL = deps.Config.Providers.OTPTTL
 				}
-				authidentity.NewHandler(authidentity.NewService(repo, deps.AuthManager, moduleDeps)).RegisterRoutes(rest, deps.AuthMiddleware)
+				authidentity.NewHandler(authidentity.NewService(authRepo, deps.AuthManager, moduleDeps)).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
+
+			var notificationPort contracts.NotificationPort
+			if deps.Pool != nil && deps.AuthMiddleware != nil {
+				msgRepo := messagingsafetysupport.NewRepository(deps.Pool)
+				msgSvc := messagingsafetysupport.NewService(msgRepo, authRepo, deps.Hub, deps.PushProvider, logger)
+				notificationPort = msgSvc
+				messagingsafetysupport.RegisterRoutes(rest, messagingsafetysupport.NewHandler(msgSvc), deps.AuthMiddleware)
+			}
+
 			if deps.AuthMiddleware != nil {
 				routestrips.NewHandler(routestrips.NewService(
 					routestrips.NewRepository(deps.Pool),
-					routestrips.Dependencies{Routing: deps.Routing, Wallet: deps.Wallet, Hub: deps.Hub, Logger: logger},
+					routestrips.Dependencies{
+						Routing:      deps.Routing,
+						Wallet:       deps.Wallet,
+						Notification: notificationPort,
+						Hub:          deps.Hub,
+						Logger:       logger,
+					},
 				)).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
 			// - search_bookings: searchBookingsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - messaging_safety_support: messagingSupportHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 		})
 	})
 

@@ -60,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.oneroute.core.theme.OneRouteTheme
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.AvatarBadge
@@ -375,5 +377,17 @@ private fun ChatBubbleItem(msg: ChatMessage, peerInitials: String, onOpenGps: ()
                 if (msg.fromMe) Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
             }
         }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun RideChatScreenPreview() {
+    OneRouteTheme {
+        RideChatScreen(
+            conversationId = "CHAT-001",
+            state = AppState(),
+            nav = AppNavigator()
+        )
     }
 }
