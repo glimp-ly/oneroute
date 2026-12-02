@@ -12,9 +12,9 @@ creation_rules:
   - path_regex: ^(backend/)?\.env\.dev(\.enc)?$
     key_groups:
       - age:
-          - age1ak29ld6fta9sjcegttepaqkj2jg64y0zxd9fsgdm0g0rgy45xv2sd46v72 # Integrante 1 - Lider / auth_identity
-      #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_2 # Integrante 2 - routes_trips
-      #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_3 # Integrante 3 - search_bookings
+          - age1ak29ld6fta9sjcegttepaqkj2jg64y0zxd9fsgdm0g0rgy45xv2sd46v72
+          - age127rmhssugwjz3epfjzvw2nqs0394djtxrep6a0ytynvaxjlfcsyskrsef2
+          - age1a4qlq4zejppy6d2qwh7s0eywu9geg0vfzjlgg720ex0flnxzpa6q488dyk
       #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_4 # Integrante 4 - active_trip_gps
       #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_5 # Integrante 5 - payments_wallets
       #    - REPLACE_WITH_AGE_PUBLIC_KEY_INTEGRANTE_6 # Integrante 6 - messaging_safety_support

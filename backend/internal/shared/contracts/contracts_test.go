@@ -76,6 +76,24 @@ var _ TripPort = (*tripPortStub)(nil)
 
 type bookingPortStub struct{}
 
+func (s *bookingPortStub) AcceptRequestAndCreateHold(ctx context.Context, tx pgx.Tx, cmd AcceptRequestCmd) (*HoldReservationResult, error) {
+	return &HoldReservationResult{
+		ReservaID:          uuid.New(),
+		Codigo:             "RES-HOLD-1",
+		SolicitudID:        cmd.SolicitudID,
+		ViajeID:            cmd.ViajeID,
+		PasajeroID:         uuid.New(),
+		Estado:             "esperando_pasajero",
+		AsientosReservados: 1,
+		PrecioTotal:        cmd.PrecioTotal,
+		HoldExpiraAt:       time.Now().UTC().Add(time.Duration(cmd.HoldTTLSeconds) * time.Second),
+	}, nil
+}
+
+func (s *bookingPortStub) RejectRequest(ctx context.Context, tx pgx.Tx, solicitudID, driverID uuid.UUID, reason string) error {
+	return nil
+}
+
 func (s *bookingPortStub) CancelReservationsByTrip(ctx context.Context, tx pgx.Tx, viajeID, actorID uuid.UUID, reason string) ([]CancelledBookingInfo, error) {
 	return nil, nil
 }
@@ -180,6 +198,24 @@ func TestPortStubsExecuteContracts(t *testing.T) {
 	}
 
 	var bp BookingPort = &bookingPortStub{}
+	holdRes, err := bp.AcceptRequestAndCreateHold(ctx, nil, AcceptRequestCmd{
+		SolicitudID:          modID,
+		ViajeID:              viajeID,
+		DriverID:             actorID,
+		MonedaID:             uuid.New(),
+		FraccionRecogida:     0.15,
+		FraccionDestino:      0.85,
+		DistanciaReservadaKm: 7.4,
+		PrecioOriginal:       14.8,
+		PrecioTotal:          14.8,
+		HoldTTLSeconds:       60,
+	})
+	if err != nil || holdRes == nil || holdRes.Estado != "esperando_pasajero" {
+		t.Fatalf("AcceptRequestAndCreateHold = (%+v, %v)", holdRes, err)
+	}
+	if err := bp.RejectRequest(ctx, nil, modID, actorID, "sin espacio en ruta"); err != nil {
+		t.Fatalf("RejectRequest failed: %v", err)
+	}
 	if _, err := bp.CancelReservationsByTrip(ctx, nil, viajeID, actorID, "cancelacion conductor"); err != nil {
 		t.Fatalf("CancelReservationsByTrip failed: %v", err)
 	}
@@ -226,6 +262,8 @@ func TestDTOJSONTagsAreSnakeCase(t *testing.T) {
 		TipCmd{},
 		TripSnapshot{},
 		AddStopCmd{},
+		AcceptRequestCmd{},
+		HoldReservationResult{},
 		CancelledBookingInfo{},
 		NotifyCmd{},
 		UserSummary{},
@@ -360,6 +398,50 @@ func TestDTOJSONRoundTripAndSnakeCaseKeys(t *testing.T) {
 			expectedKeys: []string{
 				"viaje_id", "tipo", "nombre", "ubicacion",
 				"fraccion_ruta", "distancia_acumulada_km", "desvio_km",
+			},
+		},
+		{
+			name: "AcceptRequestCmd",
+			value: &AcceptRequestCmd{
+				SolicitudID:          id1,
+				ViajeID:              id2,
+				DriverID:             id3,
+				MonedaID:             id4,
+				ParadaRecogidaID:     &id5,
+				ParadaDestinoID:      nil,
+				FraccionRecogida:     0.20,
+				FraccionDestino:      0.85,
+				DistanciaReservadaKm: 6.50,
+				PrecioOriginal:       13.00,
+				PrecioTotal:          13.00,
+				HoldTTLSeconds:       60,
+			},
+			newTarget: func() any { return &AcceptRequestCmd{} },
+			expectedKeys: []string{
+				"solicitud_id", "viaje_id", "driver_id", "moneda_id",
+				"parada_recogida_id", "parada_destino_id", "fraccion_recogida",
+				"fraccion_destino", "distancia_reservada_km", "precio_original",
+				"precio_total", "hold_ttl_seconds",
+			},
+		},
+		{
+			name: "HoldReservationResult",
+			value: &HoldReservationResult{
+				ReservaID:          id1,
+				Codigo:             "RES12345",
+				SolicitudID:        id2,
+				ViajeID:            id3,
+				PasajeroID:         id4,
+				Estado:             "esperando_pasajero",
+				AsientosReservados: 2,
+				PrecioTotal:        26.00,
+				HoldExpiraAt:       time.Date(2026, 12, 1, 15, 0, 0, 0, time.UTC),
+			},
+			newTarget: func() any { return &HoldReservationResult{} },
+			expectedKeys: []string{
+				"reserva_id", "codigo", "solicitud_id", "viaje_id",
+				"pasajero_id", "estado", "asientos_reservados",
+				"precio_total", "hold_expira_at",
 			},
 		},
 		{

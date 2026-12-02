@@ -26,7 +26,7 @@ func saveVerification(ctx context.Context, tx pgx.Tx, user uuid.UUID, p identity
 	err := tx.QueryRow(ctx, `
 		INSERT INTO verificacion_identidad(usuario_id,tipo_documento,numero_documento,pais_emisor_id,proveedor,referencia_proveedor,estado,motivo_rechazo,verificado_at)
 		VALUES($1,'DNI',$2,(SELECT id FROM pais
-		WHERE codigo_iso2='PE'),$3,$4,$5,NULLIF($6,''),CASE WHEN $5='aprobado' THEN now() END)
+		WHERE codigo_iso2='PE'),$3,$4,$5::varchar,NULLIF($6,''),CASE WHEN $5='aprobado' THEN now() END)
 		RETURNING id`, user, p.Numero, result.Provider, result.Reference, result.Status, result.RejectionReason).Scan(id)
 	if err != nil {
 		return err
@@ -48,7 +48,7 @@ func setVerificationDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID
 	var user uuid.UUID
 	err := tx.QueryRow(ctx, `
 		UPDATE verificacion_identidad
-		SET estado=$2,revisado_por=$3,motivo_rechazo=CASE WHEN $2='rechazado' THEN $4 END,
+		SET estado=$2::varchar,revisado_por=$3,motivo_rechazo=CASE WHEN $2='rechazado' THEN $4 END,
 		verificado_at=CASE WHEN $2='aprobado' THEN now() END,updated_at=now()
 		WHERE id=$1 AND estado IN ('pendiente','en_revision')
 		RETURNING usuario_id`, id, p.Estado, actor, p.Motivo).Scan(&user)

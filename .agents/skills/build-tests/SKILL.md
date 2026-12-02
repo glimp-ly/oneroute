@@ -17,8 +17,8 @@ Usa este procedimiento para construir pruebas solidas (unitarias, integracion y 
 
 2. **Pruebas unitarias en Go (`backend/internal/modules/<modulo>/*_test.go`):**
    - Usa pruebas dirigidas por tabla (`[]struct{ name string; ... }` con `t.Run`).
-   - Simula puertos externos de `internal/shared/contracts` mediante stubs/mocks en memoria en el paquete de test; evita llamadas de red reales.
-   - Cubre validaciones de DTO, calculos en `PEN`, transiciones de estado y mapeo de errores.
+   - Simula puertos externos de `internal/shared/contracts` (incluidos `BookingPort.AcceptRequestAndCreateHold` / `RejectRequest`, `WalletPort`, etc.) mediante stubs/mocks en memoria en el paquete de test; evita llamadas de red reales o esperar la implementacion de otro modulo.
+   - Cubre validaciones de DTO, calculos en `PEN` (como derivacion de `tarifa_km` / `precio_asiento_completo` en `routes_trips`), transiciones de estado y mapeo de errores.
 
 3. **Pruebas de integracion y concurrencia en Go (`//go:build integration`):**
    - Ejecutalas contra la rama **`dev`** centralizada de **Neon PostgreSQL 18 + PostGIS** con aislamiento estricto (transaccion revertida con `ROLLBACK` o fixtures con UUIDs unicos eliminados en `t.Cleanup`). Nunca modifiques ni borres datos ajenos en `dev`.

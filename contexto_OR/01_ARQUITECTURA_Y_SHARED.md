@@ -203,6 +203,8 @@ type TripPort interface {
 
 // Implementado por search_bookings
 type BookingPort interface {
+    AcceptRequestAndCreateHold(ctx context.Context, tx pgx.Tx, cmd AcceptRequestCmd) (*HoldReservationResult, error)
+    RejectRequest(ctx context.Context, tx pgx.Tx, solicitudID, driverID uuid.UUID, reason string) error
     CancelReservationsByTrip(ctx context.Context, tx pgx.Tx, viajeID, actorID uuid.UUID, reason string) ([]CancelledBookingInfo, error)
     CompleteEarlyByPassenger(ctx context.Context, tx pgx.Tx, reservaID, userID uuid.UUID, dropoff geo.Point, newFrac, newDistKm, newPrice float64) error
     MarkReservationNoShow(ctx context.Context, tx pgx.Tx, reservaID, driverID uuid.UUID) error

@@ -2,6 +2,7 @@ package contracts
 
 import (
 	"context"
+	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 	"github.com/google/uuid"
@@ -51,6 +52,12 @@ type AddStopCmd struct {
 
 // BookingPort defines the cross-module operations exposed by search_bookings.
 type BookingPort interface {
+	// AcceptRequestAndCreateHold accepts a pending solicitud_reserva, updates solicitud_intento,
+	// creates or updates the held reserva in esperando_pasajero with hold_expira_at, and logs reserva_evento.
+	AcceptRequestAndCreateHold(ctx context.Context, tx pgx.Tx, cmd AcceptRequestCmd) (*HoldReservationResult, error)
+	// RejectRequest rejects a pending solicitud_reserva with reason, updates solicitud_intento,
+	// and increments intentos_consumidos.
+	RejectRequest(ctx context.Context, tx pgx.Tx, solicitudID, driverID uuid.UUID, reason string) error
 	// CancelReservationsByTrip cancels all active reservations of a trip and returns metadata for refund processing.
 	CancelReservationsByTrip(ctx context.Context, tx pgx.Tx, viajeID, actorID uuid.UUID, reason string) ([]CancelledBookingInfo, error)
 	// CompleteEarlyByPassenger finalizes a reservation early at the passenger's real dropoff point with recalculated metrics.
@@ -61,6 +68,36 @@ type BookingPort interface {
 	MarkReservationBoarded(ctx context.Context, tx pgx.Tx, reservaID, driverID uuid.UUID) error
 	// MarkReservationCompleted transitions an active reservation to completada upon trip or segment completion.
 	MarkReservationCompleted(ctx context.Context, tx pgx.Tx, reservaID uuid.UUID) error
+}
+
+// AcceptRequestCmd carries the trip-validated parameters needed by search_bookings
+// to accept a pending request and create a 60s hold reservation.
+type AcceptRequestCmd struct {
+	SolicitudID          uuid.UUID  `json:"solicitud_id"`
+	ViajeID              uuid.UUID  `json:"viaje_id"`
+	DriverID             uuid.UUID  `json:"driver_id"`
+	MonedaID             uuid.UUID  `json:"moneda_id"`
+	ParadaRecogidaID     *uuid.UUID `json:"parada_recogida_id"`
+	ParadaDestinoID      *uuid.UUID `json:"parada_destino_id"`
+	FraccionRecogida     float64    `json:"fraccion_recogida"`
+	FraccionDestino      float64    `json:"fraccion_destino"`
+	DistanciaReservadaKm float64    `json:"distancia_reservada_km"`
+	PrecioOriginal       float64    `json:"precio_original"`
+	PrecioTotal          float64    `json:"precio_total"`
+	HoldTTLSeconds       int        `json:"hold_ttl_seconds"`
+}
+
+// HoldReservationResult returns the held reservation created when a driver accepts a request.
+type HoldReservationResult struct {
+	ReservaID          uuid.UUID `json:"reserva_id"`
+	Codigo             string    `json:"codigo"`
+	SolicitudID        uuid.UUID `json:"solicitud_id"`
+	ViajeID            uuid.UUID `json:"viaje_id"`
+	PasajeroID         uuid.UUID `json:"pasajero_id"`
+	Estado             string    `json:"estado"`
+	AsientosReservados int       `json:"asientos_reservados"`
+	PrecioTotal        float64   `json:"precio_total"`
+	HoldExpiraAt       time.Time `json:"hold_expira_at"`
 }
 
 // CancelledBookingInfo describes a reservation cancelled as part of a trip-level cancellation.

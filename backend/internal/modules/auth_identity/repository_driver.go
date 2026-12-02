@@ -57,7 +57,7 @@ func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p d
 	for i, d := range p.Documentos {
 		_, err = tx.Exec(ctx, `
 		INSERT INTO documento_conductor(perfil_conductor_id,vehiculo_id,solicitud_conductor_id,tipo,archivo_cifrado)
-		VALUES($1,CASE WHEN $4='licencia' THEN NULL ELSE $2::uuid END,$3,$4,$5)`, profile, car, *id, d.Tipo, files[i].ObjectKey)
+		VALUES($1,CASE WHEN $4::varchar='licencia' THEN NULL ELSE $2::uuid END,$3,$4,$5)`, profile, car, *id, d.Tipo, files[i].ObjectKey)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, p dr
 	}
 	if _, err = tx.Exec(ctx, `
 		UPDATE perfil_conductor
-		SET estado=$2,aprobado_at=CASE WHEN $2='aprobado' THEN now() END
+		SET estado=$2::varchar,aprobado_at=CASE WHEN $2='aprobado' THEN now() END
 		WHERE id=$1`, profile, p.Estado); err != nil {
 		return uuid.Nil, err
 	}
