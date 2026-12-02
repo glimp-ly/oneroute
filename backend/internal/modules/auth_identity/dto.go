@@ -17,8 +17,15 @@ type sessionTokens struct {
 }
 type loginResponse struct {
 	sessionTokens
-	User  *contracts.UserSummary `json:"user"`
-	Roles []string               `json:"roles"`
+	User      *contracts.UserSummary `json:"user"`
+	Roles     []string               `json:"roles"`
+	IsNewUser bool                   `json:"is_new_user,omitempty"`
+}
+
+type googleAuthRequest struct {
+	IDToken         string    `json:"id_token"`
+	Dispositivo     *Device   `json:"dispositivo"`
+	Consentimientos []consent `json:"consentimientos"`
 }
 
 type consent struct {

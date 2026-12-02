@@ -47,7 +47,7 @@ func TestProtectedRoutesRequireSession(t *testing.T) {
 // entonces la API rechaza el campo sin ejecutar la operacion.
 func TestPublicRoutesRejectUnknownFields(t *testing.T) {
 	r := testRouter()
-	for _, path := range []string{"register", "login", "refresh", "otp/send", "otp/verify"} {
+	for _, path := range []string{"register", "login", "google", "refresh", "otp/send", "otp/verify"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/auth/"+path, strings.NewReader(`{"rol":"admin"}`)))
 		if w.Code != 400 {

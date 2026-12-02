@@ -1,0 +1,18 @@
+# Solo el módulo Go y los paquetes necesarios para compilar la API.
+**
+!go.mod
+!go.sum
+!cmd
+cmd/*
+!cmd/api
+cmd/api/*
+!cmd/api/*.go
+!internal
+internal/*
+!internal/modules
+!internal/shared
+!internal/*/*
+internal/*/*.*
+internal/*/*/*
+!internal/*/*/*.go
+**/*_test.go

@@ -22,6 +22,7 @@ func (h *Handler) RegisterRoutes(r chi.Router, m *auth.Middleware) {
 	r.With(optional).Post("/auth/otp/verify", jsonAction(h.service.verifyOTP))
 	r.Post("/auth/refresh", h.refresh)
 	r.Post("/auth/login", h.login)
+	r.Post("/auth/google", h.googleAuth)
 	r.Group(func(r chi.Router) {
 		r.Use(m.RequireAuth)
 		r.Post("/auth/logout", h.logout)

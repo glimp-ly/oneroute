@@ -17,24 +17,35 @@ import (
 )
 
 type Dependencies struct {
-	Wallet   contracts.WalletPort
-	OTP      providers.OTPProvider
-	Identity providers.IdentityProvider
-	Storage  storage.PresignedStorage
-	OTPTTL   time.Duration
+	Wallet         contracts.WalletPort
+	OTP            providers.OTPProvider
+	Identity       providers.IdentityProvider
+	Storage        storage.PresignedStorage
+	GoogleVerifier GoogleTokenVerifier
+	OTPTTL         time.Duration
 }
 type Service struct {
-	wallet   contracts.WalletPort
-	otp      providers.OTPProvider
-	identity providers.IdentityProvider
-	storage  storage.PresignedStorage
-	otpTTL   time.Duration
-	repo     *Repository
-	tokens   *auth.Manager
+	wallet         contracts.WalletPort
+	otp            providers.OTPProvider
+	identity       providers.IdentityProvider
+	storage        storage.PresignedStorage
+	googleVerifier GoogleTokenVerifier
+	otpTTL         time.Duration
+	repo           *Repository
+	tokens         *auth.Manager
 }
 
 func NewService(r *Repository, m *auth.Manager, d Dependencies) *Service {
-	return &Service{repo: r, tokens: m, wallet: d.Wallet, otp: d.OTP, identity: d.Identity, storage: d.Storage, otpTTL: d.OTPTTL}
+	return &Service{
+		repo:           r,
+		tokens:         m,
+		wallet:         d.Wallet,
+		otp:            d.OTP,
+		identity:       d.Identity,
+		storage:        d.Storage,
+		googleVerifier: d.GoogleVerifier,
+		otpTTL:         d.OTPTTL,
+	}
 }
 
 // Rotation takes a row lock so concurrent refreshes cannot reuse a credential.
@@ -118,7 +129,11 @@ func (s *Service) login(ctx context.Context, email, password string, device *Dev
 			return err
 		}
 		access, err := s.tokens.GenerateAccessToken(user, session, summary.Roles, summary.IdentidadVerificada, summary.DriverApproved)
-		out = loginResponse{sessionTokens{access, raw}, summary, summary.Roles}
+		out = loginResponse{
+			sessionTokens: sessionTokens{AccessToken: access, RefreshToken: raw},
+			User:          summary,
+			Roles:         summary.Roles,
+		}
 		return err
 	})
 	if err != nil {

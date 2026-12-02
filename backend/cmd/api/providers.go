@@ -1,0 +1,57 @@
+package main
+
+import (
+	"fmt"
+	"log/slog"
+	"strconv"
+
+	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/realtime"
+)
+
+type appProviders struct {
+	otp      providers.OTPProvider
+	identity providers.IdentityProvider
+	payment  providers.PaymentGateway
+	push     realtime.PushProvider
+}
+
+func buildProviders(cfg *config.Config, hub *realtime.Hub, logger *slog.Logger) (appProviders, error) {
+	settings := cfg.Providers
+	var selected appProviders
+	useMocks := cfg.App.IsDevelopment() || cfg.App.Env == "test"
+
+	switch settings.OTPProvider {
+	case "smtp":
+		otp, err := newSMTPOTPProvider(settings)
+		if err != nil {
+			return appProviders{}, err
+		}
+		selected.otp = otp
+	case "mailpit_console":
+		if useMocks {
+			selected.otp = providers.NewMailpitConsoleOTPProvider(
+				settings.SMTPHost, strconv.Itoa(settings.SMTPPort), settings.SMTPFrom, settings.OTPProvider, logger,
+			)
+		}
+	default:
+		return appProviders{}, fmt.Errorf("OTP_PROVIDER=%s: adaptador no implementado", settings.OTPProvider)
+	}
+
+	if settings.IdentityProvider != "mock" {
+		return appProviders{}, fmt.Errorf("IDENTITY_PROVIDER=%s: adaptador no implementado", settings.IdentityProvider)
+	}
+	if settings.PaymentProvider != "mock" {
+		return appProviders{}, fmt.Errorf("PAYMENT_PROVIDER=%s: adaptador no implementado", settings.PaymentProvider)
+	}
+	if settings.PushProvider != "mock" {
+		return appProviders{}, fmt.Errorf("PUSH_PROVIDER=%s: adaptador no implementado", settings.PushProvider)
+	}
+	if useMocks {
+		selected.identity = providers.NewMockIdentityProvider(settings.IdentityMockAutoApprove)
+		selected.payment = providers.NewMockPaymentGateway(settings.PaymentMockDefaultResult)
+		selected.push = realtime.NewMockPushProvider(hub, logger)
+	}
+	return selected, nil
+}

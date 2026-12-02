@@ -70,7 +70,9 @@ Permite probar tanto cobros exitosos como el flujo crítico del Word (**fallo al
   1. Genera código numérico de 6 dígitos y guarda su hash `bcrypt` en `codigo_verificacion` (`expira_at = NOW() + 10 min`).
   2. Imprime el código claramente en logs estructurados (`slog.Info("DEV_OTP_GENERATED", "destino", ..., "code", code)`).
   3. Envía además un correo vía SMTP a **Mailpit** (`localhost:1025`) para verlo en `http://localhost:8025`.
-- **En producción:** cambiar a `OTP_PROVIDER=smtp` (Resend/SES/SendGrid) para correo y/o Twilio/AWS SNS para SMS.
+- **En `staging` y `production`:** configura `OTP_PROVIDER=smtp` para el registro y los códigos enviados por correo. El adaptador exige STARTTLS con verificación del certificado y autenticación SMTP. Para Amazon SES configura `SMTP_HOST` con el endpoint SMTP regional, `SMTP_PORT=587`, las credenciales SMTP regionales en `SMTP_USER` y `SMTP_PASSWORD`, y un remitente verificado en `SMTP_FROM`. Mientras SES esté en el sandbox, verifica también el destinatario de prueba. Guarda las credenciales en Secrets Manager. [Credenciales SMTP de Amazon SES](https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html) · [Restricciones del sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html)
+- En `staging` y `production`, el selector `mailpit_console` deja deshabilitado el envío de OTP. El adaptador SMTP solo envía correo. El envío por SMS requiere integrar un proveedor adicional.
+- El alta guarda la cuenta antes de enviar el correo. Si la entrega falla después de guardar, puedes pedir otro código con `POST /api/v1/auth/otp/send` y propósito `verificar_correo` cuando termine el intervalo de reenvío de un minuto.
 
 ### 3.2 `IdentityProvider` (`IDENTITY_PROVIDER=mock`)
 - **En `dev`:**
@@ -85,3 +87,5 @@ Permite probar tanto cobros exitosos como el flujo crítico del Word (**fallo al
 
 - **En `dev` (`PUSH_PROVIDER=mock`):** registra en logs la entrega push y publica igualmente el evento por **WebSocket** (`realtime.Hub`), por lo que la app Android en tiempo real recibe las alertas estando conectada.
 - **En producción (`PUSH_PROVIDER=fcm`):** usar Firebase Admin SDK (`FCM_CREDENTIALS_JSON`) leyendo los `token_push` activos en la tabla `dispositivo`.
+
+En `staging` y `production`, los selectores `mock` de identidad, pagos y push mantienen esos adaptadores deshabilitados. Las notificaciones dentro de la app siguen disponibles por REST y WebSocket. Seleccionar KYC, una pasarela real o FCM requiere incorporar primero el adaptador. El servidor rechaza esas configuraciones durante el arranque hasta que estén implementadas.

@@ -1,0 +1,31 @@
+name: oneroute
+
+services:
+  api:
+    build:
+      context: ..
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8080"
+    environment:
+      APP_ENV: staging
+      APP_PORT: "8080"
+      SCHEDULER_ENABLED: "false"
+      DATABASE_URL: ${DATABASE_URL:?Falta DATABASE_URL de Neon dev}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Falta JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Falta JWT_REFRESH_SECRET}
+      S3_ENDPOINT: ${S3_ENDPOINT:?Falta S3_ENDPOINT de R2}
+      S3_REGION: auto
+      S3_PUBLIC_BUCKET: public-media
+      S3_PRIVATE_BUCKET: private-docs
+      S3_USE_PATH_STYLE: "true"
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?Falta S3_ACCESS_KEY_ID}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?Falta S3_SECRET_ACCESS_KEY}
+      GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:?Falta GOOGLE_WEB_CLIENT_ID}
+      OTP_PROVIDER: ${OTP_PROVIDER:-mailpit_console}
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}

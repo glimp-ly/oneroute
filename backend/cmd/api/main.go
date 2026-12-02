@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +18,7 @@ import (
 
 	authidentity "github.com/glimp-ly/oneroute/backend/internal/modules/auth_identity"
 	messagingsafetysupport "github.com/glimp-ly/oneroute/backend/internal/modules/messaging_safety_support"
+	paymentswallets "github.com/glimp-ly/oneroute/backend/internal/modules/payments_wallets"
 	routestrips "github.com/glimp-ly/oneroute/backend/internal/modules/routes_trips"
 	searchbookings "github.com/glimp-ly/oneroute/backend/internal/modules/search_bookings"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
@@ -80,6 +80,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 	r.Use(httpx.Recoverer(logger))
 	r.Use(httpx.CORS(allowedOrigins))
 
+	r.Get("/livez", livenessHandler)
 	r.With(httpx.Timeout(defaultRESTTimeout)).Get("/healthz", healthHandler(deps, timezone))
 
 	r.Route("/api/v1", func(api chi.Router) {
@@ -96,18 +97,26 @@ func NewRouter(deps AppDependencies) http.Handler {
 			rest.Use(httpx.Timeout(defaultRESTTimeout))
 
 			// Module mount hooks (each module owns its routes.go and wires here with coordination):
+			walletPort := deps.Wallet
+			if walletPort == nil && deps.Pool != nil {
+				walletPort = paymentswallets.NewPort(deps.Pool)
+			}
 			var authRepo *authidentity.Repository
 			if deps.AuthMiddleware != nil {
 				authRepo = authidentity.NewRepository(deps.Pool)
 				store, _ := deps.Storage.(storage.PresignedStorage)
-				moduleDeps := authidentity.Dependencies{Wallet: deps.Wallet, Storage: store}
-				if deps.Config != nil && (deps.Config.App.IsDevelopment() || deps.Config.App.Env == "test") {
-					if deps.Config.Providers.OTPProvider == "mailpit_console" {
-						moduleDeps.OTP = deps.OTPProvider
-					}
-					if deps.Config.Providers.IdentityProvider == "mock" {
-						moduleDeps.Identity = deps.IdentityProvider
-					}
+				var googleClientIDs []string
+				if deps.Config != nil {
+					googleClientIDs = deps.Config.Providers.GoogleClientIDs
+				}
+				moduleDeps := authidentity.Dependencies{
+					OTP:            deps.OTPProvider,
+					Identity:       deps.IdentityProvider,
+					Wallet:         walletPort,
+					Storage:        store,
+					GoogleVerifier: authidentity.NewGoogleJWKSIDTokenVerifier(googleClientIDs, nil),
+				}
+				if deps.Config != nil {
 					moduleDeps.OTPTTL = deps.Config.Providers.OTPTTL
 				}
 				authidentity.NewHandler(authidentity.NewService(authRepo, deps.AuthManager, moduleDeps)).RegisterRoutes(rest, deps.AuthMiddleware)
@@ -125,7 +134,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 				searchBookingsSvc := searchbookings.NewService(
 					searchbookings.NewRepository(deps.Pool),
 					searchbookings.Dependencies{
-						Wallet:       deps.Wallet,
+						Wallet:       walletPort,
 						Notification: notificationPort,
 						Hub:          deps.Hub,
 						Logger:       logger,
@@ -135,7 +144,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 					routestrips.NewRepository(deps.Pool),
 					routestrips.Dependencies{
 						Routing:      deps.Routing,
-						Wallet:       deps.Wallet,
+						Wallet:       walletPort,
 						Booking:      searchBookingsSvc.Port(),
 						Notification: notificationPort,
 						Hub:          deps.Hub,
@@ -155,6 +164,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 	return r
 }
 
+func livenessHandler(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"}, nil)
+}
+
 func healthHandler(deps AppDependencies, timezone string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -168,11 +181,11 @@ func healthHandler(deps AppDependencies, timezone string) http.HandlerFunc {
 			dbStatus := postgisVersion
 			if dbErr != nil {
 				dbStatus = "error"
-				errParts = append(errParts, "db: "+dbErr.Error())
+				errParts = append(errParts, "db: check failed")
 			}
 			if storageErr != nil {
 				storageStatus = "error"
-				errParts = append(errParts, "storage: "+storageErr.Error())
+				errParts = append(errParts, "storage: check failed")
 			}
 			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
 				"status":   "unhealthy",
@@ -276,6 +289,12 @@ func defaultRoomAuthorizer(pool *pgxpool.Pool) realtime.RoomAuthorizer {
 }
 
 func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*AppDependencies, error) {
+	hub := realtime.NewHub(logger)
+	selected, err := buildProviders(cfg, hub, logger)
+	if err != nil {
+		return nil, fmt.Errorf("configurar proveedores: %w", err)
+	}
+
 	pool, err := db.NewPool(ctx, cfg.DB.DatabaseURL, cfg.App.Timezone)
 	if err != nil {
 		return nil, fmt.Errorf("init db pool: %w", err)
@@ -319,10 +338,10 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 		return nil, fmt.Errorf("init auth manager: %w", err)
 	}
 
-	hub := realtime.NewHub(logger)
-	push := realtime.NewMockPushProvider(hub, logger)
+	walletPort := paymentswallets.NewPort(pool)
 
 	runner := scheduler.NewRunner(pool, scheduler.Options{
+		CreditReleaser:           walletPort,
 		RatingRecalculator:       authidentity.NewRepository(pool),
 		HoldPollInterval:         cfg.Scheduler.HoldPollInterval,
 		CreditsPollInterval:      cfg.Scheduler.CreditsPollInterval,
@@ -334,25 +353,20 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 	})
 
 	deps := &AppDependencies{
+		Wallet:           walletPort,
 		Config:           cfg,
 		Logger:           logger,
 		Pool:             pool,
 		Storage:          store,
 		Routing:          routing,
-		PaymentGateway:   providers.NewMockPaymentGateway(cfg.Providers.PaymentMockDefaultResult),
-		IdentityProvider: providers.NewMockIdentityProvider(cfg.Providers.IdentityMockAutoApprove),
-		OTPProvider: providers.NewMailpitConsoleOTPProvider(
-			cfg.Providers.SMTPHost,
-			strconv.Itoa(cfg.Providers.SMTPPort),
-			cfg.Providers.SMTPFrom,
-			cfg.Providers.OTPProvider,
-			logger,
-		),
-		Hub:            hub,
-		PushProvider:   push,
-		AuthManager:    authMgr,
-		AuthMiddleware: auth.NewMiddleware(authMgr, pool),
-		Scheduler:      runner,
+		PaymentGateway:   selected.payment,
+		IdentityProvider: selected.identity,
+		OTPProvider:      selected.otp,
+		Hub:              hub,
+		PushProvider:     selected.push,
+		AuthManager:      authMgr,
+		AuthMiddleware:   auth.NewMiddleware(authMgr, pool),
+		Scheduler:        runner,
 	}
 
 	return deps, nil

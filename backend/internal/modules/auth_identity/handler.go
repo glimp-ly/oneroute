@@ -75,6 +75,15 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	respond(w, data, err)
 }
 
+func (h *Handler) googleAuth(w http.ResponseWriter, r *http.Request) {
+	var req googleAuthRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	data, err := h.service.googleAuth(r.Context(), req)
+	respond(w, data, err)
+}
+
 func (h *Handler) device(w http.ResponseWriter, r *http.Request) {
 	var d Device
 	if !decode(w, r, &d) {

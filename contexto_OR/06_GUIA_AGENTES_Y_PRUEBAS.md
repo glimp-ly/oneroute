@@ -58,27 +58,37 @@ Antes de dar por cerrado un módulo, el repositorio debe contar con pruebas real
 ## 5. Pruebas con teléfonos Android físicos y despliegue en la nube
 
 ### 5.1 Conexión desde `android/`
-En `android/app/build.gradle.kts` (`buildConfig = true`) ya están configurados `BuildConfig.API_BASE_URL` y `BuildConfig.WS_URL`, junto con `<uses-permission android:name="android.permission.INTERNET" />` en `src/main/AndroidManifest.xml` y `android:usesCleartextTraffic="true"` únicamente en `src/debug/AndroidManifest.xml`:
-- Por defecto (emulador Android contra backend local en el host):
-  - `API_BASE_URL = http://10.0.2.2:8080/api/v1/`
-  - `WS_URL = ws://10.0.2.2:8080/api/v1/ws`
-- Para teléfonos físicos en el mismo Wi-Fi (`localLan`) o servidor cloud (`stagingCloud`), sobrescribir sin tocar `build.gradle.kts` usando `android/local.properties` (ignorado en Git) o flags Gradle:
-  ```properties
-  API_BASE_URL=http://<IP_LAN_PC>:8080/api/v1/
-  WS_URL=ws://<IP_LAN_PC>:8080/api/v1/ws
-  ```
-  (En nube HTTPS usar `https://<TU_APP_EN_LA_NUBE>/api/v1/` y `wss://<TU_APP_EN_LA_NUBE>/api/v1/ws`.)
 
-### 5.2 Checklist de despliegue en nube (a definir proveedor: Railway / Render / Fly.io / VPS)
-1. Configurar **`Root Directory = backend`** en el servicio cloud del backend (para no redesplegar por cambios en `android/`).
-2. Usar la rama **`production`** de **Neon PostgreSQL 18 con PostGIS** (nunca mezclar `dev` en `production`) aplicando migraciones `goose` con `DATABASE_URL_DIRECT` + `backend/seed_bd.sql` (nunca `seed_dev.sql` en producción).
-3. Usar los buckets de **Neon Object Storage** de `production`: `public-media` (público) y `private-docs` (privado con URLs firmadas).
-4. Configurar variables de entorno de producción directamente en el panel del hosting o *GitHub Actions Secrets* (`.env.example` como plantilla; **nunca** subir secretos de producción a Git ni a SOPS):
-   - `APP_ENV=production`
-   - `DATABASE_URL` (pooled `-pooler`) y credenciales S3 de `production`
-   - Secretos JWT fuertes (`openssl rand -hex 32`)
-   - `SCHEDULER_ENABLED=true`
-   - `CORS_ALLOWED_ORIGINS` restringido
-   - `ROUTING_PROVIDER=osrm_public` (para MVP; o instancia OSRM propia)
-   - `CLOUD_PUBLIC_API_URL=https://...`
-5. Verificar endpoint de salud `GET /healthz` (que compruebe `SELECT PostGIS_Version()` en Neon y conectividad con Neon Object Storage) y probar flujo completo con **2 teléfonos físicos** (1 conductor + 1 pasajero) en datos reales antes de la entrega final.
+El emulador usa `http://10.0.2.2:8080/api/v1/` y `ws://10.0.2.2:8080/api/v1/ws` por defecto. Para un teléfono físico, configura el dominio HTTPS de la demo en `android/local.properties` o mediante propiedades Gradle. La configuración de seguridad de Android limita HTTP a loopback y al host del emulador.
+
+```properties
+API_BASE_URL=https://api.ejemplo.pe/api/v1/
+WS_URL=wss://api.ejemplo.pe/api/v1/ws
+GOOGLE_WEB_CLIENT_ID=<ID del cliente OAuth Web>
+```
+
+Configura el mismo `GOOGLE_WEB_CLIENT_ID` en Go y registra en Google Auth Platform el paquete `com.oneroute` con el SHA-1 de cada certificado usado para firmar los APK de prueba o distribución.
+
+### 5.2 Despliegue de OneRoute en AWS
+
+1. Construye la imagen con `docker build -t oneroute-api:<revision> backend`, publícala en ECR y referencia su digest desde ECS. En la tarea Fargate configura el puerto `8080` y envía los logs a CloudWatch.
+2. Sirve HTTPS y WSS con un Application Load Balancer y un certificado ACM. Configura el target group de tipo `ip` con `GET /livez`, respuesta esperada `200`, intervalo de 30 segundos y timeout de 5 segundos. Usa `GET /healthz` bajo demanda para diagnosticar Neon y Object Storage. Autoriza tráfico entrante a la tarea desde el grupo de seguridad del balanceador y permite salida a Neon, Google y a los servicios externos que habilites. Configura el timeout de inactividad del ALB en 120 segundos para dar margen a los pings WebSocket. Mantén desactivados los logs de acceso del ALB mientras Android envíe el token WebSocket en la URL.
+3. Para la demo privada usa `APP_ENV=staging`, la rama `dev` de Neon y sus buckets `public-media` y `private-docs`. Las cuentas semilla tienen credenciales conocidas por el equipo. Limita el acceso con un ALB interno accesible por VPN, o restringe el puerto 443 del grupo de seguridad del ALB a los CIDR de los participantes. Inyecta `DATABASE_URL` pooled, credenciales S3 y secretos JWT desde AWS Secrets Manager. Reserva `DATABASE_URL_DIRECT` para el proceso de migración. Si la demo incluye registro por correo o recuperación de contraseña, configura [SMTP](05_INTEGRACIONES_MOCK_Y_PRODUCCION.md#31-otpprovider-otp_providermailpit_console). Mantén `SCHEDULER_ENABLED=false` cuando la demo esté inactiva y actívalo para probar los flujos que dependan de los trabajos programados.
+4. Mantén una tarea mientras las salas WebSocket vivan en memoria. Usa `desiredCount=1`, `minimumHealthyPercent=0` y `maximumPercent=100` para evitar solapar tareas durante el reemplazo. Habrá un corte. Vuelve a abrir la app y restaura la sesión o inicia sesión nuevamente para restablecer WSS y recargar los datos. Para escalar a más de una tarea habrá que distribuir los eventos WebSocket y coordinar el scheduler.
+5. En la tarea de producción declara `APP_ENV=production`, usa la rama `production` y sus propias credenciales. Inyecta dos secretos JWT distintos de al menos 32 caracteres cada uno. Ejecuta [las migraciones versionadas](02_DOCKER_BD_Y_ENTORNO.md#ejecución-de-migraciones-versionadas) probadas en `dev` como job separado, con la conexión directa. El esquema base y los catálogos ya están documentados para los entornos existentes. Cualquier alta de un entorno nuevo debe seguir el proceso de inicialización acordado con el líder técnico. Los datos de `seed_dev.sql` son exclusivos de `dev`.
+6. Desde dos teléfonos físicos en la demo privada, usa cuentas de prueba nuevas para verificar alta, inicio de sesión, rotación de sesión y WSS. Prueba publicación y reserva con un conductor aprobado y un pasajero con DNI verificado de los fixtures de Neon `dev`. La verificación externa de DNI sigue pendiente.
+
+[Balanceador y WebSocket](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-listeners.html) · [Atributos y timeout del ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html) · [Logs de acceso del ALB](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html) · [Despliegues ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html) · [Secretos de ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)
+
+### 5.3 Demo privada en Rocky Linux (EC2)
+
+Desde la raíz del clon, con las variables de Neon `dev`, R2, JWT y Google ya cargadas en el entorno del proceso, ejecuta:
+
+```bash
+docker compose -f backend/deploy/compose.yaml up -d --build
+curl -fsS http://127.0.0.1:8090/livez
+```
+
+Compose usa su propio proyecto `oneroute`. El puerto `8090` escucha en loopback en Rocky y se conecta al `8080` del contenedor. Configura el proxy o `cloudflared` en el host para enviar tráfico HTTPS y WebSocket al origen `http://127.0.0.1:8090`. Restringe el acceso a los participantes de la demo antes de publicar la ruta, porque el backend usa las cuentas semilla de Neon `dev`.
+
+Con Cloudflare Tunnel, configura un hostname como `api.tudominio.pe` en una zona administrada en Cloudflare. Si usas una Elastic IP, apunta un registro DNS `A` a esa IP y configura HTTPS para el mismo hostname en el proxy. Después de verificar el hostname, úsalo en `API_BASE_URL` y `WS_URL` al compilar Android. [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) · [Elastic IP](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html)

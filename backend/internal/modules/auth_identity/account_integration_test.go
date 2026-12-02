@@ -215,3 +215,117 @@ func TestAccountLifecycleIntegration(t *testing.T) {
 	}
 
 }
+
+type stubGoogleVerifier struct {
+	identity GoogleIdentity
+	err      error
+}
+
+func (s *stubGoogleVerifier) VerifyIDToken(_ context.Context, _ string) (GoogleIdentity, error) {
+	return s.identity, s.err
+}
+
+// Dado un usuario nuevo autenticado por Google, cuando envia su ID token al backend
+// por primera vez y luego vuelve a iniciar sesion, entonces la primera llamada crea la
+// cuenta con correo verificado, billeteras y rol pasajero, y la segunda reutiliza el mismo usuario.
+func TestGoogleAuthIntegration(t *testing.T) {
+	if os.Getenv("APP_ENV") != "development" || os.Getenv("DATABASE_URL") == "" {
+		t.Skip("requiere el entorno dev cargado por SOPS")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	pool, err := db.NewPool(ctx, os.Getenv("DATABASE_URL"), "America/Lima")
+	if err != nil {
+		t.Fatal("No se pudo abrir Neon dev.")
+	}
+	t.Cleanup(pool.Close)
+	mgr, err := auth.NewManager(uuid.NewString(), uuid.NewString(), 15*time.Minute, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := "google-" + uuid.NewString() + "@example.invalid"
+	wallet := &walletSpy{}
+	verifier := &stubGoogleVerifier{
+		identity: GoogleIdentity{
+			Subject:       "sub-" + uuid.NewString(),
+			Email:         email,
+			EmailVerified: true,
+			GivenName:     "Camila",
+			FamilyName:    "Rojas",
+			FullName:      "Camila Rojas",
+			Picture:       "https://lh3.googleusercontent.com/a/test-avatar",
+		},
+	}
+	service := NewService(NewRepository(pool), mgr, Dependencies{
+		Wallet:         wallet,
+		GoogleVerifier: verifier,
+	})
+	router := chi.NewRouter()
+	NewHandler(service).RegisterRoutes(router, auth.NewMiddleware(mgr, pool))
+
+	t.Cleanup(func() {
+		c, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := db.WithTx(c, pool, func(tx pgx.Tx) error {
+			for _, q := range []string{
+				"DELETE FROM consentimiento_usuario WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
+				"DELETE FROM usuario WHERE correo=$1",
+			} {
+				if _, err := tx.Exec(c, q, email); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Error("No se pudo limpiar la cuenta Google de prueba.")
+		}
+	})
+
+	callGoogle := func(payload map[string]any) loginResponse {
+		t.Helper()
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest("POST", "/auth/google", bytes.NewReader(raw)).WithContext(ctx)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("POST /auth/google: HTTP %d body=%s", w.Code, w.Body.String())
+		}
+		var env struct {
+			Success bool          `json:"success"`
+			Data    loginResponse `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || !env.Success {
+			t.Fatalf("envelope invalido: %v body=%s", err, w.Body.String())
+		}
+		return env.Data
+	}
+
+	first := callGoogle(map[string]any{
+		"id_token": "mock-id-token",
+		"consentimientos": []consent{
+			{Tipo: "terminos_condiciones", Version: "1.0", Aceptado: true},
+			{Tipo: "politica_privacidad", Version: "1.0", Aceptado: true},
+		},
+	})
+	if !first.IsNewUser || first.User == nil || first.User.Correo != email || first.AccessToken == "" || first.RefreshToken == "" {
+		t.Fatalf("primera autenticacion Google inesperada: %+v", first)
+	}
+	if len(first.Roles) != 1 || first.Roles[0] != "pasajero" {
+		t.Fatalf("roles inesperados en primera autenticacion: %v", first.Roles)
+	}
+
+	var correoVerificado bool
+	if err := pool.QueryRow(ctx, "SELECT correo_verificado FROM usuario WHERE id=$1", first.User.ID).Scan(&correoVerificado); err != nil || !correoVerificado {
+		t.Fatalf("correo_verificado debe ser true, err=%v val=%v", err, correoVerificado)
+	}
+
+	second := callGoogle(map[string]any{
+		"id_token": "mock-id-token",
+	})
+	if second.IsNewUser || second.User == nil || second.User.ID != first.User.ID {
+		t.Fatalf("segunda autenticacion Google debio reutilizar usuario: first=%+v second=%+v", first, second)
+	}
+	if wallet.calls != 2 {
+		t.Fatalf("se esperaba EnsureUserWallets en ambos flujos, llamadas=%d", wallet.calls)
+	}
+}
