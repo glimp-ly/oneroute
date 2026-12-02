@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.oneroute.BuildConfig
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.OutlinedPillButton
@@ -51,6 +52,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
@@ -64,12 +66,21 @@ import com.oneroute.core.theme.TextSecondary
 @Composable
 fun LoginScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
-    var account by rememberSaveable { mutableStateOf(state.currentUser.email) }
-    var password by rememberSaveable { mutableStateOf("Ruta2024!") }
+    val authController = LocalAuthController.current
+    var account by rememberSaveable {
+        mutableStateOf(
+            if (BuildConfig.DEBUG) "pasajero1@rutacompartida.pe" else ""
+        )
+    }
+    var password by rememberSaveable {
+        mutableStateOf(
+            if (BuildConfig.DEBUG) "Password123!" else ""
+        )
+    }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var rememberMe by rememberSaveable { mutableStateOf(true) }
 
-    val canSubmit = isValidAccountInput(account) && password.length >= 6
+    val canSubmit = isValidAccountInput(account) && password.length >= 6 && !state.authBusy
 
     Scaffold(
         topBar = {
@@ -97,8 +108,11 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
             item {
                 AppTextField(
                     value = account,
-                    onValueChange = { account = it },
-                    label = "Correo electrónico o teléfono",
+                    onValueChange = {
+                        account = it
+                        authController?.clearError()
+                    },
+                    label = "Correo electrónico",
                     leadingIcon = Icons.Rounded.Email,
                     keyboardType = KeyboardType.Email
                 )
@@ -106,7 +120,10 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
             item {
                 AppTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        authController?.clearError()
+                    },
                     label = "Contraseña",
                     leadingIcon = Icons.Rounded.Lock,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -117,6 +134,11 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
                         }
                     }
                 )
+            }
+            if (!state.authError.isNullOrBlank()) {
+                item {
+                    AuthErrorBanner(state.authError)
+                }
             }
             item {
                 Row(
@@ -136,24 +158,34 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
                         "¿Olvidaste tu contraseña?",
                         style = MaterialTheme.typography.labelLarge,
                         color = PrimaryBlue,
-                        modifier = Modifier.clickable { nav.navigate(Route.ForgotPassword) }.padding(4.dp)
+                        modifier = Modifier.clickable {
+                            authController?.clearError()
+                            nav.navigate(Route.ForgotPassword)
+                        }.padding(4.dp)
                     )
                 }
             }
             item {
                 PrimaryPillButton(
-                    text = "Ingresar",
+                    text = if (state.authBusy) "Ingresando..." else "Ingresar",
                     trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                     enabled = canSubmit,
-                    onClick = { nav.resetTo(Route.Home) }
+                    onClick = {
+                        if (authController != null) {
+                            authController.login(account, password, rememberMe) {
+                                nav.resetTo(Route.Home)
+                            }
+                        } else {
+                            nav.resetTo(Route.Home)
+                        }
+                    }
                 )
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     Surface(
                         onClick = {
-                            Toast.makeText(context, "Acceso biométrico verificado", Toast.LENGTH_SHORT).show()
-                            nav.resetTo(Route.Home)
+                            Toast.makeText(context, "Acceso biométrico disponible próximamente", Toast.LENGTH_SHORT).show()
                         },
                         shape = CircleShape,
                         color = SoftContainer
@@ -180,8 +212,7 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
                 OutlinedPillButton(
                     text = "Continuar con Google",
                     onClick = {
-                        Toast.makeText(context, "Sesión iniciada con Google", Toast.LENGTH_SHORT).show()
-                        nav.resetTo(Route.Home)
+                        Toast.makeText(context, "Inicio con Google disponible próximamente", Toast.LENGTH_SHORT).show()
                     }
                 )
             }
@@ -194,7 +225,10 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryBlue,
-                        modifier = Modifier.clickable { nav.navigate(Route.Register) }
+                        modifier = Modifier.clickable {
+                            authController?.clearError()
+                            nav.navigate(Route.Register)
+                        }
                     )
                 }
             }

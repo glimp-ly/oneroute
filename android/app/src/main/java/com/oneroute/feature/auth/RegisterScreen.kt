@@ -51,6 +51,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
@@ -62,9 +63,10 @@ import com.oneroute.core.theme.TextSecondary
 
 @Composable
 fun RegisterScreen(state: AppState, nav: AppNavigator) {
+    val authController = LocalAuthController.current
     var name by rememberSaveable { mutableStateOf("Sofía Morales Valdez") }
-    var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.com") }
-    var phone by rememberSaveable { mutableStateOf("55 4892 1047") }
+    var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.pe") }
+    var phone by rememberSaveable { mutableStateOf("987 654 321") }
     var password by rememberSaveable { mutableStateOf("Ruta2024!") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var acceptTerms by rememberSaveable { mutableStateOf(true) }
@@ -72,7 +74,7 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
 
     val emailOk = isValidEmail(email)
     val passwordOk = password.length >= 8 && password.any { it.isDigit() } && password.any { it.isLetter() }
-    val canCreate = name.trim().length >= 3 && emailOk && phone.count { it.isDigit() } >= 8 && passwordOk && acceptTerms
+    val canCreate = name.trim().length >= 3 && emailOk && phone.count { it.isDigit() } >= 8 && passwordOk && acceptTerms && !state.authBusy
 
     Scaffold(
         topBar = { AppTopBar("Registro de Usuario", showBrandLogo = true, onBack = { nav.back() }) },
@@ -125,11 +127,14 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
                     Surface(color = SoftContainer, shape = RoundedCornerShape(16.dp)) {
-                        Text("+52", style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp))
+                        Text("+51", style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp))
                     }
                     AppTextField(
                         value = phone,
-                        onValueChange = { phone = it },
+                        onValueChange = {
+                            phone = it
+                            authController?.clearError()
+                        },
                         label = "Teléfono móvil",
                         leadingIcon = Icons.Rounded.Phone,
                         keyboardType = KeyboardType.Phone,
@@ -169,14 +174,32 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
                     }
                 }
             }
+            if (!state.authError.isNullOrBlank()) {
+                item {
+                    AuthErrorBanner(state.authError)
+                }
+            }
             item {
                 PrimaryPillButton(
-                    text = "CREAR CUENTA",
+                    text = if (state.authBusy) "CREANDO CUENTA..." else "CREAR CUENTA",
                     icon = Icons.Rounded.PersonAdd,
                     enabled = canCreate,
                     onClick = {
-                        state.registerUser(name.trim(), email.trim(), phone.trim())
-                        nav.resetTo(Route.Home)
+                        if (authController != null) {
+                            authController.register(
+                                fullName = name,
+                                email = email,
+                                phone = phone,
+                                password = password,
+                                acceptedTerms = acceptTerms,
+                                acceptedPromos = acceptPromos
+                            ) {
+                                nav.resetTo(Route.Home)
+                            }
+                        } else {
+                            state.registerUser(name.trim(), email.trim(), phone.trim())
+                            nav.resetTo(Route.Home)
+                        }
                     }
                 )
             }

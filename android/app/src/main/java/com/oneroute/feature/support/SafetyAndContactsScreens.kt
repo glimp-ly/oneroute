@@ -38,6 +38,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -64,6 +65,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerContainer
@@ -84,6 +86,12 @@ import com.oneroute.data.repository.MockRepository
 @Composable
 fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val authController = LocalAuthController.current
+    LaunchedEffect(authController, state.isAuthenticated) {
+        if (authController != null && state.isAuthenticated) {
+            authController.syncEmergencyContacts()
+        }
+    }
     var showAddDialog by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var relationship by remember { mutableStateOf("") }
@@ -107,13 +115,28 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (state.addEmergencyContact(name, relationship, phone, isPrimary)) {
-                        name = ""
-                        relationship = ""
-                        phone = "+51 "
-                        isPrimary = false
-                        showAddDialog = false
-                        Toast.makeText(context, "Contacto agregado", Toast.LENGTH_SHORT).show()
+                    val cleanName = name.trim()
+                    val cleanPhone = phone.trim()
+                    if (cleanName.isNotEmpty() && cleanPhone.isNotEmpty()) {
+                        if (authController != null && state.isAuthenticated) {
+                            authController.addEmergencyContact(cleanName, relationship, cleanPhone, isPrimary) { ok, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                if (ok) {
+                                    name = ""
+                                    relationship = ""
+                                    phone = "+51 "
+                                    isPrimary = false
+                                    showAddDialog = false
+                                }
+                            }
+                        } else if (state.addEmergencyContact(cleanName, relationship, cleanPhone, isPrimary)) {
+                            name = ""
+                            relationship = ""
+                            phone = "+51 "
+                            isPrimary = false
+                            showAddDialog = false
+                            Toast.makeText(context, "Contacto agregado", Toast.LENGTH_SHORT).show()
+                        }
                     } else {
                         Toast.makeText(context, "Completa nombre y teléfono", Toast.LENGTH_SHORT).show()
                     }
@@ -171,11 +194,27 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
                             Text("${contact.relationship} • ${contact.phone}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         if (!contact.isPrimary) {
-                            IconButton(onClick = { state.setPrimaryEmergencyContact(contact.id) }) {
+                            IconButton(onClick = {
+                                if (authController != null && state.isAuthenticated) {
+                                    authController.setPrimaryEmergencyContact(contact.id) { msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    state.setPrimaryEmergencyContact(contact.id)
+                                }
+                            }) {
                                 Icon(Icons.Rounded.Star, contentDescription = "Hacer principal", tint = TextMuted)
                             }
                         }
-                        IconButton(onClick = { state.removeEmergencyContact(contact.id) }) {
+                        IconButton(onClick = {
+                            if (authController != null && state.isAuthenticated) {
+                                authController.deleteEmergencyContact(contact.id) { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            } else {
+                                state.removeEmergencyContact(contact.id)
+                            }
+                        }) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Eliminar", tint = DangerRed)
                         }
                     }

@@ -21,7 +21,11 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             OneRouteTheme {
-                AppNavHost(state = viewModel.state, nav = viewModel.navigator)
+                AppNavHost(
+                    state = viewModel.state,
+                    nav = viewModel.navigator,
+                    authController = viewModel.authController
+                )
             }
         }
     }

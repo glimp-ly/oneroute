@@ -226,3 +226,44 @@ type IdentityPort interface {
     RecalculateRatingStats(ctx context.Context, tx pgx.Tx, userID uuid.UUID, rolEvaluado string) error
 }
 ```
+
+---
+
+## 4. Arquitectura Compartida de Red en Android (`core/network/` y `data/remote/`)
+
+Para que los 6 modulos consuman el backend Go en paralelo sin conflictos de Gradle, tokens ni clientes HTTP duplicados, `android/app/src/main/java/com/oneroute/` adopta la siguiente separacion:
+
+```text
+android/app/src/main/java/com/oneroute/
+├── MainActivity.kt
+├── AppViewModel.kt                  # AndroidViewModel: instancia SharedPreferencesTokenStore, NetworkModule y AuthSessionController
+├── core/
+│   ├── components/                  # Sistema visual reutilizable (OneRouteTheme, AppTopBar, AppCard, etc.)
+│   ├── navigation/                  # Route.kt, AppNavigator.kt, AppNavHost.kt, AppState.kt (coordinar cambios)
+│   └── network/                     # <-- PROPIEDAD DEL LIDER (infraestructura HTTP/WS compartida)
+│       ├── ApiEnvelope.kt           # ApiResponse<T>, ApiMeta, ApiErrorBody, ApiResult<T>, ApiErrorMapper, safeApiCall
+│       ├── TokenStore.kt            # TokenPair, TokenStore, SharedPreferencesTokenStore, InMemoryTokenStore
+│       ├── AuthInterceptor.kt       # AuthInterceptor (Bearer JWT) + TokenAuthenticator (single-flight POST auth/refresh en 401)
+│       ├── RealtimeWebSocketClient.kt # Cliente OkHttp WebSocket (/api/v1/ws?token=...) y SharedFlow<WsEventEnvelope>
+│       └── NetworkModule.kt         # OkHttpClient (15s timeout), Gson, Retrofit, createService<T>() y webSocketClient
+├── data/
+│   ├── model/                       # Modelos de dominio UI
+│   ├── repository/                  # MockRepository (fallback para previews/pantallas aun no conectadas)
+│   └── remote/                      # <-- 1 CARPETA POR MODULO (trabajo en paralelo sin colisiones)
+│       ├── auth/                    # AuthRemoteDtos.kt, AuthApi.kt, AuthRepository.kt, AuthSessionController.kt (Modulo 1)
+│       ├── routes/                  # RoutesApi.kt, RoutesRemoteDtos.kt, RoutesRepository.kt (Modulo 2)
+│       ├── bookings/                # BookingsApi.kt, BookingsRemoteDtos.kt, BookingsRepository.kt (Modulo 3)
+│       ├── tracking/                # TrackingApi.kt, TrackingRemoteDtos.kt, TrackingRepository.kt (Modulo 4)
+│       ├── wallet/                  # WalletApi.kt, WalletRemoteDtos.kt, WalletRepository.kt (Modulo 5)
+│       └── messaging/               # MessagingApi.kt, MessagingRemoteDtos.kt, MessagingRepository.kt (Modulo 6)
+└── feature/                         # Pantallas Compose asignadas por modulo
+```
+
+### Reglas de integracion en `android/`
+1. **Un solo `OkHttpClient`, `Gson` y `Retrofit` (`NetworkModule`):** cada modulo define su interfaz `<Modulo>Api` dentro de `data/remote/<modulo>/` y obtiene su instancia con `networkModule.createService<MiModuloApi>()` en `AppViewModel`.
+2. **DTOs `snake_case` estrictos (`@SerializedName`):** el backend Go usa `httpx.DecodeJSON(..., WithDisallowUnknownFields(true))`. Toda peticion debe serializar exactamente los campos documentados en `dto.go` del modulo correspondiente y usar `Gson` (que omite campos `null` por defecto).
+3. **Envelope y errores de negocio unificados:** envolver cada llamada Retrofit en `safeApiCall(gson) { ... }` o `safeEmptyApiCall(gson) { ... }` para mapear `{success, data, meta, error}` y los codigos de negocio (`IDENTITY_NOT_VERIFIED`, `DRIVER_NOT_APPROVED`, `INSUFFICIENT_CAPACITY`, `HOLD_EXPIRED`, `MAX_ATTEMPTS_REACHED`, `CALENDAR_DEADLINE_EXPIRED`, etc.) a `ApiResult<T>` con mensajes claros en espanol y cero emojis.
+4. **Refresco automatico de sesion y WebSockets:** `AuthInterceptor` adjunta `Authorization: Bearer <access_token>` automaticamente (excepto en `/auth/login`, `/auth/register`, `/auth/refresh`) y `TokenAuthenticator` rota el par de tokens en `POST /api/v1/auth/refresh` ante `401` con sincronizacion `synchronized`. `RealtimeWebSocketClient` reutiliza la URL `BuildConfig.WS_URL` para las salas `user:{id}`, `trip:{id}` y `reservation:{id}`.
+5. **Compatibilidad de `@Preview` y `AppStateTest`:** `AppState()` conserva su constructor sin argumentos y los controladores de sesion/red se inyectan opcionalmente via `CompositionLocal` (`LocalAuthController` en `AppNavHost.kt`).
+6. **Configuracion de endpoints (`BuildConfig`):** `android/app/build.gradle.kts` expone `BuildConfig.API_BASE_URL` (default `http://10.0.2.2:8080/api/v1/`) y `BuildConfig.WS_URL` (default `ws://10.0.2.2:8080/api/v1/ws`), configurables por `android/local.properties` o `-PAPI_BASE_URL=...` / `-PWS_URL=...`. El permiso `INTERNET` vive en `src/main/AndroidManifest.xml` y `usesCleartextTraffic="true"` unicamente en `src/debug/AndroidManifest.xml`.
+

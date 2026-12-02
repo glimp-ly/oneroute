@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.oneroute.core.components.AppCard
+import com.oneroute.core.theme.DangerContainer
 import com.oneroute.core.theme.DangerRed
 import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
@@ -79,4 +84,27 @@ internal fun isValidEmail(text: String): Boolean {
 internal fun isValidAccountInput(text: String): Boolean {
     val trimmed = text.trim()
     return trimmed.contains("@") || trimmed.count { it.isDigit() } >= 8
+}
+
+@Composable
+internal fun AuthErrorBanner(message: String?) {
+    if (message.isNullOrBlank()) return
+    AppCard(container = DangerContainer, corner = 16) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = DangerRed
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = DangerRed
+            )
+        }
+    }
 }

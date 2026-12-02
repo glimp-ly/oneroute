@@ -1,0 +1,232 @@
+package com.oneroute.data.remote.auth
+
+import com.google.gson.Gson
+import com.oneroute.core.network.ApiError
+import com.oneroute.core.network.ApiResult
+import com.oneroute.core.network.TokenPair
+import com.oneroute.core.network.TokenStore
+import com.oneroute.core.network.safeApiCall
+import com.oneroute.core.network.safeEmptyApiCall
+import com.oneroute.data.model.EmergencyContact
+
+class AuthRepository(
+    private val api: AuthApi,
+    private val tokenStore: TokenStore,
+    private val gson: Gson
+) {
+    fun hasStoredSession(): Boolean = tokenStore.hasSession()
+
+    fun currentAccessToken(): String? = tokenStore.getTokens()?.accessToken
+
+    suspend fun login(
+        email: String,
+        password: String,
+        rememberMe: Boolean = true,
+        device: DeviceDto? = null
+    ): ApiResult<LoginResponseDto> {
+        val result = safeApiCall(gson) {
+            api.login(
+                LoginRequestDto(
+                    correo = email.trim().lowercase(),
+                    password = password,
+                    dispositivo = device
+                )
+            )
+        }
+        if (result is ApiResult.Success) {
+            val data = result.data
+            if (data.accessToken.isNotBlank() && data.refreshToken.isNotBlank()) {
+                tokenStore.saveTokens(
+                    TokenPair(data.accessToken, data.refreshToken),
+                    persist = rememberMe
+                )
+            }
+        }
+        return result
+    }
+
+    suspend fun registerAndLogin(
+        fullName: String,
+        email: String,
+        phone: String,
+        password: String,
+        acceptedTerms: Boolean,
+        acceptedPromos: Boolean
+    ): ApiResult<LoginResponseDto> {
+        val (nombres, apellidos) = splitFullName(fullName)
+        val cleanEmail = email.trim().lowercase()
+        val consents = buildList {
+            add(ConsentDto("terminos_condiciones", "1.0", acceptedTerms))
+            add(ConsentDto("politica_privacidad", "1.0", acceptedTerms))
+            add(ConsentDto("comunicaciones_comerciales", "1.0", acceptedPromos))
+        }
+        val registerResult = safeApiCall(gson) {
+            api.register(
+                RegisterRequestDto(
+                    nombres = nombres,
+                    apellidos = apellidos,
+                    correo = cleanEmail,
+                    telefono = normalizePeruPhone(phone),
+                    password = password,
+                    consentimientos = consents
+                )
+            )
+        }
+        return when (registerResult) {
+            is ApiResult.Failure -> registerResult
+            is ApiResult.Success -> login(cleanEmail, password, rememberMe = true)
+        }
+    }
+
+    suspend fun restoreSession(): ApiResult<MeProfileDto> {
+        if (!tokenStore.hasSession()) {
+            return ApiResult.Failure(
+                ApiError(
+                    httpStatus = 401,
+                    code = "UNAUTHORIZED",
+                    message = "No existe sesion activa guardada."
+                )
+            )
+        }
+        val result = safeApiCall(gson) { api.getMe() }
+        if (result is ApiResult.Failure && result.error.httpStatus == 401) {
+            tokenStore.clear()
+        }
+        return result
+    }
+
+    suspend fun updateProfileName(fullName: String): ApiResult<MeProfileDto> {
+        val (nombres, apellidos) = splitFullName(fullName)
+        val patchResult = safeEmptyApiCall(gson) {
+            api.patchMe(ProfilePatchRequestDto(nombres = nombres, apellidos = apellidos))
+        }
+        return when (patchResult) {
+            is ApiResult.Failure -> patchResult
+            is ApiResult.Success -> safeApiCall(gson) { api.getMe() }
+        }
+    }
+
+    suspend fun logout(): ApiResult<Unit> {
+        return try {
+            if (tokenStore.hasSession()) {
+                safeEmptyApiCall(gson) { api.logout() }
+            } else {
+                ApiResult.Success(Unit)
+            }
+        } finally {
+            tokenStore.clear()
+        }
+    }
+
+    suspend fun sendPasswordRecoveryOtp(email: String): ApiResult<Unit> =
+        safeEmptyApiCall(gson) {
+            api.sendOtp(
+                OtpSendRequestDto(
+                    proposito = "recuperar_password",
+                    destino = email.trim().lowercase()
+                )
+            )
+        }
+
+    suspend fun verifyPasswordRecoveryOtp(
+        email: String,
+        code: String,
+        newPassword: String
+    ): ApiResult<Unit> =
+        safeEmptyApiCall(gson) {
+            api.verifyOtp(
+                OtpVerifyRequestDto(
+                    proposito = "recuperar_password",
+                    destino = email.trim().lowercase(),
+                    codigo = code.trim(),
+                    password = newPassword
+                )
+            )
+        }
+
+    suspend fun fetchEmergencyContacts(): ApiResult<List<EmergencyContact>> {
+        val result = safeApiCall(gson) { api.getEmergencyContacts() }
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(
+                result.data.map { it.toDomain() },
+                result.meta
+            )
+        }
+    }
+
+    suspend fun createEmergencyContact(
+        name: String,
+        relationship: String,
+        phone: String,
+        isPrimary: Boolean
+    ): ApiResult<String> {
+        val result = safeApiCall(gson) {
+            api.addEmergencyContact(
+                CreateEmergencyContactRequestDto(
+                    nombre = name.trim(),
+                    telefono = normalizePeruPhone(phone),
+                    parentesco = relationship.trim().ifBlank { "Contacto" },
+                    esPrincipal = isPrimary
+                )
+            )
+        }
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(result.data.id, result.meta)
+        }
+    }
+
+    suspend fun setPrimaryEmergencyContact(id: String): ApiResult<Unit> =
+        when (
+            val result = safeApiCall(gson) {
+                api.updateEmergencyContact(
+                    UpdateEmergencyContactRequestDto(
+                        id = id,
+                        esPrincipal = true
+                    )
+                )
+            }
+        ) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> ApiResult.Success(Unit, result.meta)
+        }
+
+    suspend fun deleteEmergencyContact(id: String): ApiResult<Unit> =
+        safeEmptyApiCall(gson) {
+            api.deleteEmergencyContact(DeleteEmergencyContactRequestDto(id = id))
+        }
+}
+
+internal fun splitFullName(fullName: String): Pair<String, String> {
+    val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when (parts.size) {
+        0 -> "" to ""
+        1 -> parts[0] to parts[0]
+        2 -> parts[0] to parts[1]
+        else -> parts.take(2).joinToString(" ") to parts.drop(2).joinToString(" ")
+    }
+}
+
+internal fun normalizePeruPhone(rawPhone: String): String {
+    val compact = rawPhone.trim().replace(Regex("\\s+"), "")
+    if (compact.isEmpty()) return ""
+    if (compact.startsWith("+")) return compact
+    val digits = compact.filter(Char::isDigit)
+    return if (digits.length == 9 && digits.startsWith("9")) {
+        "+51$digits"
+    } else if (digits.startsWith("51") && digits.length >= 11) {
+        "+$digits"
+    } else {
+        compact
+    }
+}
+
+private fun EmergencyContactRemoteDto.toDomain(): EmergencyContact =
+    EmergencyContact(
+        id = id,
+        name = nombre,
+        relationship = parentesco?.takeIf { it.isNotBlank() } ?: "Contacto",
+        phone = telefono,
+        isPrimary = esPrincipal
+    )

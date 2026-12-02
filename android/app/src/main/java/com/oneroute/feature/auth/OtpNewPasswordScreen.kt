@@ -66,6 +66,7 @@ import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
@@ -80,12 +81,14 @@ import kotlinx.coroutines.delay
 @Composable
 fun OtpNewPasswordScreen(contact: String, nav: AppNavigator) {
     val context = LocalContext.current
-    var otp by rememberSaveable { mutableStateOf("8492") }
+    val authController = LocalAuthController.current
+    var otp by rememberSaveable { mutableStateOf("") }
     var secondsLeft by rememberSaveable { mutableIntStateOf(30) }
     var newPassword by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var showPass by rememberSaveable { mutableStateOf(false) }
     var closeOtherSessions by rememberSaveable { mutableStateOf(true) }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(secondsLeft) {
@@ -174,7 +177,17 @@ fun OtpNewPasswordScreen(contact: String, nav: AppNavigator) {
                                 color = if (secondsLeft == 0) PrimaryBlue else TextMuted,
                                 modifier = Modifier.clickable(enabled = secondsLeft == 0) {
                                     secondsLeft = 30
-                                    Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
+                                    if (authController != null) {
+                                        authController.sendRecoveryOtp(
+                                            email = contact,
+                                            onSuccess = {
+                                                Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onError = { msg -> localError = msg }
+                                        )
+                                    } else {
+                                        Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             )
                         }
@@ -244,14 +257,33 @@ fun OtpNewPasswordScreen(contact: String, nav: AppNavigator) {
                     }
                 }
             }
+            if (!localError.isNullOrBlank()) {
+                item {
+                    AuthErrorBanner(localError)
+                }
+            }
             item {
                 PrimaryPillButton(
                     text = "Guardar contraseña y continuar",
                     trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                     enabled = canSave,
                     onClick = {
-                        Toast.makeText(context, "Contraseña actualizada correctamente", Toast.LENGTH_SHORT).show()
-                        nav.resetTo(Route.Login)
+                        localError = null
+                        if (authController != null) {
+                            authController.verifyRecoveryOtp(
+                                email = contact,
+                                code = otp,
+                                newPassword = newPassword,
+                                onSuccess = {
+                                    Toast.makeText(context, "Contraseña actualizada correctamente", Toast.LENGTH_SHORT).show()
+                                    nav.resetTo(Route.Login)
+                                },
+                                onError = { msg -> localError = msg }
+                            )
+                        } else {
+                            Toast.makeText(context, "Contraseña actualizada correctamente", Toast.LENGTH_SHORT).show()
+                            nav.resetTo(Route.Login)
+                        }
                     }
                 )
             }

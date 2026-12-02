@@ -12,6 +12,8 @@ import com.oneroute.core.components.AppMenuDrawerContent
 import com.oneroute.core.components.LocalOpenAppMenu
 import com.oneroute.core.components.SkeletonContentHost
 import com.oneroute.core.components.SkeletonVariant
+import com.oneroute.data.remote.auth.AuthSessionController
+import com.oneroute.data.remote.auth.LocalAuthController
 import kotlinx.coroutines.launch
 import com.oneroute.feature.auth.ForgotPasswordScreen
 import com.oneroute.feature.auth.LoginScreen
@@ -51,7 +53,11 @@ private const val HOME_LOADING_MS = 900L
 private const val DEFAULT_LOADING_MS = 650L
 
 @Composable
-fun AppNavHost(state: AppState, nav: AppNavigator) {
+fun AppNavHost(
+    state: AppState,
+    nav: AppNavigator,
+    authController: AuthSessionController? = null
+) {
     val route = nav.current
     val isAuth = route.isAuthRoute()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -81,7 +87,8 @@ fun AppNavHost(state: AppState, nav: AppNavigator) {
         }
     ) {
         CompositionLocalProvider(
-            LocalOpenAppMenu provides if (isAuth) null else ({ scope.launch { drawerState.open() } })
+            LocalOpenAppMenu provides if (isAuth) null else ({ scope.launch { drawerState.open() } }),
+            LocalAuthController provides authController
         ) {
             if (variant == null) {
                 screen()

@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -47,6 +48,7 @@ import com.oneroute.core.components.SelectableRow
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryContainer
@@ -57,12 +59,15 @@ import com.oneroute.core.theme.TextSecondary
 
 @Composable
 fun ForgotPasswordScreen(nav: AppNavigator) {
+    val context = LocalContext.current
+    val authController = LocalAuthController.current
     var channel by rememberSaveable { mutableIntStateOf(0) }
-    var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.com") }
-    var phone by rememberSaveable { mutableStateOf("+52 55 4892 1047") }
+    var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.pe") }
+    var phone by rememberSaveable { mutableStateOf("+51 987 654 321") }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val contact = if (channel == 0) email.trim() else phone.trim()
-    val valid = if (channel == 0) isValidEmail(email) else phone.count { it.isDigit() } >= 10
+    val valid = if (channel == 0) isValidEmail(email) else phone.count { it.isDigit() } >= 9
 
     Scaffold(
         topBar = { AppTopBar("Recuperar Contraseña", showBrandLogo = true, onBack = { nav.back() }) },
@@ -133,12 +138,37 @@ fun ForgotPasswordScreen(nav: AppNavigator) {
                     }
                 }
             }
+            if (!localError.isNullOrBlank()) {
+                item {
+                    AuthErrorBanner(localError)
+                }
+            }
             item {
                 PrimaryPillButton(
                     text = "Enviar código OTP",
                     trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                     enabled = valid,
-                    onClick = { nav.navigate(Route.OtpNewPassword(contact)) }
+                    onClick = {
+                        localError = null
+                        if (channel != 0) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "La recuperación por código se envía al correo registrado.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                            channel = 0
+                            return@PrimaryPillButton
+                        }
+                        if (authController != null) {
+                            authController.sendRecoveryOtp(
+                                email = email,
+                                onSuccess = { nav.navigate(Route.OtpNewPassword(contact)) },
+                                onError = { msg -> localError = msg }
+                            )
+                        } else {
+                            nav.navigate(Route.OtpNewPassword(contact))
+                        }
+                    }
                 )
             }
             item {

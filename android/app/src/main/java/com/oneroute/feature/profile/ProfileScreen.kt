@@ -74,6 +74,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -94,6 +95,7 @@ import com.oneroute.core.theme.WarningContainer
 @Composable
 fun ProfileScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val authController = LocalAuthController.current
     val user = state.currentUser
     val vehicle = state.vehicle
     var editDialog by remember { mutableStateOf(false) }
@@ -107,7 +109,16 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
             text = { AppTextField(value = editedName, onValueChange = { editedName = it }, label = "Nombre completo") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (editedName.trim().length >= 3) state.updateUserName(editedName.trim())
+                    val trimmed = editedName.trim()
+                    if (trimmed.length >= 3) {
+                        if (authController != null && state.isAuthenticated) {
+                            authController.updateProfileName(trimmed) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            state.updateUserName(trimmed)
+                        }
+                    }
                     editDialog = false
                 }) { Text("Guardar") }
             },
@@ -123,7 +134,11 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
             confirmButton = {
                 TextButton(onClick = {
                     logoutDialog = false
-                    nav.resetTo(Route.Login)
+                    if (authController != null) {
+                        authController.logout { nav.resetTo(Route.Login) }
+                    } else {
+                        nav.resetTo(Route.Login)
+                    }
                 }) { Text("Cerrar sesión", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { logoutDialog = false }) { Text("Cancelar") } }
@@ -152,7 +167,11 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
         ScreenList(padding, horizontalAlignment = Alignment.CenterHorizontally) {
             item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AvatarBadge(user.initials, size = 86, verified = true)
+                    AvatarBadge(
+                        initials = user.initials,
+                        size = 86,
+                        verified = if (state.isAuthenticated) state.identityVerified else true
+                    )
                     Text(user.name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                     StatusPill(user.level, container = PrimaryContainer, content = PrimaryBlueDark)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

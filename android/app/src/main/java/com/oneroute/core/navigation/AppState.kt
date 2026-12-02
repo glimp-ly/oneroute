@@ -53,6 +53,20 @@ class AppState {
         private set
     var driverModeEnabled by mutableStateOf(true)
         private set
+    var isAuthenticated by mutableStateOf(false)
+        private set
+    var remoteUserId by mutableStateOf<String?>(null)
+        private set
+    var userRoles by mutableStateOf<List<String>>(listOf("pasajero"))
+        private set
+    var identityVerified by mutableStateOf(false)
+        private set
+    var driverApproved by mutableStateOf(false)
+        private set
+    var authBusy by mutableStateOf(false)
+        private set
+    var authError by mutableStateOf<String?>(null)
+        private set
 
     private var publishedCounter = 0
     private var generatedId = 0
@@ -68,6 +82,80 @@ class AppState {
         }
 
     fun canPublishTrip(): Boolean = commissionWalletBalance > 0.0
+
+    fun updateAuthBusy(busy: Boolean) {
+        authBusy = busy
+    }
+
+    fun updateAuthError(message: String?) {
+        authError = message
+    }
+
+    fun applyLoginSession(
+        userId: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        identityVerified: Boolean,
+        driverApproved: Boolean,
+        passengerRating: Double,
+        driverRating: Double,
+        totalTrips: Int,
+        roles: List<String>
+    ) {
+        val rating = if (driverApproved && driverRating > 0.0) driverRating else passengerRating
+        currentUser = currentUser.copy(
+            name = fullName.ifBlank { currentUser.name },
+            email = email.ifBlank { currentUser.email },
+            phone = phone.ifBlank { currentUser.phone },
+            rating = if (rating > 0.0) rating else currentUser.rating,
+            sharedTrips = totalTrips.coerceAtLeast(0),
+            level = when {
+                driverApproved -> "Conductor verificado"
+                identityVerified -> "Pasajero verificado"
+                else -> "Cuenta registrada"
+            }
+        )
+        remoteUserId = userId.takeIf { it.isNotBlank() }
+        userRoles = roles.ifEmpty { listOf("pasajero") }
+        this.identityVerified = identityVerified
+        this.driverApproved = driverApproved
+        isAuthenticated = true
+        authError = null
+    }
+
+    fun applyRemoteProfile(
+        userId: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        identityVerified: Boolean
+    ) {
+        currentUser = currentUser.copy(
+            name = fullName.ifBlank { currentUser.name },
+            email = email.ifBlank { currentUser.email },
+            phone = phone.ifBlank { currentUser.phone },
+            level = if (identityVerified) "Identidad verificada" else currentUser.level
+        )
+        remoteUserId = userId.takeIf { it.isNotBlank() }
+        this.identityVerified = identityVerified
+        isAuthenticated = true
+        authError = null
+    }
+
+    fun replaceEmergencyContacts(contacts: List<EmergencyContact>) {
+        emergencyContacts = contacts
+    }
+
+    fun clearAuthSession() {
+        isAuthenticated = false
+        remoteUserId = null
+        userRoles = listOf("pasajero")
+        identityVerified = false
+        driverApproved = false
+        authBusy = false
+        authError = null
+    }
 
     fun registerUser(name: String, email: String, phone: String) {
         currentUser = currentUser.copy(name = name, email = email, phone = phone)

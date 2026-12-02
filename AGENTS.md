@@ -69,9 +69,9 @@ Antes de crear archivos, editar codigo o proponer una implementacion concreta, v
 ## 5. Reglas anti-conflictos y propiedad de archivos
 
 - **Prohibido escribir en tablas de otro modulo:** ningun modulo puede hacer `INSERT`, `UPDATE` o `DELETE` sobre tablas ajenas; debe invocar su puerto en `backend/internal/shared/contracts`.
-- **Edicion libre (segun modulo confirmado):** `backend/internal/modules/<tu_modulo>/` y `android/app/src/main/java/com/oneroute/feature/<tu_feature>/`.
-- **Edicion coordinada con el equipo/lider:** `backend/cmd/api/main.go`, `android/.../core/navigation/Route.kt`, `AppNavHost.kt` y `AppState.kt`.
-- **Prohibido modificar sin PR aprobado por el lider:** `backend/internal/shared/*`, `backend/*.sql`, `backend/migrations/*`, `backend/docker-compose.yml`, `backend/.env.example`, `.sops.yaml`, `backend/.env.dev.enc` y modulos de otros integrantes.
+- **Edicion libre (segun modulo confirmado):** `backend/internal/modules/<tu_modulo>/`, `android/app/src/main/java/com/oneroute/data/remote/<tu_modulo>/` y `android/app/src/main/java/com/oneroute/feature/<tu_feature>/`.
+- **Edicion coordinada con el equipo/lider:** `backend/cmd/api/main.go`, `android/.../AppViewModel.kt`, `android/.../core/navigation/Route.kt`, `AppNavHost.kt` y `AppState.kt`.
+- **Prohibido modificar sin PR aprobado por el lider:** `backend/internal/shared/*`, `android/app/src/main/java/com/oneroute/core/network/*`, `backend/*.sql`, `backend/migrations/*`, `backend/docker-compose.yml`, `backend/.env.example`, `.sops.yaml`, `backend/.env.dev.enc` y modulos de otros integrantes.
 
 ---
 
