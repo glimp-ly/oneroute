@@ -28,18 +28,20 @@ Tú (Líder Técnico) te encargas de **`internal/shared/`** y eliges **1 de los 
 - **Pantallas Android (`OneRouteAndroid`):** `CreateTripScreen`, `MapPointPickerScreen`, `PublishPreviewScreen`, `PublishConfirmationScreen`, `MyTripsScreen` (vista conductor + `IncomingRequestsDialog`).
 - **Tablas propias (escritura):** `ruta`, `ruta_punto`, `viaje`, `viaje_parada`, `viaje_segmento`.
 - **Puertos que implementa:** `contracts.TripPort`.
-- **Puertos que consume:** `contracts.WalletPort` (validar `HasSufficientCommissionBalance`), `contracts.BookingPort` (`CancelReservationsByTrip` si el conductor cancela el viaje completo), `contracts.NotificationPort`, `shared/geo` (`RoutingProvider` + PostGIS).
+- **Puertos que consume:** `contracts.WalletPort` (validar `HasSufficientCommissionBalance`), `contracts.BookingPort` (`AcceptRequestAndCreateHold`, `RejectRequest`, `CancelReservationsByTrip` si el conductor cancela el viaje completo), `contracts.NotificationPort`, `shared/geo` (`RoutingProvider` + PostGIS).
 - **Lógica crítica y reglas:**
   1. Crear ruta base invocando `RoutingProvider.ComputeRoute(origen, destino, waypoints)` → guarda `ruta.geometria` (`LINESTRING`) y `ruta_punto` con `fraccion_ruta` calculada por PostGIS (`ST_LineLocatePoint`).
   2. Publicar viaje (`WithTx`):
      - Validar `perfil_conductor.estado = 'aprobado'`, vehículo aprobado y saldo en billetera de comisiones `>= comision.saldo_minimo_publicar_pen`.
-     - **El conductor define el precio** (`tipo_tarifa`: `'por_asiento'` o `'por_km'`; `precio_asiento_completo` / `tarifa_km`).
+     - **El conductor define el precio** (`tipo_tarifa`: `'por_asiento'` o `'por_km'`). Dado que en Neon BD `viaje.tarifa_km` es `NOT NULL` y `precio_asiento_completo` acepta `NULL`, **el backend valida y completa ambos en `service.go` sin modificar el esquema SQL**:
+       - Si `tipo_tarifa = 'por_asiento'`: exigir `precio_asiento_completo > 0` y calcular `tarifa_km = ROUND(precio_asiento_completo / distancia_operativa_km, 2)`.
+       - Si `tipo_tarifa = 'por_km'`: exigir `tarifa_km > 0` y calcular `precio_asiento_completo = ROUND(tarifa_km * distancia_operativa_km, 2)`.
      - La BD ya bloquea >1 viaje activo con `uq_conductor_viaje_activo` y valida vehículo/capacidad con `trg_validar_viaje`.
   3. Toggle `acepta_reservas` y `aceptacion_automatica` sin afectar reservas confirmadas.
   4. **Aceptar/Rechazar solicitudes (60 s):**
-     - Verificar que la solicitud esté `pendiente` y no haya expirado (`expira_at > NOW()`).
-     - Al aceptar: proyectar recogida/destino en la ruta, validar desvío `<= viaje.desvio_maximo_km` y que recogida esté por delante de `viaje.fraccion_avance_ruta`.
-     - Insertar/actualizar `reserva` en estado `'esperando_pasajero'` con `hold_expira_at = NOW() + 60s` (el trigger `trg_validar_capacidad_reserva` valida capacidad por superposición) y notificar por WS + Push.
+     - **Regla anti-conflictos:** `routes_trips` **NO** ejecuta `INSERT`/`UPDATE` sobre `solicitud_reserva`, `solicitud_intento` ni `reserva` (solo lectura `SELECT` para listar o validar).
+     - Al aceptar: verificar propiedad del viaje y `acepta_reservas`, proyectar recogida/destino en la ruta, validar desvío `<= viaje.desvio_maximo_km` y `fraccion_recogida >= viaje.fraccion_avance_ruta`, cotizar el tramo y delegar dentro de `db.WithTx` a `BookingPort.AcceptRequestAndCreateHold(ctx, tx, cmd)` (que inserta/actualiza `reserva` en `'esperando_pasajero'` con `hold_expira_at = NOW() + 60s` y valida capacidad con `trg_validar_capacidad_reserva`), luego notificar por WS + Push.
+     - Al rechazar: delegar dentro de `db.WithTx` a `BookingPort.RejectRequest(ctx, tx, solicitudID, driverID, reason)` (actualiza `solicitud_reserva`, `solicitud_intento` e incrementa `intentos_consumidos`).
   5. Cancelar viaje completo: transacción que cancela `viaje` y llama a `BookingPort.CancelReservationsByTrip` + reembolso digital al 100%.
 - **DoD:** creación de ruta con polilínea OSRM real, publicación de viaje, pausa de reservas, aceptación/rechazo de solicitudes dentro de 60 s y cancelación total.
 
@@ -49,9 +51,10 @@ Tú (Líder Técnico) te encargas de **`internal/shared/`** y eliges **1 de los 
 - **Rama base:** `feat/search-bookings`
 - **Pantallas Android (`OneRouteAndroid`):** `HomeScreen`, `SearchTripsScreen`, `TripDetailScreen`, `MyTripsScreen` (vista pasajero + `PassengerHoldConfirmationDialog` + `ModifyReservationDialog`).
 - **Tablas propias (escritura):** `solicitud_reserva`, `solicitud_intento`, `reserva`, `reserva_segmento`, `reserva_evento`, `reserva_modificacion`.
-- **Puertos que implementa:** `contracts.BookingPort`.
+- **Puertos que implementa:** `contracts.BookingPort` (incluye `AcceptRequestAndCreateHold` y `RejectRequest` consumidos por `routes_trips`, además de `CancelReservationsByTrip`, `CompleteEarlyByPassenger`, `MarkReservationNoShow`, `MarkReservationBoarded` y `MarkReservationCompleted`).
 - **Puertos que consume:** `contracts.TripPort`, `contracts.WalletPort` (`ScheduleDelayedCredit`, `CreditPassengerRefund`), `contracts.NotificationPort` (`Notify`, `CreateReservationChat`), `shared/geo`.
 - **Lógica crítica y reglas:**
+  1. **Implementación de aceptación/rechazo para `routes_trips` (`BookingPort`):** `AcceptRequestAndCreateHold` valida `solicitud_reserva` en `'pendiente'` (`expira_at > NOW()`), actualiza `solicitud_reserva` y `solicitud_intento`, crea/actualiza `reserva` en `'esperando_pasajero'` con `hold_expira_at = NOW() + HoldTTL` (60 s) y registra `reserva_evento`; `RejectRequest` rechaza la solicitud e incrementa `intentos_consumidos`.
   1. **Búsqueda espacial PostGIS:** filtrar viajes `'publicado'`/`'en_curso'` con `acepta_reservas = TRUE` donde `ST_DWithin(ruta_operativa, punto_recogida, desvio_maximo_km * 1000)` y `ST_DWithin(ruta_operativa, punto_destino, desvio_maximo_km * 1000)`, garantizando `fraccion_recogida >= viaje.fraccion_avance_ruta` y `fraccion_destino > fraccion_recogida`, y verificando disponibilidad en el intervalo `[fraccion_recogida, fraccion_destino)`.
   2. **Cotización de tramo:** calcular distancia del segmento sobre la polilínea y tarifa según `viaje.tipo_tarifa` (`tarifa_km * dist` o `precio_asiento_completo * fraccion`).
   3. **Solicitar viaje (`WithTx`):**

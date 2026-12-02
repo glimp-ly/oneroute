@@ -37,7 +37,7 @@ Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo 
 ## 3. Reglas de negocio innegociables del dominio
 
 1. **Transporte compartido por tramos:** Un conductor publica un recorrido; los pasajeros reservan segmentos (`fraccion_recogida` → `fraccion_destino` entre `0.0` y `1.0`). Un asiento se reutiliza automáticamente en tramos posteriores que no se superpongan.
-2. **El conductor define el precio:** Al publicar el viaje, el conductor fija la tarifa (`tipo_tarifa`: `'por_asiento'` o `'por_km'`; la plataforma solo sugiere una referencia de `S/ 2.00/km` en `configuracion`). No hay tarifa base obligatoria ni multiplicadores automáticos.
+2. **El conductor define el precio:** Al publicar el viaje, el conductor fija la tarifa (`tipo_tarifa`: `'por_asiento'` o `'por_km'`; la plataforma solo sugiere una referencia de `S/ 2.00/km` en `configuracion`). No hay tarifa base obligatoria ni multiplicadores automáticos. Como `viaje.tarifa_km` es `NOT NULL` en BD, `routes_trips` valida el campo correspondiente en `service.go` (`precio_asiento_completo > 0` si `'por_asiento'`, o `tarifa_km > 0` si `'por_km'`) y deriva automáticamente el campo complementario usando `distancia_operativa_km` sin requerir cambios de esquema en Neon.
 3. **Verificación previa:**
    - Explorar la app no exige DNI verificado.
    - **Solicitar o confirmar** una reserva exige `usuario.identidad_verificada = TRUE` (DNI aprobado).

@@ -21,8 +21,8 @@ Sigue este procedimiento para implementar o modificar un endpoint dentro de `bac
    - Matriz de propiedad de tablas y contratos: [01_ARQUITECTURA_Y_SHARED.md](../../../contexto_OR/01_ARQUITECTURA_Y_SHARED.md)
 
 3. **Validar limites entre modulos:**
-   - Confirma que toda operacion `INSERT`, `UPDATE` o `DELETE` en `repository.go` afecte unicamente tablas propias del modulo.
-   - Si necesitas mutar datos de otro modulo (por ejemplo `billetera`, `reserva` o `notificacion`), usa el puerto correspondiente de `internal/shared/contracts`.
+   - Confirma que toda operacion `INSERT`, `UPDATE` o `DELETE` en `repository.go` afecte unicamente tablas propias del modulo (`SELECT` de solo lectura si esta permitido).
+   - Si necesitas mutar datos de otro modulo (por ejemplo `billetera`, `reserva`, `solicitud_reserva` o `notificacion`), invoca el puerto correspondiente de `internal/shared/contracts` (por ejemplo, `routes_trips` delega aceptar/rechazar a `BookingPort.AcceptRequestAndCreateHold` y `BookingPort.RejectRequest`, usando stubs en sus tests unitarios para no bloquearse).
 
 4. **Implementar respetando las 4 capas del modulo:**
    - `dto.go`: structs de request/response con etiquetas JSON alineadas a `04_CONTRATO_API_Y_TIEMPO_REAL.md` y validaciones de entrada.
