@@ -66,6 +66,7 @@ import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -88,19 +89,19 @@ import com.oneroute.core.theme.TextSecondary
 private data class TripPassenger(val name: String, val initials: String, val rating: Double, val trips: Int, val seat: String, val status: String, val destination: String, val extra: String, val verified: Boolean)
 
 private val activePassengers = listOf(
-    TripPassenger("Sofía Morales", "SM", 4.9, 32, "Copiloto", "A bordo (QR Validado)", "Torre Arcos", "", true),
-    TripPassenger("Diego Valdés", "DV", 4.8, 18, "Trasero Izq.", "A bordo (PIN: 8492)", "Samara Shops", "", false),
-    TripPassenger("Andrea Ruiz", "AR", 5.0, 45, "Trasero Der.", "Punto próximo (en 400m)", "Espera en acera", "", true)
+    TripPassenger("Sofía Morales", "SM", 4.9, 32, "Copiloto", "A bordo (QR Validado)", "Centro Empresarial", "", true),
+    TripPassenger("Diego Valdés", "DV", 4.8, 18, "Trasero Izq.", "A bordo (PIN: 8492)", "Plaza Begonias", "", false),
+    TripPassenger("Andrea Ruiz", "AR", 5.0, 45, "Trasero Der.", "Punto próximo (en 400m)", "Espera en vereda", "", true)
 )
 
 @Composable
 fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val trip = state.scheduledTrip(tripId) ?: state.scheduledTrips.firstOrNull()
-    val origin = trip?.origin ?: "Condesa"
-    val originDetail = trip?.originDetail ?: "Parque México"
-    val destination = trip?.destination ?: "Santa Fe"
-    val destinationDetail = trip?.destinationDetail ?: "Torre Arcos"
+    val origin = trip?.origin ?: "Miraflores"
+    val originDetail = trip?.originDetail ?: "Parque Kennedy"
+    val destination = trip?.destination ?: "San Isidro"
+    val destinationDetail = trip?.destinationDetail ?: "Centro Empresarial"
     val departure = trip?.departure ?: "18:35"
     var showSosDialog by remember { mutableStateOf(false) }
     var showTrackingDialog by remember { mutableStateOf(false) }
@@ -203,12 +204,17 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             StatusPill("Fluido", container = SuccessContainer, content = SuccessGreen, icon = Icons.Rounded.Traffic)
                         }
 
+                        val originPoint = LimaCoordinates.resolve(origin)
+                        val destPoint = LimaCoordinates.resolve(destination, LimaCoordinates.defaultDestination)
                         StylizedMapCanvas(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(18.dp)),
-                            progress = 0.65f
+                            progress = 0.65f,
+                            origin = originPoint,
+                            destination = destPoint,
+                            interactive = false
                         ) {
                             Box(Modifier.matchParentSize().padding(10.dp)) {
                                 Surface(
@@ -219,7 +225,7 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 ) {
                                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Icon(Icons.Rounded.Navigation, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
-                                        Text("Constituyentes Pte. • Abrir guía", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                        Text("Av. Arequipa • Abrir guía", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                                     }
                                 }
                                 StatusPill(
@@ -262,7 +268,7 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                         Text("$destination ($destinationDetail)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                         StatusPill("Próxima parada", container = SoftContainer, content = PrimaryBlue)
                                     }
-                                    Text("Tráfico fluido por Vía Constituyentes (12 min restantes)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Tráfico fluido por Av. Arequipa (12 min restantes)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }

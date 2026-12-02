@@ -51,8 +51,40 @@ class AppState {
         private set
     var receivedReportCases by mutableStateOf(MockRepository.receivedReportCases)
         private set
-    var driverModeEnabled by mutableStateOf(true)
+    var driverModeEnabled by mutableStateOf(false)
         private set
+
+    val activeTripRole: TripRole
+        get() = if (driverModeEnabled) TripRole.DRIVER else TripRole.PASSENGER
+
+    val scheduledTripsForActiveRole: List<ScheduledTrip>
+        get() = scheduledTrips.filter { it.role == activeTripRole }
+    var isAuthenticated by mutableStateOf(false)
+        private set
+    var remoteUserId by mutableStateOf<String?>(null)
+        private set
+    var userRoles by mutableStateOf<List<String>>(listOf("pasajero"))
+        private set
+    var identityVerified by mutableStateOf(false)
+        private set
+    var driverApproved by mutableStateOf(false)
+        private set
+    var authBusy by mutableStateOf(false)
+        private set
+    var authError by mutableStateOf<String?>(null)
+        private set
+    var bookingsBusy by mutableStateOf(false)
+        private set
+    var bookingsError by mutableStateOf<String?>(null)
+        private set
+    var searchOriginQuery by mutableStateOf("Ovalo de Miraflores")
+        private set
+    var searchDestinationQuery by mutableStateOf("Centro Empresarial San Isidro")
+        private set
+    var searchPassengers by mutableStateOf(1)
+        private set
+
+    private var remoteAttemptsByTrip by mutableStateOf<Map<String, Int>>(emptyMap())
 
     private var publishedCounter = 0
     private var generatedId = 0
@@ -69,6 +101,190 @@ class AppState {
 
     fun canPublishTrip(): Boolean = commissionWalletBalance > 0.0
 
+    fun updateAuthBusy(busy: Boolean) {
+        authBusy = busy
+    }
+
+    fun updateAuthError(message: String?) {
+        authError = message
+    }
+
+    fun applyLoginSession(
+        userId: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        identityVerified: Boolean,
+        driverApproved: Boolean,
+        passengerRating: Double,
+        driverRating: Double,
+        totalTrips: Int,
+        roles: List<String>
+    ) {
+        val rating = if (driverApproved && driverRating > 0.0) driverRating else passengerRating
+        currentUser = currentUser.copy(
+            name = fullName.ifBlank { currentUser.name },
+            email = email.ifBlank { currentUser.email },
+            phone = phone.ifBlank { currentUser.phone },
+            rating = if (rating > 0.0) rating else currentUser.rating,
+            sharedTrips = totalTrips.coerceAtLeast(0),
+            level = when {
+                driverApproved -> "Conductor verificado"
+                identityVerified -> "Pasajero verificado"
+                else -> "Cuenta registrada"
+            }
+        )
+        remoteUserId = userId.takeIf { it.isNotBlank() }
+        userRoles = roles.ifEmpty { listOf("pasajero") }
+        this.identityVerified = identityVerified
+        this.driverApproved = driverApproved
+        isAuthenticated = true
+        authError = null
+    }
+
+    fun applyRemoteProfile(
+        userId: String,
+        fullName: String,
+        email: String,
+        phone: String,
+        identityVerified: Boolean
+    ) {
+        currentUser = currentUser.copy(
+            name = fullName.ifBlank { currentUser.name },
+            email = email.ifBlank { currentUser.email },
+            phone = phone.ifBlank { currentUser.phone },
+            level = if (identityVerified) "Identidad verificada" else currentUser.level
+        )
+        remoteUserId = userId.takeIf { it.isNotBlank() }
+        this.identityVerified = identityVerified
+        isAuthenticated = true
+        authError = null
+    }
+
+    fun replaceEmergencyContacts(contacts: List<EmergencyContact>) {
+        emergencyContacts = contacts
+    }
+
+    fun clearAuthSession() {
+        isAuthenticated = false
+        remoteUserId = null
+        userRoles = listOf("pasajero")
+        identityVerified = false
+        driverApproved = false
+        authBusy = false
+        authError = null
+        bookingsBusy = false
+        bookingsError = null
+        availableTrips = emptyList()
+        scheduledTrips = emptyList()
+        rideRequests = emptyList()
+        historyTrips = emptyList()
+        conversations = emptyList()
+        notifications = emptyList()
+        receivedReportCases = emptyList()
+        emergencyContacts = emptyList()
+        remoteAttemptsByTrip = emptyMap()
+    }
+
+    fun updateBookingsBusy(busy: Boolean) {
+        bookingsBusy = busy
+    }
+
+    fun updateBookingsError(message: String?) {
+        bookingsError = message
+    }
+
+    fun updateSearchFilters(origin: String, destination: String, seats: Int) {
+        searchOriginQuery = origin
+        searchDestinationQuery = destination
+        searchPassengers = seats.coerceIn(1, 4)
+    }
+
+    fun applyRemoteAvailableTrips(trips: List<AvailableTrip>) {
+        availableTrips = trips
+    }
+
+    fun upsertRemoteAvailableTrip(trip: AvailableTrip) {
+        availableTrips = if (availableTrips.any { it.id == trip.id }) {
+            availableTrips.map { if (it.id == trip.id) trip else it }
+        } else {
+            listOf(trip) + availableTrips
+        }
+    }
+
+    fun setTripAttemptsUsed(tripId: String, attempts: Int) {
+        remoteAttemptsByTrip = remoteAttemptsByTrip + (tripId to attempts)
+    }
+
+    fun upsertPassengerRequest(request: RideRequest) {
+        rideRequests = listOf(request) + rideRequests.filterNot { it.id == request.id || (!it.isIncomingForDriver && it.tripId == request.tripId && it.status == RideRequestStatus.PENDIENTE) }
+    }
+
+    fun removePassengerRequest(id: String) {
+        rideRequests = rideRequests.filterNot { it.id == id }
+    }
+
+    fun applyRemoteMyBookings(
+        scheduledPassengerTrips: List<ScheduledTrip>,
+        driverTripsToKeep: List<ScheduledTrip>,
+        passengerRequests: List<RideRequest>,
+        incomingDriverRequestsToKeep: List<RideRequest>,
+        historyTrips: List<HistoryTrip>? = null
+    ) {
+        scheduledTrips = scheduledPassengerTrips + driverTripsToKeep
+        rideRequests = passengerRequests + incomingDriverRequestsToKeep
+        if (historyTrips != null) {
+            this.historyTrips = historyTrips
+        }
+    }
+
+    fun replaceConversations(items: List<Conversation>) {
+        conversations = items
+    }
+
+    fun replaceConversationMessages(reservaId: String, messages: List<ChatMessage>) {
+        val hasExisting = conversations.any { it.id == reservaId }
+        val last = messages.lastOrNull()
+        conversations = if (hasExisting) {
+            conversations.map { conv ->
+                if (conv.id == reservaId) {
+                    conv.copy(
+                        messages = messages,
+                        preview = last?.text ?: conv.preview,
+                        time = last?.time ?: conv.time,
+                        unread = 0
+                    )
+                } else {
+                    conv
+                }
+            }
+        } else {
+            listOf(
+                Conversation(
+                    id = reservaId,
+                    name = "Chat de reserva",
+                    roleLabel = "Chat activo",
+                    rating = 5.0,
+                    preview = last?.text ?: "Conversacion",
+                    time = last?.time ?: "Ahora",
+                    unread = 0,
+                    routeLabel = "Reserva",
+                    active = true,
+                    finished = false,
+                    messages = messages
+                )
+            ) + conversations
+        }
+    }
+
+    fun replaceNotifications(items: List<NotificationItem>) {
+        notifications = items
+    }
+
+    fun replaceReceivedReportCases(items: List<ReceivedReportCase>) {
+        receivedReportCases = items
+    }
+
     fun registerUser(name: String, email: String, phone: String) {
         currentUser = currentUser.copy(name = name, email = email, phone = phone)
     }
@@ -81,10 +297,12 @@ class AppState {
 
     fun availableTrip(id: String): AvailableTrip? = availableTrips.firstOrNull { it.id == id }
 
-    fun attemptsUsedForTrip(tripId: String): Int =
-        rideRequests
+    fun attemptsUsedForTrip(tripId: String): Int {
+        val local = rideRequests
             .filter { !it.isIncomingForDriver && it.tripId == tripId }
             .maxOfOrNull { it.attemptsUsed } ?: 0
+        return maxOf(local, remoteAttemptsByTrip[tripId] ?: 0)
+    }
 
     /**
      * Flujo del Word: Solicitud -> Aceptación (manual o automática) -> Hold 60 s -> Confirmación del pasajero.
@@ -639,6 +857,64 @@ class AppState {
         notifications = listOf(
             NotificationItem("n-${++generatedId}", title, body, "Ahora", "Hoy", category, kind, read = false)
         ) + notifications
+    }
+
+    // ---------- Modulo 2 (routes_trips): estado conectado al backend ----------
+
+    var routesBusy by mutableStateOf(false)
+        private set
+    var routesError by mutableStateOf<String?>(null)
+        private set
+
+    fun updateRoutesBusy(busy: Boolean) {
+        routesBusy = busy
+    }
+
+    fun updateRoutesError(message: String?) {
+        routesError = message
+    }
+
+    /** Guarda en el borrador la distancia y la duracion reales calculadas por OSRM. */
+    fun applyRoutePreview(distanceKm: Double, durationMin: Int) {
+        tripDraft = tripDraft.copy(distanceKm = distanceKm, durationMin = durationMin)
+    }
+
+    /** Registra un viaje ya publicado en el backend y reinicia el borrador. */
+    fun applyPublishedTrip(trip: ScheduledTrip): ScheduledTrip {
+        val esNuevo = scheduledTrips.none { it.id == trip.id }
+        scheduledTrips = scheduledTrips.filterNot { it.id == trip.id } + trip
+        if (esNuevo) {
+            pushNotification(
+                title = "Viaje publicado",
+                body = "Tu ruta ${trip.origin} → ${trip.destination} ya es visible para los pasajeros.",
+                category = NotificationCategory.TRIPS,
+                kind = NotificationKind.TRIP
+            )
+        }
+        tripDraft = TripDraft()
+        return trip
+    }
+
+    /**
+     * Reemplaza los viajes del conductor por los que devuelve el backend y descarta
+     * las solicitudes entrantes anteriores: se vuelven a cargar del servidor, y las
+     * de prueba tienen ids que el backend no reconoce.
+     */
+    fun applyDriverTrips(trips: List<ScheduledTrip>) {
+        scheduledTrips = scheduledTrips.filter { it.role != TripRole.DRIVER } + trips
+        rideRequests = rideRequests.filterNot { it.isIncomingForDriver }
+    }
+
+    /** Reemplaza las solicitudes entrantes de un viaje por las del backend. */
+    fun applyIncomingRequests(tripId: String, requests: List<RideRequest>) {
+        rideRequests = rideRequests.filterNot { it.isIncomingForDriver && it.tripId == tripId } + requests
+    }
+
+    /** Fija la recepcion de reservas con el valor confirmado por el backend. */
+    fun setTripAcceptsBookings(tripId: String, accepts: Boolean) {
+        scheduledTrips = scheduledTrips.map {
+            if (it.id == tripId) it.copy(acceptsNewBookings = accepts) else it
+        }
     }
 }
 

@@ -95,7 +95,7 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
             title = { Text("¿Confirmar cancelación?") },
-            text = { Text("Se cancelará tu lugar en la ruta hacia ${trip?.destination ?: "Santa Fe"} y se procesará tu reembolso.") },
+            text = { Text("Se cancelará tu lugar en la ruta hacia ${trip?.destination ?: "San Isidro"} y se procesará tu reembolso.") },
             confirmButton = {
                 TextButton(onClick = {
                     showConfirm = false
@@ -165,12 +165,12 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                                    Text("${trip?.origin ?: "Condesa"} (${trip?.originDetail ?: "Parque México"})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("${trip?.origin ?: "Miraflores"} (${trip?.originDetail ?: "Parque Kennedy"})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                                 Box(Modifier.padding(start = 3.dp).width(2.dp).height(14.dp).background(OutlineSoft))
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(DangerRed))
-                                    Text("${trip?.destination ?: "Santa Fe"} (${trip?.destinationDetail ?: "Centro Comercial"})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("${trip?.destination ?: "San Isidro"} (${trip?.destinationDetail ?: "Centro Empresarial"})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                             }
                         }

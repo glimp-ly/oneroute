@@ -44,12 +44,14 @@ Consulta siempre [03_MODULOS_Y_DIVISION_EQUIPO.md](../../../contexto_OR/03_MODUL
    - Responde con el envelope estandar de `shared/httpx` (`{success, data, meta, error}`) y los codigos de error de negocio de `04_CONTRATO_API_Y_TIEMPO_REAL.md`.
    - Agrega pruebas unitarias y de integracion contra Neon `dev` (transacciones con `ROLLBACK` o fixtures con `t.Cleanup`).
 
-### Paso B: Contrato y capa de datos Android (`android/.../data/`)
-1. **DTOs / Modelos sincronizados:** alinea los modelos Kotlin en `data/model/` con los campos JSON `snake_case` exactos de `dto.go` y mapea el envelope `{success, data, meta, error}`.
-2. **Consumo real REST / WebSocket:**
-   - Implementa o actualiza la llamada HTTP en la capa de red/repositorio correspondiente (reemplazando progresivamente los flujos simulados de `MockRepository.kt` para ese endpoint sin romper el build de los demas modulos).
-   - Adjunta `Authorization: Bearer <access_token>` en endpoints autenticados, refresca sesion ante `401 TOKEN_EXPIRED` y envia `Idempotency-Key` / `client_event_id` en reintentos offline (GPS, chat, pagos, recargas, SOS, incidentes).
-   - Si el endpoint gestiona archivos con Neon S3 (`public-media` o `private-docs`), consume la URL prefirmada PUT devuelta por el backend (respetando `Content-Type` y tamano) y usa `BuildPublicURL` o presigned GET TTL 1-5 min para descarga privada.
+### Paso B: Contrato y capa de datos Android (`android/.../core/network/` y `android/.../data/remote/<modulo>/`)
+1. **DTOs / Modelos sincronizados:** define DTOs Kotlin con `@SerializedName(...)` en `data/remote/<modulo>/` con los campos JSON `snake_case` exactos de `dto.go` (recuerda que el backend usa `DisallowUnknownFields(true)`).
+2. **Consumo real REST / WebSocket usando la base compartida:**
+   - Crea tu interfaz `<Modulo>Api` dentro de `data/remote/<modulo>/` e instanciala desde `AppViewModel` con `networkModule.createService<MiModuloApi>()`. No modifiques `core/network/` por modulo.
+   - Envuelve las llamadas con `safeApiCall(networkModule.gson) { ... }` o `safeEmptyApiCall(networkModule.gson) { ... }` para parsear `{success, data, meta, error}` y mapear errores de negocio a `ApiResult<T>`.
+   - `AuthInterceptor` y `TokenAuthenticator` adjuntan automaticamente `Authorization: Bearer <access_token>` y rotan sesion ante `401` usando `TokenStore`; para reintentos offline (GPS, chat, pagos, recargas, SOS, incidentes) envia `Idempotency-Key` / `client_event_id`.
+   - Para tiempo real, suscribe y escucha eventos en `networkModule.webSocketClient` (`user:{id}`, `trip:{id}`, `reservation:{id}`).
+   - Si el endpoint gestiona archivos con Neon S3 (`public-media` o `private-docs`), consume la URL prefirmada PUT devuelta por el backend (respetando `Content-Type` y tamano) y usa `public_url` o presigned GET TTL 1-5 min para descarga privada.
 
 ### Paso C: Estado y UI Jetpack Compose (`AppViewModel.kt`, `AppState.kt`, `feature/<modulo>/`)
 1. Conecta los estados de carga (`SkeletonContentHost`), exito y error en `AppViewModel.kt` / `AppState.kt` (o ViewModel del feature).

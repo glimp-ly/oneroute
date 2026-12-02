@@ -94,6 +94,7 @@ type ProvidersConfig struct {
 	OTPTTL                   time.Duration
 	PushProvider             string
 	FCMCredentialsJSON       string
+	GoogleClientIDs          []string
 }
 
 // SchedulerConfig holds background worker intervals.
@@ -176,6 +177,10 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.Providers.OTPTTL = time.Duration(otpTTLMin) * time.Minute
 	cfg.Providers.PushProvider = strings.ToLower(getEnvDefault("PUSH_PROVIDER", "mock"))
 	cfg.Providers.FCMCredentialsJSON = strings.TrimSpace(os.Getenv("FCM_CREDENTIALS_JSON"))
+	cfg.Providers.GoogleClientIDs = mergeUniqueCSV(
+		parseCSVEnv("GOOGLE_CLIENT_IDS", nil),
+		strings.TrimSpace(os.Getenv("GOOGLE_WEB_CLIENT_ID")),
+	)
 
 	// Scheduler (disabled by default in dev to preserve Neon scale-to-zero)
 	cfg.Scheduler.Enabled = parseBoolEnv("SCHEDULER_ENABLED", false, &errs)
@@ -362,6 +367,27 @@ func parseCSVEnv(key string, def []string) []string {
 		trimmed := strings.TrimSpace(p)
 		if trimmed != "" {
 			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func mergeUniqueCSV(base []string, extra string) []string {
+	seen := make(map[string]struct{}, len(base)+1)
+	out := make([]string, 0, len(base)+1)
+	for _, item := range base {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; !ok {
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	if extra != "" {
+		if _, ok := seen[extra]; !ok {
+			out = append(out, extra)
 		}
 	}
 	return out

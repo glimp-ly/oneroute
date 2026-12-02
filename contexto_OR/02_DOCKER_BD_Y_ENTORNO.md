@@ -31,6 +31,17 @@ El esquema base y los datos iniciales ya viven cargados de forma centralizada en
 > - **Nunca** reiniciar ni borrar datos ajenos en la rama compartida `dev`; todo test de integración debe ejecutarse dentro de una transacción con `ROLLBACK` o crear fixtures con UUID único y eliminarlos en `t.Cleanup`.
 > - Todo cambio futuro de esquema debe crearse como migración SQL versionada con **`goose`** en `backend/migrations/*.sql` usando `DATABASE_URL_DIRECT` (nunca ediciones manuales por GUI/DBeaver).
 
+### Ejecución de migraciones versionadas
+
+Con [Goose v3.29.0](https://github.com/pressly/goose/releases/tag/v3.29.0) instalado, usa `bash backend/scripts/migrate.sh validate` para revisar los archivos sin conectar a Neon. Para `status` y `up`, configura `NEON_MIGRATION_HOST` con el host directo de la rama verificado en la consola de Neon e inyecta `DATABASE_URL_DIRECT` a través de SOPS en `dev` o Secrets Manager en el job de despliegue. El script rechaza conexiones pooled y destinos que no coinciden con el host esperado. La primera ejecución de `status` puede inicializar la tabla de versiones y necesita permisos de migración.
+
+```bash
+sops exec-env --input-type dotenv backend/.env.dev.enc 'bash backend/scripts/migrate.sh status'
+sops exec-env --input-type dotenv backend/.env.dev.enc 'bash backend/scripts/migrate.sh up'
+```
+
+El ejecutor requiere al menos una migración SQL aprobada en `backend/migrations/`. En las ramas inicializadas, verifica primero que el esquema y los catálogos coincidan con los archivos base y aplica solo los cambios versionados pendientes. Para una base vacía, el líder incorpora el esquema y los catálogos una sola vez según el proceso de inicialización del proyecto. En AWS, ejecuta `up` como job separado de la tarea API con las credenciales directas de la rama correspondiente y con aprobación de release. Ejecuta un solo job de migración a la vez por rama.
+
 ### Verificación rápida de conectividad contra Neon (`dev`)
 ```bash
 cd backend
@@ -96,13 +107,8 @@ docker compose --profile osrm-local up -d
 ## 6. Pruebas con teléfonos Android físicos y despliegue en nube
 
 - **Emulador Android:** usa `http://10.0.2.2:8080/api/v1` (apunta al `localhost` de la PC).
-- **2 teléfonos físicos en la misma red Wi-Fi:**
-  1. Verificar IP local de la PC con Go (`ip addr` o `hostname -I`), ej. `192.168.1.45`.
-  2. Abrir puerto `8080` en el firewall local si aplica y configurar Android con `http://192.168.1.45:8080/api/v1` (habilitando `usesCleartextTraffic="true"` solo en `debug` manifest).
-  3. **Ventaja de Neon S3:** las imágenes públicas (`public-media`) y URLs firmadas (`private-docs`) apuntan directamente a HTTPS en Neon Object Storage, por lo que funcionan desde cualquier teléfono físico sin exponer servicios locales extra.
-- **Despliegue compartido en la nube (recomendado para integración):**
-  - El backend Go compilado en binario estático (`CGO_ENABLED=0`) pesa ~20 MB y corre en **Railway**, **Render**, **Fly.io** o un VPS con Docker.
-  - Se conecta a la rama **`production`** de Neon (PostgreSQL 18 + PostGIS + Neon Object Storage S3), con HTTPS/WSS automático (para que Android no requiera cleartext) y `CLOUD_PUBLIC_API_URL` actualizado en la app.
+- **Teléfonos físicos:** configura `API_BASE_URL` y `WS_URL` con la dirección HTTPS/WSS de la demo. La configuración Android actual limita HTTP a loopback y al host del emulador. Los teléfonos acceden directamente a imágenes públicas y URLs firmadas de Neon Object Storage por HTTPS.
+- **Backend en AWS:** usa la rama `dev` y sus buckets para la demo privada. Reserva la rama `production` para el entorno de producción. Sigue la [guía de despliegue en AWS](06_GUIA_AGENTES_Y_PRUEBAS.md#52-despliegue-de-oneroute-en-aws) para configurar ECS, el balanceador y la aplicación Android.
 
 ---
 

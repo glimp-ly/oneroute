@@ -169,7 +169,7 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
                             IconBubble(Icons.Rounded.VerifiedUser, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                             Column(Modifier.weight(1f)) {
                                 Text("No Antecedentes Penales", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text("Emitida por OADPRS • Vigente", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("Emitida por Poder Judicial • Vigente", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                             StatusPill("+15 pts", container = PrimaryContainer, content = PrimaryBlueDark)
                         }
@@ -178,7 +178,7 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBubble(Icons.Rounded.School, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                             Column(Modifier.weight(1f)) {
-                                Text("Curso Manejo M3 Defensivo", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text("Curso de Manejo Defensivo", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 Text("Aprobado con mención honorífica", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                             Icon(Icons.Rounded.MilitaryTech, contentDescription = null, tint = PrimaryBlue)
@@ -194,7 +194,7 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
                         Column {
                             Text("Privacidad y resguardo confidencial", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                "Tus archivos están encriptados y protegidos conforme a la Ley Federal de Protección de Datos Personales. Ningún pasajero tiene acceso a tus identificaciones.",
+                                "Tus archivos están encriptados y protegidos conforme a la Ley de Protección de Datos Personales N.º 29733. Ningún pasajero tiene acceso a tus identificaciones.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

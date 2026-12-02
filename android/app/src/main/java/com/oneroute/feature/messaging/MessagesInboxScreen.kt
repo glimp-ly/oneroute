@@ -41,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,10 +79,17 @@ import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.data.model.Conversation
+import com.oneroute.data.remote.messaging.LocalMessagingController
 
 @Composable
 fun MessagesInboxScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val messagingController = LocalMessagingController.current
+    LaunchedEffect(messagingController, state.isAuthenticated) {
+        if (messagingController != null && state.isAuthenticated) {
+            messagingController.syncChats()
+        }
+    }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -166,7 +174,7 @@ fun MessagesInboxScreen(state: AppState, nav: AppNavigator) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("VIAJE EN CURSO HOY", style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
                             Text(
-                                "Salida hoy a las 18:30 hrs • Tu conductor Carlos M. está en camino al punto de encuentro en Parque México.",
+                                "Salida hoy a las 18:30 hrs • Tu conductor Carlos M. está en camino al punto de encuentro en Parque Kennedy.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextPrimary
                             )

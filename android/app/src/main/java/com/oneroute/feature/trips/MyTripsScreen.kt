@@ -43,11 +43,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,13 +92,25 @@ import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.RideRequestStatus
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.bookings.LocalBookingsController
+import com.oneroute.data.remote.routes.LocalRoutesController
 
 @Composable
 fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
-    var roleIndex by rememberSaveable(initialRole) { mutableIntStateOf(initialRole) }
-    val selectedRole = if (roleIndex == 0) TripRole.PASSENGER else TripRole.DRIVER
-    val filteredTrips = state.scheduledTrips.filter { it.role == selectedRole }
+    val bookingsController = LocalBookingsController.current
+    val routesController = LocalRoutesController.current
+    val isDriver = state.driverModeEnabled
+    LaunchedEffect(bookingsController, routesController, state.isAuthenticated, isDriver) {
+        if (state.isAuthenticated) {
+            bookingsController?.syncMyBookings()
+            if (isDriver) {
+                routesController?.refreshDriverTrips()
+            }
+        }
+    }
+    val selectedRole = state.activeTripRole
+    val filteredTrips = state.scheduledTripsForActiveRole
 
     var showIncomingRequests by remember { mutableStateOf(false) }
     var holdDialogRequest by remember { mutableStateOf<RideRequest?>(null) }
@@ -143,17 +154,24 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
             )
         },
         bottomBar = {
-            AppBottomBar(MainTab.MIS_VIAJES, onSelect = nav::selectTab, tripBadge = state.scheduledTrips.size)
+            AppBottomBar(
+                MainTab.MIS_VIAJES,
+                onSelect = nav::selectTab,
+                tripBadge = filteredTrips.size,
+                driverMode = isDriver
+            )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { nav.navigate(Route.CreateTrip) },
-                containerColor = PrimaryBlue,
-                contentColor = Color.White,
-                shape = CircleShape,
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Publicar Viaje", style = MaterialTheme.typography.labelLarge) }
-            )
+            if (isDriver) {
+                ExtendedFloatingActionButton(
+                    onClick = { nav.navigate(Route.CreateTrip) },
+                    containerColor = PrimaryBlue,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text("Publicar Viaje", style = MaterialTheme.typography.labelLarge) }
+                )
+            }
         },
         containerColor = CanvasBackground
     ) { padding ->
@@ -162,7 +180,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                 Tab(
                     selected = true,
                     onClick = {},
-                    text = { Text("Próximos (${state.scheduledTrips.size})", style = MaterialTheme.typography.labelLarge) }
+                    text = { Text("Próximos (${filteredTrips.size})", style = MaterialTheme.typography.labelLarge) }
                 )
                 Tab(
                     selected = false,
@@ -175,11 +193,22 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                 padding = androidx.compose.foundation.layout.PaddingValues(bottom = padding.calculateBottomPadding())
             ) {
                 item {
-                    Surface(color = SoftContainer, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(4.dp)) {
-                            RolePill("Como Pasajero", Icons.Rounded.Person, roleIndex == 0, Modifier.weight(1f)) { roleIndex = 0 }
-                            RolePill("Como Conductor", Icons.Rounded.DirectionsCar, roleIndex == 1, Modifier.weight(1f)) { roleIndex = 1 }
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill(
+                            text = if (isDriver) "Vista: Modo Conductor" else "Vista: Modo Pasajero",
+                            container = PrimaryContainer,
+                            content = PrimaryBlueDark,
+                            icon = if (isDriver) Icons.Rounded.DirectionsCar else Icons.Rounded.Person
+                        )
+                        Text(
+                            text = "Cambia en el menú",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
                     }
                 }
 
@@ -217,7 +246,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                                             modifier = Modifier.weight(1f),
                                             onClick = { holdDialogRequest = req }
                                         )
-                                    } else {
+                                    } else if (!state.isAuthenticated) {
                                         TonalPillButton(
                                             text = "Simular aceptación",
                                             modifier = Modifier.weight(1f),
@@ -227,7 +256,15 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                                     OutlinedPillButton(
                                         text = "Cancelar",
                                         modifier = Modifier.weight(0.7f),
-                                        onClick = { state.cancelPendingRequestByPassenger(req.id) }
+                                        onClick = {
+                                            if (bookingsController != null && state.isAuthenticated) {
+                                                bookingsController.cancelRequest(req.id) { _, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else {
+                                                state.cancelPendingRequestByPassenger(req.id)
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -260,7 +297,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                Toast.makeText(context, "Mostrando viajes de ${if (roleIndex == 0) "pasajero" else "conductor"}", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Mostrando viajes de ${if (!isDriver) "pasajero" else "conductor"}", Toast.LENGTH_SHORT).show()
                             }.padding(6.dp)
                         ) {
                             Icon(Icons.Rounded.FilterList, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
@@ -275,8 +312,8 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("No tienes viajes agendados en este rol", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                 PrimaryPillButton(
-                                    text = if (roleIndex == 0) "Buscar viaje" else "Publicar viaje",
-                                    onClick = { if (roleIndex == 0) nav.selectTab(MainTab.BUSCAR) else nav.navigate(Route.CreateTrip) }
+                                    text = if (!isDriver) "Buscar viaje" else "Publicar viaje",
+                                    onClick = { if (!isDriver) nav.selectTab(MainTab.BUSCAR) else nav.navigate(Route.CreateTrip) }
                                 )
                             }
                         }
@@ -288,7 +325,13 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
                             onOpenActive = { nav.navigate(Route.ActiveTrip(trip.id)) },
                             onOpenMeeting = { nav.navigate(Route.MeetingPoint(trip.id)) },
                             onModify = { modifyTripTarget = trip },
-                            onToggleAccepting = { state.toggleTripAcceptsBookings(trip.id) },
+                            onToggleAccepting = {
+                                if (state.isAuthenticated && routesController != null) {
+                                    routesController.setAccepting(trip.id, acceptsBookings = !trip.acceptsNewBookings)
+                                } else {
+                                    state.toggleTripAcceptsBookings(trip.id)
+                                }
+                            },
                             onOpenIncoming = { showIncomingRequests = true },
                             onOpenChat = {
                                 val driverName = trip.driver?.name?.substringBefore(' ')

@@ -30,6 +30,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,8 @@ import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.RoutePreviewResult
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -59,12 +65,25 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.remote.routes.LocalRoutesController
+import com.oneroute.core.theme.DangerRed
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.runtime.LaunchedEffect
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
     val draft = state.tripDraft
     val vehicle = state.vehicle
+    val routes = LocalRoutesController.current
+    // Con backend, el saldo de comisiones lo valida el servidor (COMMISSION_BALANCE_LOW).
+    val canPublish = if (routes != null) !state.routesBusy else state.canPublishTrip()
+
+    // Distancia y duracion reales de OSRM para el resumen.
+    LaunchedEffect(Unit) {
+        routes?.clearError()
+        routes?.previewDraftRoute()
+    }
 
     Scaffold(
         topBar = {
@@ -90,15 +109,26 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                         onClick = { nav.back() }
                     )
                     PrimaryPillButton(
-                        text = if (state.canPublishTrip()) "Publicar viaje ahora" else "Recarga comisiones primero",
+                        text = when {
+                            state.routesBusy -> "Publicando..."
+                            canPublish -> "Publicar viaje ahora"
+                            else -> "Recarga comisiones primero"
+                        },
                         trailingIcon = Icons.Rounded.RocketLaunch,
-                        enabled = state.canPublishTrip(),
+                        enabled = canPublish,
                         modifier = Modifier.weight(1.6f),
                         onClick = {
-                            val published = state.publishDraftTrip()
-                            if (published != null) {
-                                nav.resetTo(Route.Home)
-                                nav.navigate(Route.PublishConfirmation(published.id))
+                            if (routes != null) {
+                                routes.publishDraft { tripId ->
+                                    nav.resetTo(Route.Home)
+                                    nav.navigate(Route.PublishConfirmation(tripId))
+                                }
+                            } else {
+                                val published = state.publishDraftTrip()
+                                if (published != null) {
+                                    nav.resetTo(Route.Home)
+                                    nav.navigate(Route.PublishConfirmation(published.id))
+                                }
                             }
                         }
                     )
@@ -108,6 +138,9 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         ScreenList(padding) {
+            state.routesError?.let { mensaje ->
+                item { PublishErrorBanner(mensaje) }
+            }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     StatusPill("Paso final de publicación", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.CheckCircle)
@@ -154,13 +187,25 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             Text("Itinerario y Recorrido", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             StatusPill(draft.dateLabel, container = SoftContainer, content = TextSecondary)
                         }
-                        StylizedMapCanvas(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp)), progress = 0.5f) {
+                        var previewRoute by remember { mutableStateOf<RoutePreviewResult?>(null) }
+                        val originPt = LimaCoordinates.resolve(draft.origin)
+                        val destPt = LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
+                        StylizedMapCanvas(
+                            modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp)),
+                            progress = 0.5f,
+                            origin = originPt,
+                            destination = destPt,
+                            interactive = false,
+                            onRouteResolved = { previewRoute = it }
+                        ) {
                             Row(
                                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                MapOverlayPill("14.8 km • ~45 min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                                MapOverlayPill("Vía Constituyentes", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                                val km = previewRoute?.distanceKm ?: draft.distanceKm
+                                val min = previewRoute?.durationMin ?: 35
+                                MapOverlayPill("${"%.1f".format(km)} km • ~$min min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                                MapOverlayPill("Vía Av. Arequipa", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
                             }
                         }
                         RouteTimeline(
@@ -187,7 +232,7 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                                 IconBubble(Icons.Rounded.DirectionsCar, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
                                 Column {
                                     Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("${vehicle.colorName} • Placas ${vehicle.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${vehicle.colorName} • Placa ${vehicle.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }
@@ -216,9 +261,9 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconBubble(Icons.Rounded.Shield, size = 40, container = CardSurface, tint = PrimaryBlueDark)
                         Column {
-                            Text("Cobertura Total GNP & One Route", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Cobertura Total Rímac & OneRoute", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                "Viaje 100% protegido con póliza de seguro GNP para ocupantes y monitoreo telemático GPS satelital 24/7.",
+                                "Viaje 100% protegido con póliza de seguro SOAT y cobertura Rímac para ocupantes con monitoreo GPS 24/7.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -231,7 +276,7 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AvatarBadge(state.currentUser.initials, size = 36)
                     Text(
-                        "Publicas como ${state.currentUser.firstName} (${state.currentUser.rating} ★ • ${state.currentUser.sharedTrips} viajes). Los pasajeros podrán enviarte solicitudes al instante.",
+                        "Publicas como ${state.currentUser.firstName} (${state.currentUser.rating}/5 • ${state.currentUser.sharedTrips} viajes). Los pasajeros podrán enviarte solicitudes al instante.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -266,6 +311,21 @@ private fun SeatBox(label: String, status: String, active: Boolean, modifier: Mo
             )
             Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
             Text(status, style = MaterialTheme.typography.labelSmall, color = if (active) PrimaryBlue else TextMuted)
+        }
+    }
+}
+
+/** Aviso de error del backend al publicar, con los colores del tema. */
+@Composable
+private fun PublishErrorBanner(message: String) {
+    Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = DangerRed, modifier = Modifier.size(20.dp))
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = DangerRed)
         }
     }
 }

@@ -12,6 +12,14 @@ import com.oneroute.core.components.AppMenuDrawerContent
 import com.oneroute.core.components.LocalOpenAppMenu
 import com.oneroute.core.components.SkeletonContentHost
 import com.oneroute.core.components.SkeletonVariant
+import com.oneroute.data.remote.auth.AuthSessionController
+import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.bookings.BookingsController
+import com.oneroute.data.remote.bookings.LocalBookingsController
+import com.oneroute.data.remote.messaging.LocalMessagingController
+import com.oneroute.data.remote.messaging.MessagingController
+import com.oneroute.data.remote.routes.LocalRoutesController
+import com.oneroute.data.remote.routes.RoutesController
 import kotlinx.coroutines.launch
 import com.oneroute.feature.auth.ForgotPasswordScreen
 import com.oneroute.feature.auth.LoginScreen
@@ -51,7 +59,14 @@ private const val HOME_LOADING_MS = 900L
 private const val DEFAULT_LOADING_MS = 650L
 
 @Composable
-fun AppNavHost(state: AppState, nav: AppNavigator) {
+fun AppNavHost(
+    state: AppState,
+    nav: AppNavigator,
+    authController: AuthSessionController? = null,
+    bookingsController: BookingsController? = null,
+    routesController: RoutesController? = null,
+    messagingController: MessagingController? = null
+) {
     val route = nav.current
     val isAuth = route.isAuthRoute()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -81,7 +96,11 @@ fun AppNavHost(state: AppState, nav: AppNavigator) {
         }
     ) {
         CompositionLocalProvider(
-            LocalOpenAppMenu provides if (isAuth) null else ({ scope.launch { drawerState.open() } })
+            LocalOpenAppMenu provides if (isAuth) null else ({ scope.launch { drawerState.open() } }),
+            LocalAuthController provides authController,
+            LocalBookingsController provides bookingsController,
+            LocalRoutesController provides routesController,
+            LocalMessagingController provides messagingController
         ) {
             if (variant == null) {
                 screen()
@@ -107,7 +126,7 @@ private fun Route.isAuthRoute(): Boolean = when (this) {
 private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
     when (route) {
         Route.Splash -> SplashScreen(nav)
-        Route.Onboarding -> OnboardingScreen(nav)
+        Route.Onboarding -> OnboardingScreen(state, nav)
         Route.Login -> LoginScreen(state, nav)
         Route.Register -> RegisterScreen(state, nav)
         Route.ForgotPassword -> ForgotPasswordScreen(nav)

@@ -162,6 +162,22 @@ class AppStateTest {
         state.markAllNotificationsRead()
         assertEquals(0, state.unreadNotifications)
     }
+
+    @Test
+    fun toggleDriverMode_switchesActiveRoleAndFiltersScheduledTrips() {
+        assertFalse(state.driverModeEnabled)
+        assertEquals(TripRole.PASSENGER, state.activeTripRole)
+        assertTrue(state.scheduledTripsForActiveRole.all { it.role == TripRole.PASSENGER })
+
+        state.toggleDriverMode(true)
+        assertTrue(state.driverModeEnabled)
+        assertEquals(TripRole.DRIVER, state.activeTripRole)
+        assertTrue(state.scheduledTripsForActiveRole.all { it.role == TripRole.DRIVER })
+
+        state.toggleDriverMode(false)
+        assertFalse(state.driverModeEnabled)
+        assertEquals(TripRole.PASSENGER, state.activeTripRole)
+    }
 }
 
 class AppNavigatorTest {

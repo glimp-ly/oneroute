@@ -1,0 +1,161 @@
+package routestrips
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+)
+
+// Coordenadas reales usadas en las pruebas: Chiclayo centro y Pimentel.
+var (
+	chiclayo = PointDTO{Lat: -6.7714, Lng: -79.8409, Nombre: "Chiclayo Centro"}
+	pimentel = PointDTO{Lat: -6.8370, Lng: -79.9340, Nombre: "Pimentel"}
+)
+
+// failingRoutingProvider simula un proveedor de ruteo caido.
+type failingRoutingProvider struct{ err error }
+
+func (f failingRoutingProvider) ComputeRoute(context.Context, geo.Point, geo.Point, []geo.Point) (*geo.RouteGeometry, error) {
+	return nil, f.err
+}
+
+func newServiceWithMock() *Service {
+	return NewService(nil, Dependencies{Routing: geo.NewMockRoutingProvider()})
+}
+
+func TestPreviewRouteDevuelvePolilineaYMetricas(t *testing.T) {
+	svc := newServiceWithMock()
+
+	out, err := svc.PreviewRoute(context.Background(), PreviewRouteRequest{
+		Origen:  chiclayo,
+		Destino: pimentel,
+	})
+	if err != nil {
+		t.Fatalf("PreviewRoute devolvio error: %v", err)
+	}
+
+	if out.DistanciaKm <= 0 {
+		t.Errorf("distancia_km = %v, se esperaba un valor mayor que cero", out.DistanciaKm)
+	}
+	if out.DuracionMin <= 0 {
+		t.Errorf("duracion_min = %v, se esperaba un valor mayor que cero", out.DuracionMin)
+	}
+	if out.GeoJSON == nil {
+		t.Error("geojson vino vacio")
+	}
+}
+
+func TestPreviewRouteRechazaCoordenadasInvalidas(t *testing.T) {
+	casos := map[string]PreviewRouteRequest{
+		"latitud fuera de rango":  {Origen: PointDTO{Lat: 95, Lng: -79.84}, Destino: pimentel},
+		"longitud fuera de rango": {Origen: chiclayo, Destino: PointDTO{Lat: -6.83, Lng: 200}},
+		"origen sin coordenadas":  {Origen: PointDTO{}, Destino: pimentel},
+		"origen igual al destino": {Origen: chiclayo, Destino: chiclayo},
+	}
+
+	for nombre, req := range casos {
+		t.Run(nombre, func(t *testing.T) {
+			err := req.Validate()
+			if err == nil {
+				t.Fatal("se esperaba un error de validacion y no hubo ninguno")
+			}
+
+			var appErr *httpx.AppError
+			if !errors.As(err, &appErr) {
+				t.Fatalf("el error no es *httpx.AppError: %T", err)
+			}
+			if appErr.Status != http.StatusUnprocessableEntity {
+				t.Errorf("status = %d, se esperaba 422", appErr.Status)
+			}
+		})
+	}
+}
+
+func TestPreviewRouteConProveedorCaidoDevuelve503(t *testing.T) {
+	svc := NewService(nil, Dependencies{Routing: failingRoutingProvider{err: errors.New("osrm no responde")}})
+
+	_, err := svc.PreviewRoute(context.Background(), PreviewRouteRequest{
+		Origen:  chiclayo,
+		Destino: pimentel,
+	})
+	if err == nil {
+		t.Fatal("se esperaba un error y la llamada fue exitosa")
+	}
+
+	var appErr *httpx.AppError
+	if !errors.As(err, &appErr) {
+		t.Fatalf("el error no es *httpx.AppError: %T", err)
+	}
+	if appErr.Status != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, se esperaba 503", appErr.Status)
+	}
+	if appErr.Code != "ROUTING_UNAVAILABLE" {
+		t.Errorf("code = %q, se esperaba ROUTING_UNAVAILABLE", appErr.Code)
+	}
+}
+
+// El orden de coordenadas es el error clasico con PostGIS y OSRM: se verifica
+// que la latitud y la longitud no se inviertan en el camino.
+func TestPointToEWKTUsaLongitudPrimero(t *testing.T) {
+	ewkt := geo.PointToEWKT(chiclayo.ToGeo())
+
+	if !strings.Contains(ewkt, "-79.84") {
+		t.Fatalf("EWKT = %q, deberia contener la longitud -79.84 primero", ewkt)
+	}
+	lngIdx := strings.Index(ewkt, "-79.84")
+	latIdx := strings.Index(ewkt, "-6.77")
+	if latIdx >= 0 && lngIdx > latIdx {
+		t.Errorf("EWKT = %q: la longitud debe ir antes que la latitud", ewkt)
+	}
+}
+
+func TestHandlerPreviewRouteRespondeEnvelope(t *testing.T) {
+	h := NewHandler(newServiceWithMock())
+
+	body := `{"origen":{"lat":-6.7714,"lng":-79.8409},"destino":{"lat":-6.8370,"lng":-79.9340}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/routes/preview", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+
+	h.handlePreviewRoute(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, se esperaba 200. Cuerpo: %s", rec.Code, rec.Body.String())
+	}
+
+	var envelope struct {
+		Success bool `json:"success"`
+		Data    struct {
+			DistanciaKm float64 `json:"distancia_km"`
+			DuracionMin int     `json:"duracion_min"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("no se pudo leer el envelope: %v", err)
+	}
+	if !envelope.Success {
+		t.Error("success = false, se esperaba true")
+	}
+	if envelope.Data.DistanciaKm <= 0 {
+		t.Errorf("distancia_km = %v, se esperaba un valor mayor que cero", envelope.Data.DistanciaKm)
+	}
+}
+
+func TestHandlerPreviewRouteRechazaJSONInvalido(t *testing.T) {
+	h := NewHandler(newServiceWithMock())
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/routes/preview", strings.NewReader("{no es json"))
+	rec := httptest.NewRecorder()
+
+	h.handlePreviewRoute(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, se esperaba 400. Cuerpo: %s", rec.Code, rec.Body.String())
+	}
+}

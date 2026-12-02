@@ -1,0 +1,377 @@
+package com.oneroute.core.maps
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.oneroute.core.components.FallbackStylizedMapCanvas
+import com.oneroute.core.theme.DangerRed
+import com.oneroute.core.theme.PrimaryBlue
+import com.oneroute.core.theme.PrimaryBlueDark
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import java.io.File
+import kotlin.math.abs
+
+@Volatile
+private var osmdroidConfigured = false
+
+private fun configureOsmdroid(context: Context) {
+    if (osmdroidConfigured) return
+    synchronized(OpenStreetMapTileSource) {
+        if (osmdroidConfigured) return
+        val appContext = context.applicationContext
+        val cfg = Configuration.getInstance()
+        cfg.userAgentValue = "${appContext.packageName}/1.0"
+        val baseDir = File(appContext.cacheDir, "osmdroid")
+        val tileDir = File(baseDir, "tiles")
+        if (!tileDir.exists()) {
+            tileDir.mkdirs()
+        }
+        val legacyCartoDir = File(tileDir, "CartoVoyager")
+        if (legacyCartoDir.exists()) {
+            legacyCartoDir.deleteRecursively()
+        }
+        cfg.osmdroidBasePath = baseDir
+        cfg.osmdroidTileCache = tileDir
+        osmdroidConfigured = true
+    }
+}
+
+private object OpenStreetMapTileSource : XYTileSource(
+    "OpenStreetMap",
+    0,
+    19,
+    256,
+    ".png",
+    arrayOf("https://tile.openstreetmap.org/"),
+    "© OpenStreetMap contributors"
+)
+
+private fun createCircleMarkerDrawable(
+    context: Context,
+    fillColor: Int,
+    radiusDp: Float,
+    withHalo: Boolean = false
+): BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val outerRadiusPx = if (withHalo) (radiusDp + 6f) * density else (radiusDp + 2f) * density
+    val innerRadiusPx = radiusDp * density
+    val sizePx = (outerRadiusPx * 2f).toInt().coerceAtLeast(8)
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    if (withHalo) {
+        paint.color = (fillColor and 0x00FFFFFF) or (0x38 shl 24)
+        canvas.drawCircle(cx, cy, outerRadiusPx, paint)
+    }
+
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(cx, cy, innerRadiusPx + 2f * density, paint)
+
+    paint.color = fillColor
+    canvas.drawCircle(cx, cy, innerRadiusPx, paint)
+
+    paint.color = android.graphics.Color.WHITE
+    canvas.drawCircle(cx, cy, innerRadiusPx * 0.36f, paint)
+
+    return BitmapDrawable(context.resources, bitmap)
+}
+
+@SuppressLint("ClickableViewAccessibility")
+@Composable
+fun OneRouteMapView(
+    modifier: Modifier = Modifier,
+    origin: MapLatLng = LimaCoordinates.defaultOrigin,
+    destination: MapLatLng? = LimaCoordinates.defaultDestination,
+    showRoute: Boolean = true,
+    progress: Float = 0.5f,
+    interactive: Boolean = false,
+    pickerMode: Boolean = false,
+    centerTarget: MapLatLng? = null,
+    recenterNonce: Int = 0,
+    zoomLevel: Double = 14.2,
+    markers: List<MapPin> = emptyList(),
+    onCenterChanged: ((MapLatLng) -> Unit)? = null,
+    onMarkerClick: ((String) -> Unit)? = null,
+    onRouteResolved: ((RoutePreviewResult) -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit = {}
+) {
+    if (LocalInspectionMode.current) {
+        FallbackStylizedMapCanvas(
+            modifier = modifier,
+            showRoute = showRoute,
+            progress = progress,
+            content = content
+        )
+        return
+    }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnCenterChanged by rememberUpdatedState(onCenterChanged)
+    val currentOnMarkerClick by rememberUpdatedState(onMarkerClick)
+    val currentOnRouteResolved by rememberUpdatedState(onRouteResolved)
+
+    var resolvedRoute by remember(origin, destination, showRoute, pickerMode) {
+        mutableStateOf<RoutePreviewResult?>(null)
+    }
+
+    LaunchedEffect(origin, destination, showRoute, pickerMode) {
+        if (showRoute && destination != null && !pickerMode) {
+            val result = PublicMapsClient.shared.fetchRoute(origin, destination)
+            resolvedRoute = result
+            currentOnRouteResolved?.invoke(result)
+        } else {
+            resolvedRoute = null
+        }
+    }
+
+    val mapView = remember {
+        configureOsmdroid(context)
+        MapView(context).apply {
+            setTileSource(OpenStreetMapTileSource)
+            isTilesScaledToDpi = true
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            minZoomLevel = 4.0
+            maxZoomLevel = 19.0
+            controller.setZoom(zoomLevel)
+            val initialPoint = centerTarget ?: origin
+            controller.setCenter(GeoPoint(initialPoint.lat, initialPoint.lng))
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView.onDetach()
+        }
+    }
+
+    DisposableEffect(mapView, pickerMode) {
+        if (!pickerMode) {
+            onDispose { }
+        } else {
+            val listener = object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean {
+                    val center = mapView.mapCenter
+                    currentOnCenterChanged?.invoke(MapLatLng(center.latitude, center.longitude))
+                    return false
+                }
+
+                override fun onZoom(event: ZoomEvent?): Boolean {
+                    val center = mapView.mapCenter
+                    currentOnCenterChanged?.invoke(MapLatLng(center.latitude, center.longitude))
+                    return false
+                }
+            }
+            mapView.addMapListener(listener)
+            onDispose {
+                mapView.removeMapListener(listener)
+            }
+        }
+    }
+
+    var lastCameraKey by remember { mutableStateOf("") }
+    var lastRecenterNonce by remember { mutableStateOf(-1) }
+
+    val routePoints = remember(resolvedRoute, origin, destination, showRoute, pickerMode) {
+        when {
+            !showRoute || pickerMode || destination == null -> emptyList()
+            resolvedRoute != null -> resolvedRoute!!.points
+            else -> listOf(origin, destination)
+        }
+    }
+
+    val primaryBlueInt = PrimaryBlue.toArgb()
+    val primaryBlueDarkInt = PrimaryBlueDark.toArgb()
+    val dangerRedInt = DangerRed.toArgb()
+
+    Box(modifier = modifier) {
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                view.setMultiTouchControls(interactive)
+                if (interactive) {
+                    view.setOnTouchListener(null)
+                } else {
+                    view.setOnTouchListener { _, _ -> true }
+                }
+
+                view.overlays.clear()
+
+                if (markers.isNotEmpty()) {
+                    markers.forEach { pin ->
+                        val marker = Marker(view).apply {
+                            position = GeoPoint(pin.point.lat, pin.point.lng)
+                            title = pin.label
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            infoWindow = null
+                            icon = createCircleMarkerDrawable(
+                                context = context,
+                                fillColor = if (pin.isSelected) primaryBlueDarkInt else primaryBlueInt,
+                                radiusDp = if (pin.isSelected) 9f else 7f,
+                                withHalo = pin.isSelected
+                            )
+                            setOnMarkerClickListener { _, _ ->
+                                currentOnMarkerClick?.invoke(pin.id)
+                                true
+                            }
+                        }
+                        view.overlays.add(marker)
+                    }
+                } else if (routePoints.size >= 2) {
+                    val geoPoints = routePoints.map { GeoPoint(it.lat, it.lng) }
+                    val polyline = Polyline(view).apply {
+                        setPoints(geoPoints)
+                        outlinePaint.color = primaryBlueInt
+                        outlinePaint.strokeWidth = 10f
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    }
+                    view.overlays.add(polyline)
+
+                    val startMarker = Marker(view).apply {
+                        position = geoPoints.first()
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        infoWindow = null
+                        icon = createCircleMarkerDrawable(context, primaryBlueInt, radiusDp = 6.5f)
+                    }
+                    view.overlays.add(startMarker)
+
+                    val endMarker = Marker(view).apply {
+                        position = geoPoints.last()
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        infoWindow = null
+                        icon = createCircleMarkerDrawable(context, dangerRedInt, radiusDp = 6.5f)
+                    }
+                    view.overlays.add(endMarker)
+
+                    if (progress in 0.01f..0.99f) {
+                        val activePos = interpolatePointAlongRoute(routePoints, progress)
+                        val activeMarker = Marker(view).apply {
+                            position = GeoPoint(activePos.lat, activePos.lng)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            infoWindow = null
+                            icon = createCircleMarkerDrawable(
+                                context = context,
+                                fillColor = primaryBlueDarkInt,
+                                radiusDp = 7.5f,
+                                withHalo = true
+                            )
+                        }
+                        view.overlays.add(activeMarker)
+                    }
+                } else if (!pickerMode) {
+                    val singlePoint = centerTarget ?: origin
+                    val marker = Marker(view).apply {
+                        position = GeoPoint(singlePoint.lat, singlePoint.lng)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        infoWindow = null
+                        icon = createCircleMarkerDrawable(
+                            context = context,
+                            fillColor = primaryBlueInt,
+                            radiusDp = 8f,
+                            withHalo = true
+                        )
+                    }
+                    view.overlays.add(marker)
+                }
+
+                val desiredCameraKey = when {
+                    pickerMode -> "picker:${centerTarget?.lat},${centerTarget?.lng}"
+                    markers.isNotEmpty() -> "markers:${markers.joinToString(";") { "${it.id}:${it.point.lat},${it.point.lng}" }}"
+                    routePoints.size >= 2 -> "route:${routePoints.size}:${routePoints.first().lat},${routePoints.last().lat}"
+                    else -> "single:${(centerTarget ?: origin).lat},${(centerTarget ?: origin).lng}"
+                }
+
+                val shouldMoveCamera = desiredCameraKey != lastCameraKey || recenterNonce != lastRecenterNonce
+                if (shouldMoveCamera) {
+                    lastCameraKey = desiredCameraKey
+                    lastRecenterNonce = recenterNonce
+                    view.post {
+                        val geoToFit = when {
+                            pickerMode -> emptyList()
+                            markers.isNotEmpty() -> markers.map { GeoPoint(it.point.lat, it.point.lng) }
+                            routePoints.size >= 2 -> routePoints.map { GeoPoint(it.lat, it.lng) }
+                            else -> emptyList()
+                        }
+
+                        if (geoToFit.size >= 2 && hasSpread(geoToFit) && view.width > 0 && view.height > 0) {
+                            val box = BoundingBox.fromGeoPointsSafe(geoToFit)
+                            view.zoomToBoundingBox(box, false, 64)
+                        } else {
+                            val target = when {
+                                pickerMode -> centerTarget ?: origin
+                                markers.size == 1 -> markers.first().point
+                                else -> centerTarget ?: origin
+                            }
+                            view.controller.setZoom(zoomLevel)
+                            view.controller.setCenter(GeoPoint(target.lat, target.lng))
+                        }
+                    }
+                }
+
+                view.invalidate()
+            }
+        )
+        content()
+    }
+}
+
+private fun hasSpread(points: List<GeoPoint>): Boolean {
+    if (points.size < 2) return false
+    var minLat = points[0].latitude
+    var maxLat = points[0].latitude
+    var minLng = points[0].longitude
+    var maxLng = points[0].longitude
+    for (p in points) {
+        if (p.latitude < minLat) minLat = p.latitude
+        if (p.latitude > maxLat) maxLat = p.latitude
+        if (p.longitude < minLng) minLng = p.longitude
+        if (p.longitude > maxLng) maxLng = p.longitude
+    }
+    return abs(maxLat - minLat) > 0.0005 || abs(maxLng - minLng) > 0.0005
+}

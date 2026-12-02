@@ -49,6 +49,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.OneRouteMapView
+import com.oneroute.core.maps.RoutePreviewResult
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -278,7 +282,7 @@ fun DriverMiniCard(
                     RatingLabel(driver.rating)
                 }
                 Text(
-                    "${driver.vehicle} ${driver.color} • Placas ${driver.plate}",
+                    "${driver.vehicle} ${driver.color} • Placa ${driver.plate}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -302,6 +306,31 @@ fun CallButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 fun StylizedMapCanvas(
+    modifier: Modifier = Modifier,
+    showRoute: Boolean = true,
+    progress: Float = 0.5f,
+    origin: MapLatLng = LimaCoordinates.defaultOrigin,
+    destination: MapLatLng? = LimaCoordinates.defaultDestination,
+    interactive: Boolean = false,
+    recenterNonce: Int = 0,
+    onRouteResolved: ((RoutePreviewResult) -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit = {}
+) {
+    OneRouteMapView(
+        modifier = modifier,
+        origin = origin,
+        destination = destination,
+        showRoute = showRoute,
+        progress = progress,
+        interactive = interactive,
+        recenterNonce = recenterNonce,
+        onRouteResolved = onRouteResolved,
+        content = content
+    )
+}
+
+@Composable
+internal fun FallbackStylizedMapCanvas(
     modifier: Modifier = Modifier,
     showRoute: Boolean = true,
     progress: Float = 0.5f,

@@ -35,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,10 +69,17 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.data.model.NotificationCategory
 import com.oneroute.data.model.NotificationItem
 import com.oneroute.data.model.NotificationKind
+import com.oneroute.data.remote.messaging.LocalMessagingController
 
 @Composable
 fun NotificationsScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val messagingController = LocalMessagingController.current
+    LaunchedEffect(messagingController, state.isAuthenticated) {
+        if (messagingController != null && state.isAuthenticated) {
+            messagingController.syncNotifications()
+        }
+    }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
     val all = state.notifications
     val tripsCount = all.count { it.category == NotificationCategory.TRIPS }
@@ -100,7 +108,12 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
             )
         },
         bottomBar = {
-            AppBottomBar(MainTab.INICIO, onSelect = nav::selectTab, tripBadge = state.scheduledTrips.size)
+            AppBottomBar(
+                MainTab.INICIO,
+                onSelect = nav::selectTab,
+                tripBadge = state.scheduledTripsForActiveRole.size,
+                driverMode = state.driverModeEnabled
+            )
         },
         containerColor = CanvasBackground
     ) { padding ->
@@ -114,7 +127,11 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                         }
                         Spacer(Modifier.weight(1f))
                         IconButton(onClick = {
-                            state.markAllNotificationsRead()
+                            if (messagingController != null) {
+                                messagingController.markAllNotificationsRead()
+                            } else {
+                                state.markAllNotificationsRead()
+                            }
                             Toast.makeText(context, "Todas marcadas como leídas", Toast.LENGTH_SHORT).show()
                         }) {
                             Icon(Icons.Rounded.DoneAll, contentDescription = "Marcar todas leídas", tint = PrimaryBlue)

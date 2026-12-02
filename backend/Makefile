@@ -47,7 +47,10 @@ define run_go_env
 	set -euo pipefail; \
 	if [ -f "$(SOPS_ENV_FILE)" ]; then \
 		command -v sops >/dev/null 2>&1 || { echo "Error: sops no esta instalado. Consulta contexto_OR/02_DOCKER_BD_Y_ENTORNO.md" >&2; exit 1; }; \
-		sops exec-env --input-type dotenv "$(SOPS_ENV_FILE)" '$(GO_BIN) $(1)'; \
+		sops_dir=$$(mktemp -d); \
+		trap 'rm -f "$$sops_dir/dev.env"; rmdir "$$sops_dir"' EXIT; \
+		ln -s "$$(realpath "$(SOPS_ENV_FILE)")" "$$sops_dir/dev.env"; \
+		sops exec-env "$$sops_dir/dev.env" '$(GO_BIN) $(1)'; \
 	elif [ -f ".env" ]; then \
 		set -a && source .env && set +a && $(GO_BIN) $(1); \
 	else \

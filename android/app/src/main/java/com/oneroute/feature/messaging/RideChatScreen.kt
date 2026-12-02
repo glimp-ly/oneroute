@@ -60,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.oneroute.core.theme.OneRouteTheme
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.AvatarBadge
@@ -71,6 +73,7 @@ import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -87,19 +90,24 @@ import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.data.model.ChatMessage
 import com.oneroute.data.model.ChatMessageType
+import com.oneroute.data.remote.messaging.LocalMessagingController
 
 private val quickReplies = listOf("Ya estoy en el punto", "Llego en 2 min", "¿Color del auto?")
 
 @Composable
 fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val messagingController = LocalMessagingController.current
     val conversation = state.conversations.firstOrNull { it.id == conversationId }
     var draft by rememberSaveable { mutableStateOf("") }
     var tripExpanded by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(conversationId) {
+    LaunchedEffect(conversationId, messagingController, state.isAuthenticated) {
         state.markConversationRead(conversationId)
+        if (messagingController != null && state.isAuthenticated) {
+            messagingController.syncChatMessages(conversationId)
+        }
     }
 
     LaunchedEffect(conversation?.messages?.size) {
@@ -131,7 +139,15 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                         ) {
                             items(quickReplies) { reply ->
                                 Surface(
-                                    onClick = { state.sendRideMessage(conversationId, reply) },
+                                    onClick = {
+                                        if (messagingController != null && state.isAuthenticated) {
+                                            messagingController.sendChatMessage(conversationId, reply) { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            state.sendRideMessage(conversationId, reply)
+                                        }
+                                    },
                                     color = SoftContainer,
                                     shape = CircleShape
                                 ) {
@@ -170,8 +186,15 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                             Surface(
                                 onClick = {
                                     if (draft.isNotBlank()) {
-                                        state.sendRideMessage(conversationId, draft)
+                                        val msgText = draft
                                         draft = ""
+                                        if (messagingController != null && state.isAuthenticated) {
+                                            messagingController.sendChatMessage(conversationId, msgText) { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            state.sendRideMessage(conversationId, msgText)
+                                        }
                                     } else {
                                         Toast.makeText(context, "Mantén para grabar nota de voz", Toast.LENGTH_SHORT).show()
                                     }
@@ -221,11 +244,11 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                                    Text("Condesa (Parque México)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("Miraflores (Parque Kennedy)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(DangerRed))
-                                    Text("Santa Fe (Torre Arcos)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("San Isidro (Centro Empresarial)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
@@ -238,7 +261,7 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                                 Column {
                                     Text("Punto de encuentro fijado", style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
-                                    Text("Frente al Foro Lindbergh (bahía sin tráfico sobre Av. México)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Frente al Parque Kennedy (paradero autorizado sobre Av. José Larco)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }
@@ -331,7 +354,15 @@ private fun ChatBubbleItem(msg: ChatMessage, peerInitials: String, onOpenGps: ()
                 ChatMessageType.LOCATION_PIN -> {
                     AppCard(corner = 20, modifier = Modifier.widthIn(max = 280.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StylizedMapCanvas(Modifier.fillMaxWidth().height(110.dp), progress = 0.5f) {
+                            val pinPoint = LimaCoordinates.resolve(msg.extra ?: "Parque Kennedy")
+                            StylizedMapCanvas(
+                                modifier = Modifier.fillMaxWidth().height(110.dp),
+                                showRoute = false,
+                                progress = 0.5f,
+                                origin = pinPoint,
+                                destination = null,
+                                interactive = false
+                            ) {
                                 MapOverlayPill("Bahía Carlos", container = TextPrimary, content = Color.White, modifier = Modifier.align(Alignment.Center))
                             }
                             Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -375,5 +406,17 @@ private fun ChatBubbleItem(msg: ChatMessage, peerInitials: String, onOpenGps: ()
                 if (msg.fromMe) Icon(Icons.Rounded.DoneAll, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(14.dp))
             }
         }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun RideChatScreenPreview() {
+    OneRouteTheme {
+        RideChatScreen(
+            conversationId = "CHAT-001",
+            state = AppState(),
+            nav = AppNavigator()
+        )
     }
 }

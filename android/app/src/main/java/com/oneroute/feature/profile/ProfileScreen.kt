@@ -74,6 +74,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -94,6 +95,7 @@ import com.oneroute.core.theme.WarningContainer
 @Composable
 fun ProfileScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val authController = LocalAuthController.current
     val user = state.currentUser
     val vehicle = state.vehicle
     var editDialog by remember { mutableStateOf(false) }
@@ -107,7 +109,16 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
             text = { AppTextField(value = editedName, onValueChange = { editedName = it }, label = "Nombre completo") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (editedName.trim().length >= 3) state.updateUserName(editedName.trim())
+                    val trimmed = editedName.trim()
+                    if (trimmed.length >= 3) {
+                        if (authController != null && state.isAuthenticated) {
+                            authController.updateProfileName(trimmed) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            state.updateUserName(trimmed)
+                        }
+                    }
                     editDialog = false
                 }) { Text("Guardar") }
             },
@@ -123,7 +134,11 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
             confirmButton = {
                 TextButton(onClick = {
                     logoutDialog = false
-                    nav.resetTo(Route.Login)
+                    if (authController != null) {
+                        authController.logout { nav.resetTo(Route.Login) }
+                    } else {
+                        nav.resetTo(Route.Login)
+                    }
                 }) { Text("Cerrar sesión", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { logoutDialog = false }) { Text("Cancelar") } }
@@ -145,14 +160,23 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
             )
         },
         bottomBar = {
-            AppBottomBar(MainTab.PERFIL, onSelect = nav::selectTab, tripBadge = state.scheduledTrips.size)
+            AppBottomBar(
+                MainTab.PERFIL,
+                onSelect = nav::selectTab,
+                tripBadge = state.scheduledTripsForActiveRole.size,
+                driverMode = state.driverModeEnabled
+            )
         },
         containerColor = CanvasBackground
     ) { padding ->
         ScreenList(padding, horizontalAlignment = Alignment.CenterHorizontally) {
             item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AvatarBadge(user.initials, size = 86, verified = true)
+                    AvatarBadge(
+                        initials = user.initials,
+                        size = 86,
+                        verified = if (state.isAuthenticated) state.identityVerified else true
+                    )
                     Text(user.name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                     StatusPill(user.level, container = PrimaryContainer, content = PrimaryBlueDark)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -188,49 +212,36 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                     item {
                         TrustBadgeCard(Icons.Rounded.VerifiedUser, "Identidad DNI", "Validada oficialmente", PrimaryBlue, PrimaryContainer)
                     }
-                    item {
-                        TrustBadgeCard(Icons.Rounded.MilitaryTech, "Top Conductor", "+200 viajes 5★", WarningAmber, WarningContainer)
+                    if (state.driverModeEnabled) {
+                        item {
+                            TrustBadgeCard(Icons.Rounded.MilitaryTech, "Top Conductor", "+200 viajes • 5.0", WarningAmber, WarningContainer)
+                        }
                     }
                 }
             }
 
-            item {
-                SectionHeader("Mi Vehículo Registrado")
-                Spacer(Modifier.height(8.dp))
-                AppCard(onClick = { nav.navigate(Route.VehicleRegistration) }, corner = 24) {
-                    Column {
-                        VehicleBannerCanvas(badge = "Verificado y Aprobado")
-                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(vehicle.colorName.substringBefore(" Metalizado"), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                                    StatusPill(vehicle.plate, container = SoftContainer, content = TextPrimary)
+            if (state.driverModeEnabled) {
+                item {
+                    SectionHeader("Mi Vehículo Registrado")
+                    Spacer(Modifier.height(8.dp))
+                    AppCard(onClick = { nav.navigate(Route.VehicleRegistration) }, corner = 24) {
+                        Column {
+                            VehicleBannerCanvas(badge = "Verificado y Aprobado")
+                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(vehicle.colorName.substringBefore(" Metalizado"), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                        StatusPill(vehicle.plate, container = SoftContainer, content = TextPrimary)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(Icons.Rounded.AirlineSeatReclineNormal, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                        Text("${vehicle.seats} plazas autorizadas", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Rounded.AirlineSeatReclineNormal, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                                    Text("${vehicle.seats} plazas autorizadas", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
-                                }
+                                IconBubble(Icons.AutoMirrored.Rounded.KeyboardArrowRight, size = 40, container = SoftContainer, tint = TextPrimary)
                             }
-                            IconBubble(Icons.AutoMirrored.Rounded.KeyboardArrowRight, size = 40, container = SoftContainer, tint = TextPrimary)
                         }
-                    }
-                }
-            }
-
-            item {
-                AppCard(container = SoftContainer, corner = 20) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconBubble(Icons.Rounded.AlternateEmail, size = 42, container = PrimaryBlue, tint = Color.White)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text("Modo Conductor Activo", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text("Recibir solicitudes de viaje en ruta en tiempo real", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        }
-                        Switch(
-                            checked = state.driverModeEnabled,
-                            onCheckedChange = state::toggleDriverMode,
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = PrimaryBlue)
-                        )
                     }
                 }
             }
@@ -242,8 +253,12 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                     Column {
                         SettingsRow(
                             icon = Icons.Rounded.AccountBalanceWallet,
-                            title = "Billeteras y Pagos (3 cuentas)",
-                            subtitle = "Ganancias S/ ${"%.0f".format(state.earningsWalletBalance)} • Pasajero S/ ${"%.0f".format(state.passengerWalletBalance)} • Comisiones S/ ${"%.0f".format(state.commissionWalletBalance)}",
+                            title = if (state.driverModeEnabled) "Billeteras de Conductor" else "Billetera y Pagos",
+                            subtitle = if (state.driverModeEnabled) {
+                                "Ganancias S/ ${"%.0f".format(state.earningsWalletBalance)} • Comisiones S/ ${"%.0f".format(state.commissionWalletBalance)}"
+                            } else {
+                                "Saldo Pasajero S/ ${"%.0f".format(state.passengerWalletBalance)} PEN"
+                            },
                             onClick = { nav.navigate(Route.WalletPayments) }
                         )
                         HorizontalDivider(color = OutlineSoft)

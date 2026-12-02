@@ -1,0 +1,120 @@
+package com.oneroute.data.remote.routes
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.oneroute.core.navigation.AppState
+import com.oneroute.core.network.ApiResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/** Controlador del Modulo 2 disponible para las pantallas Compose. Null en previews. */
+val LocalRoutesController = staticCompositionLocalOf<RoutesController?> { null }
+
+/**
+ * Orquesta los flujos del conductor del Modulo 2 (routes_trips): vista previa de
+ * la ruta, publicacion, viajes propios, pausa de reservas, solicitudes entrantes
+ * y cancelacion. Llama al backend por RoutesRepository y refleja el resultado en
+ * AppState, de donde leen las pantallas.
+ */
+class RoutesController(
+    private val state: AppState,
+    private val repository: RoutesRepository,
+    private val scope: CoroutineScope
+) {
+    fun clearError() {
+        state.updateRoutesError(null)
+    }
+
+    /** Calcula distancia y duracion reales del borrador para la vista previa. */
+    fun previewDraftRoute() {
+        val draft = state.tripDraft
+        if (!draft.hasRouteCoordinates) return
+        scope.launch {
+            when (val result = repository.previewRoute(draft)) {
+                is ApiResult.Success -> state.applyRoutePreview(result.data.distanciaKm, result.data.duracionMin)
+                is ApiResult.Failure -> state.updateRoutesError(result.error.message)
+            }
+        }
+    }
+
+    /** Publica el borrador: crea la ruta y luego el viaje sobre ella. */
+    fun publishDraft(onPublished: (tripId: String) -> Unit) {
+        if (state.routesBusy) return
+        scope.launch {
+            state.updateRoutesBusy(true)
+            state.updateRoutesError(null)
+            when (val result = repository.publishTrip(state.tripDraft)) {
+                is ApiResult.Success -> {
+                    val published = state.applyPublishedTrip(
+                        result.data.toScheduledTrip(state.tripDraft)
+                    )
+                    state.updateRoutesBusy(false)
+                    onPublished(published.id)
+                }
+                is ApiResult.Failure -> {
+                    state.updateRoutesBusy(false)
+                    state.updateRoutesError(result.error.message)
+                }
+            }
+        }
+    }
+
+    /** Trae los viajes del conductor y sus solicitudes pendientes. */
+    fun refreshDriverTrips() {
+        scope.launch {
+            when (val result = repository.listDriverTrips()) {
+                is ApiResult.Success -> {
+                    val trips = result.data.map { it.toScheduledTrip() }
+                    state.applyDriverTrips(trips)
+                    result.data
+                        .filter { it.estado == "publicado" || it.estado == "en_curso" }
+                        .filter { it.solicitudesPendientes > 0 }
+                        .forEach { loadPendingRequests(it.id, "${it.origenNombre} - ${it.destinoNombre}") }
+                }
+                is ApiResult.Failure -> state.updateRoutesError(result.error.message)
+            }
+        }
+    }
+
+    private suspend fun loadPendingRequests(tripId: String, title: String) {
+        when (val result = repository.pendingRequests(tripId)) {
+            is ApiResult.Success -> state.applyIncomingRequests(
+                tripId,
+                result.data.map { it.toRideRequest(tripId, title, state.currentUser.name) }
+            )
+            is ApiResult.Failure -> state.updateRoutesError(result.error.message)
+        }
+    }
+
+    fun setAccepting(tripId: String, acceptsBookings: Boolean) {
+        scope.launch {
+            when (val result = repository.setAccepting(tripId, acceptsBookings)) {
+                is ApiResult.Success -> state.setTripAcceptsBookings(tripId, result.data.aceptaReservas)
+                is ApiResult.Failure -> state.updateRoutesError(result.error.message)
+            }
+        }
+    }
+
+    fun acceptIncoming(requestId: String, onResult: (ok: Boolean, message: String) -> Unit) {
+        scope.launch {
+            when (val result = repository.acceptRequest(requestId)) {
+                is ApiResult.Success -> {
+                    state.acceptRideRequest(requestId)
+                    onResult(true, "Aceptada: el pasajero tiene ${result.data.segundosRestantes} s para confirmar")
+                }
+                is ApiResult.Failure -> onResult(false, result.error.message)
+            }
+        }
+    }
+
+    fun rejectIncoming(requestId: String, reason: String, onResult: (ok: Boolean, message: String) -> Unit) {
+        scope.launch {
+            when (val result = repository.rejectRequest(requestId, reason)) {
+                is ApiResult.Success -> {
+                    state.rejectRideRequest(requestId, reason)
+                    onResult(true, "Solicitud rechazada")
+                }
+                is ApiResult.Failure -> onResult(false, result.error.message)
+            }
+        }
+    }
+}

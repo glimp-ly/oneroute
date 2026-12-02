@@ -39,6 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +61,8 @@ import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
+import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.RoutePreviewResult
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -69,6 +75,7 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.core.theme.WarningAmber
 import kotlin.math.roundToInt
 
 private val luggageOptions = listOf(
@@ -117,19 +124,33 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
         },
         containerColor = CanvasBackground
     ) { padding ->
+        var routeInfo by remember { mutableStateOf<RoutePreviewResult?>(null) }
+        val originPoint = LimaCoordinates.resolve(draft.origin)
+        val destPoint = LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
         ScreenList(padding, modifier = Modifier.imePadding()) {
             item {
                 StylizedMapCanvas(
                     modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(22.dp)),
-                    progress = 0.2f
+                    progress = 0.2f,
+                    origin = originPoint,
+                    destination = destPoint,
+                    interactive = false,
+                    onRouteResolved = { result ->
+                        routeInfo = result
+                        if (kotlin.math.abs(draft.distanceKm - result.distanceKm) > 0.1) {
+                            state.updateDraft { it.copy(distanceKm = result.distanceKm) }
+                        }
+                    }
                 ) {
                     Row(
                         Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MapOverlayPill("18.4 km • ~38 min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                        MapOverlayPill("Tráfico habitual", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                        val km = routeInfo?.distanceKm ?: draft.distanceKm
+                        val min = routeInfo?.durationMin ?: 35
+                        MapOverlayPill("${"%.1f".format(km)} km • ~$min min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                        MapOverlayPill(if (routeInfo?.fromNetwork == true) "Ruta OSRM" else "Tráfico habitual", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
                     }
                 }
             }
@@ -153,10 +174,39 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                         )
                         AppTextField(
                             value = draft.destination,
-                            onValueChange = { v -> state.updateDraft { it.copy(destination = v) } },
+                            // Un destino escrito a mano no tiene coordenadas: se pide elegirlo de la lista.
+                            onValueChange = { v ->
+                                state.updateDraft { it.copy(destination = v, destinationLat = null, destinationLng = null) }
+                            },
                             label = "Destino final",
                             leadingIcon = Icons.Rounded.LocationOn
                         )
+
+                        Text("Destinos frecuentes", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            frequentDestinations.forEach { place ->
+                                SelectChip(
+                                    text = place.name,
+                                    selected = draft.destinationLat == place.lat && draft.destinationLng == place.lng,
+                                    onClick = {
+                                        state.updateDraft {
+                                            it.copy(
+                                                destination = place.draftLabel(),
+                                                destinationLat = place.lat,
+                                                destinationLng = place.lng
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        if (draft.destinationLat == null) {
+                            Text(
+                                "Elige un destino de la lista para que podamos calcular la ruta.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
+                            )
+                        }
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Surface(
@@ -170,7 +220,19 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                                 }
                             }
                             Surface(
-                                onClick = { state.updateDraft { it.copy(origin = it.destination, destination = it.origin) } },
+                                // Al intercambiar, las coordenadas viajan con su texto.
+                                onClick = {
+                                    state.updateDraft {
+                                        it.copy(
+                                            origin = it.destination,
+                                            destination = it.origin,
+                                            originLat = it.destinationLat,
+                                            originLng = it.destinationLng,
+                                            destinationLat = it.originLat,
+                                            destinationLng = it.originLng
+                                        )
+                                    }
+                                },
                                 color = PrimaryContainer,
                                 shape = CircleShape
                             ) {

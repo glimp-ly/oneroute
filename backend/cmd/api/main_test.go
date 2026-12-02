@@ -25,9 +25,9 @@ import (
 )
 
 type healthResponseEnvelope struct {
-	Success bool              `json:"success"`
-	Data    map[string]any    `json:"data"`
-	Error   *httpx.ErrorBody  `json:"error"`
+	Success bool             `json:"success"`
+	Data    map[string]any   `json:"data"`
+	Error   *httpx.ErrorBody `json:"error"`
 }
 
 type noopAuthDB struct{}
@@ -65,6 +65,42 @@ func newTestConfig() *config.Config {
 
 func newTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+type storageHealthSpy struct {
+	storage.StorageProvider
+	check func(context.Context) error
+}
+
+func (s storageHealthSpy) HealthCheck(ctx context.Context) error {
+	return s.check(ctx)
+}
+
+func TestLivez_DoesNotCheckDependencies(t *testing.T) {
+	router := NewRouter(AppDependencies{
+		Logger: newTestLogger(),
+		DBHealthCheck: func(context.Context) (string, error) {
+			t.Fatal("GET /livez must not check the database")
+			return "", nil
+		},
+		Storage: storageHealthSpy{check: func(context.Context) error {
+			t.Fatal("GET /livez must not check object storage")
+			return nil
+		}},
+	})
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/livez", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	var env healthResponseEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !env.Success || len(env.Data) != 1 || env.Data["status"] != "ok" {
+		t.Errorf("response = %+v, want success with only the liveness status", env)
+	}
 }
 
 func TestHealthz_Healthy(t *testing.T) {
@@ -120,18 +156,29 @@ func TestHealthz_Unhealthy(t *testing.T) {
 		storageErr  error
 		wantPostGIS string
 		wantStorage string
+		wantDetails string
 	}{
 		{
 			name:        "database check fails",
 			dbErr:       errors.New("postgres unreachable"),
 			wantPostGIS: "error",
 			wantStorage: "ok",
+			wantDetails: "db: check failed",
 		},
 		{
 			name:        "storage check fails",
 			storageErr:  errors.New("s3 storage unreachable"),
 			wantPostGIS: "3.4",
 			wantStorage: "error",
+			wantDetails: "storage: check failed",
+		},
+		{
+			name:        "both checks fail",
+			dbErr:       errors.New("internal database failure"),
+			storageErr:  errors.New("internal object storage failure"),
+			wantPostGIS: "error",
+			wantStorage: "error",
+			wantDetails: "db: check failed; storage: check failed",
 		},
 	}
 
@@ -173,6 +220,9 @@ func TestHealthz_Unhealthy(t *testing.T) {
 			}
 			if env.Data["storage"] != tc.wantStorage {
 				t.Errorf("data.storage = %v, want %s", env.Data["storage"], tc.wantStorage)
+			}
+			if env.Data["details"] != tc.wantDetails {
+				t.Error("data.details must identify failing dependencies without exposing underlying errors")
 			}
 		})
 	}
@@ -252,5 +302,52 @@ func TestCORSAndWebSocketAuthWiring(t *testing.T) {
 	}
 	if err := authorizer(context.Background(), selfID, "invalid-room"); err == nil {
 		t.Error("invalid room format should be rejected")
+	}
+}
+
+func TestIdentityModuleMounted(t *testing.T) {
+	server := httptest.NewServer(NewRouter(AppDependencies{Logger: newTestLogger(), AuthMiddleware: auth.NewMiddleware(nil, nil)}))
+	defer server.Close()
+	resp, err := server.Client().Get(server.URL + "/api/v1/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Error *httpx.ErrorBody `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusUnauthorized || body.Error == nil || body.Error.Code != "UNAUTHORIZED" {
+		t.Fatal("La ruta /api/v1/me debe exigir sesion.")
+	}
+}
+
+func TestSearchBookingsAndRoutesTripsCoexistWithoutRouteCollision(t *testing.T) {
+	router := NewRouter(AppDependencies{
+		Logger:         newTestLogger(),
+		AuthMiddleware: auth.NewMiddleware(nil, nil),
+	})
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/trips/search"},
+		{http.MethodGet, "/api/v1/trips/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/trips/11111111-1111-1111-1111-111111111111/quote"},
+		{http.MethodPost, "/api/v1/trips/11111111-1111-1111-1111-111111111111/requests"},
+		{http.MethodDelete, "/api/v1/requests/11111111-1111-1111-1111-111111111111"},
+		{http.MethodPost, "/api/v1/reservations/11111111-1111-1111-1111-111111111111/confirm"},
+		{http.MethodGet, "/api/v1/reservations/mine"},
+		{http.MethodGet, "/api/v1/trips/mine/driver"},
+		{http.MethodPost, "/api/v1/requests/11111111-1111-1111-1111-111111111111/accept"},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
+			t.Errorf("%s %s devolvio %d (colision de rutas)", tc.method, tc.path, rec.Code)
+		}
 	}
 }

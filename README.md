@@ -83,7 +83,6 @@ Todo el equipo (6 integrantes: Lider en `backend/internal/shared/` + 1 modulo po
 
 ---
 
-## Nota para despliegue en la nube (Backend)
+## Despliegue del backend en AWS
 
-Al conectar este monorepo con Railway, Render, Fly.io o VPS:
-- Configurar **Root Directory = `backend`** (y *watch path* `backend/**`) para que los commits dentro de `android/` o `contexto_OR/` no disparen redeploys innecesarios del servidor.
+El contexto de la imagen Docker es `backend/`. La [guía de despliegue en AWS](./contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md#52-despliegue-de-oneroute-en-aws) describe ECS Fargate, el balanceador HTTPS/WSS y la conexión con los servicios de Neon.

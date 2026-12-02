@@ -45,6 +45,7 @@ import com.oneroute.core.components.BrandLogo
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.PrimaryBlue
@@ -56,9 +57,16 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(nav: AppNavigator) {
-    LaunchedEffect(Unit) {
-        delay(1400L)
-        nav.resetTo(Route.Onboarding)
+    val authController = LocalAuthController.current
+    LaunchedEffect(authController) {
+        delay(800L)
+        val restored = authController?.restoreSessionIfPresent() ?: false
+        if (restored) {
+            nav.resetTo(Route.Home)
+        } else {
+            delay(600L)
+            nav.resetTo(Route.Onboarding)
+        }
     }
 
     Column(

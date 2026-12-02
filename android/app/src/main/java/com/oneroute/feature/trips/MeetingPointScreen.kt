@@ -58,6 +58,7 @@ import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -145,7 +146,15 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 .padding(top = padding.calculateTopPadding())
                 .verticalScroll(rememberScrollState())
         ) {
-            StylizedMapCanvas(Modifier.fillMaxWidth().height(230.dp), progress = 0.7f) {
+            val originPoint = LimaCoordinates.resolve(activeTrip.origin)
+            val destPoint = LimaCoordinates.resolve(activeTrip.destination, LimaCoordinates.defaultDestination)
+            StylizedMapCanvas(
+                modifier = Modifier.fillMaxWidth().height(230.dp),
+                progress = 0.7f,
+                origin = originPoint,
+                destination = destPoint,
+                interactive = false
+            ) {
                 MapOverlayPill(
                     "$firstName • 4 min",
                     container = TextPrimary,
@@ -157,7 +166,7 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     modifier = Modifier.align(Alignment.Center)
                 )
                 MapOverlayPill(
-                    "Av. Michoacán esquina Av. México",
+                    "Av. José Larco esquina Av. Diagonal",
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                 )
             }
@@ -173,14 +182,14 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill("PUNTO DE RECOGIDA VALIDADO", container = SuccessContainer, content = SuccessGreen, icon = Icons.Rounded.CheckCircle)
-                        StatusPill("Sin fotomultas", container = SoftContainer, content = TextSecondary)
+                        StatusPill("Sin fotopapeletas", container = SoftContainer, content = TextSecondary)
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Av. México 123, Frente a Foro Lindbergh", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                        Text("Av. José Larco 123, Frente a Parque Kennedy", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                            Text("Hipódromo Condesa, Cuauhtémoc, CDMX", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Miraflores, Lima", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                     }
 
@@ -242,14 +251,14 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = PrimaryBlue)
                                 Text("Consejos para encontrarse rápido", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             }
-                            TipRow(1, "El conductor encenderá las luces intermitentes al detenerse en la bahía de Foro Lindbergh.")
+                            TipRow(1, "El conductor encenderá las luces intermitentes al detenerse en la bahía del Parque Kennedy.")
                             TipRow(2, "Verifica el código de abordaje seguro: $boardingCode al subir.")
                             TipRow(3, "No abordes en doble fila; la bahía señalizada mantiene el flujo vehicular seguro.")
                         }
                     }
 
                     PrimaryPillButton(
-                        text = if (waitingNotified) "Aviso enviado a $firstName" else "Ya estoy esperando en la banqueta",
+                        text = if (waitingNotified) "Aviso enviado a $firstName" else "Ya estoy esperando en la vereda",
                         icon = if (waitingNotified) Icons.Rounded.CheckCircle else Icons.Rounded.PanTool,
                         enabled = !waitingNotified,
                         onClick = {

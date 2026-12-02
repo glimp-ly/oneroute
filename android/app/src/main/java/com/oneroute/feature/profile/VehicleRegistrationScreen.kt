@@ -87,7 +87,7 @@ private val vehicleAmenities = listOf(
     "Aire Acondicionado (A/C)",
     "Cargador USB-C",
     "Audio Bluetooth",
-    "Cajuela Amplia",
+    "Maletera Amplia",
     "Asientos de Piel",
     "Sanitizado Diario",
     "Acepta Mascotas"
@@ -130,7 +130,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
             item {
                 AppCard(corner = 24) {
                     VehicleBannerCanvas(
-                        badge = "Aprobado para circulación en CDMX",
+                        badge = "Aprobado para circulación en Lima",
                         bottomText = "${model.substringAfter(' ')} • $year"
                     )
                 }
@@ -142,7 +142,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                         Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = PrimaryBlue)
                         Text("Ficha Técnica", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     }
-                    StatusPill("Oficial CDMX", container = SoftContainer, content = PrimaryBlueDark)
+                    StatusPill("Oficial MTC / ATU", container = SoftContainer, content = PrimaryBlueDark)
                 }
                 Spacer(Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -162,7 +162,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                         AppTextField(
                             value = plate,
                             onValueChange = { plate = it.uppercase() },
-                            label = "Placas",
+                            label = "Placa",
                             modifier = Modifier.weight(1.3f)
                         )
                     }
