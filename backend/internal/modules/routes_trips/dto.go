@@ -441,12 +441,14 @@ func (r CancelTripRequest) Validate() error {
 
 // CancelTripResponse es la respuesta de POST /trips/{id}/cancel.
 type CancelTripResponse struct {
-	ID                 string `json:"id"`
-	Codigo             string `json:"codigo"`
-	Estado             string `json:"estado"`
-	MotivoCancelacion  string `json:"motivo_cancelacion"`
-	CanceladoAt        string `json:"cancelado_at"`
-	ReservasCanceladas int    `json:"reservas_canceladas"`
+	ID                   string  `json:"id"`
+	Codigo               string  `json:"codigo"`
+	Estado               string  `json:"estado"`
+	MotivoCancelacion    string  `json:"motivo_cancelacion"`
+	CanceladoAt          string  `json:"cancelado_at"`
+	ReservasCanceladas   int     `json:"reservas_canceladas"`
+	ReembolsosProcesados int     `json:"reembolsos_procesados"`
+	MontoReembolsado     float64 `json:"monto_reembolsado"`
 }
 
 // AcceptRequestResponse es la respuesta de POST /requests/{id}/accept.

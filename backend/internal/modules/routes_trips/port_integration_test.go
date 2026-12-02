@@ -207,7 +207,7 @@ func TestCancelTripCancelaViajeYDelegaLasReservas(t *testing.T) {
 		{ReservaID: uuid.New(), PasajeroID: uuid.New(), PrecioTotal: 16.00, WasPaidDigital: true},
 	}}
 	svc := NewService(NewRepository(pool), Dependencies{
-		Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: true}, Booking: booking})
+		Routing: geo.NewMockRoutingProvider(), Wallet: &walletSpy{}, Booking: booking})
 
 	viaje := viajePublicado(t, svc, pool, conductorID)
 	viajeID := uuid.MustParse(viaje.ID)
@@ -263,7 +263,7 @@ func TestCancelTripRevierteTodoSiFallaElModuloDeReservas(t *testing.T) {
 
 	booking := &stubBooking{err: errors.New("search_bookings no disponible")}
 	svc := NewService(NewRepository(pool), Dependencies{
-		Routing: geo.NewMockRoutingProvider(), Wallet: stubWallet{suficiente: true}, Booking: booking})
+		Routing: geo.NewMockRoutingProvider(), Wallet: &walletSpy{}, Booking: booking})
 
 	viaje := viajePublicado(t, svc, pool, conductorID)
 	viajeID := uuid.MustParse(viaje.ID)

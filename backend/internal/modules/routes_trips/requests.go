@@ -3,6 +3,7 @@ package routestrips
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -149,6 +150,22 @@ func (s *Service) AcceptRequest(ctx context.Context, conductorID, solicitudID uu
 			"hold_expira_at": hold.HoldExpiraAt.Format(time.RFC3339),
 		})
 	}
+
+	// Push al pasajero, despues de confirmar: si falla, la reserva se mantiene.
+	s.notify(ctx, contracts.NotifyCmd{
+		UserID:   hold.PasajeroID,
+		Category: categoriaReserva,
+		Priority: prioridadAlta,
+		Title:    "Tu solicitud fue aceptada",
+		Message: fmt.Sprintf("Confirma tu asiento antes de %d segundos. Total: S/ %.2f.",
+			holdTTL, hold.PrecioTotal),
+		SendPush: true,
+		Data: map[string]any{
+			"reserva_id":     hold.ReservaID.String(),
+			"viaje_id":       hold.ViajeID.String(),
+			"hold_expira_at": hold.HoldExpiraAt.Format(time.RFC3339),
+		},
+	})
 
 	return &AcceptRequestResponse{
 		ReservaID:          hold.ReservaID.String(),

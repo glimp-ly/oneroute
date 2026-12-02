@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -36,25 +37,35 @@ const (
 	desvioDefaultFallback     = 1.50
 )
 
+// Valores del catalogo categoria_notificacion y de movimiento_billetera que
+// usa el modulo. 'reserva' cubre solicitudes, confirmaciones y cancelaciones.
+const (
+	categoriaReserva  = "reserva"
+	prioridadAlta     = "alta"
+	referenciaReserva = "reserva"
+)
+
 // Dependencies agrupa las dependencias opcionales del modulo, para que agregar
 // una nueva no cambie la firma del constructor.
 type Dependencies struct {
-	Routing geo.RoutingProvider
-	Wallet  contracts.WalletPort
-	Booking contracts.BookingPort
-	Hub     *realtime.Hub
-	Logger  *slog.Logger
+	Routing      geo.RoutingProvider
+	Wallet       contracts.WalletPort
+	Booking      contracts.BookingPort
+	Notification contracts.NotificationPort
+	Hub          *realtime.Hub
+	Logger       *slog.Logger
 }
 
 // Service contiene las reglas de negocio del Modulo 2.
 type Service struct {
-	routing geo.RoutingProvider
-	pool    *pgxpool.Pool
-	repo    *Repository
-	wallet  contracts.WalletPort
-	booking contracts.BookingPort
-	hub     *realtime.Hub
-	logger  *slog.Logger
+	routing  geo.RoutingProvider
+	pool     *pgxpool.Pool
+	repo     *Repository
+	wallet   contracts.WalletPort
+	booking  contracts.BookingPort
+	notifier contracts.NotificationPort
+	hub      *realtime.Hub
+	logger   *slog.Logger
 }
 
 // NewService construye el servicio del modulo. Las dependencias de Dependencies
@@ -71,13 +82,14 @@ func NewService(r *Repository, d Dependencies) *Service {
 	}
 
 	return &Service{
-		routing: d.Routing,
-		pool:    pool,
-		repo:    r,
-		wallet:  d.Wallet,
-		booking: d.Booking,
-		hub:     d.Hub,
-		logger:  logger,
+		routing:  d.Routing,
+		pool:     pool,
+		repo:     r,
+		wallet:   d.Wallet,
+		booking:  d.Booking,
+		notifier: d.Notification,
+		hub:      d.Hub,
+		logger:   logger,
 	}
 }
 
@@ -497,17 +509,30 @@ func (s *Service) ListPendingRequests(ctx context.Context, conductorID, viajeID 
 	return out, nil
 }
 
-// CancelTrip cancela el viaje completo del conductor y, dentro de la misma
-// transaccion, pide a search_bookings que cancele todas sus reservas activas
-// con reembolso. La tabla reserva no se toca desde aqui: es del modulo 3.
+// CancelTrip cancela el viaje completo del conductor en una sola transaccion:
+//
+//  1. marca el viaje como cancelado (tabla propia);
+//  2. pide a search_bookings que cancele las reservas activas (BookingPort);
+//  3. reembolsa el 100 % de lo pagado en digital (WalletPort), como exige
+//     03_MODULOS: "cancela viaje y llama a CancelReservationsByTrip +
+//     reembolso digital al 100 %".
+//
+// Si cualquier paso falla, se revierte todo: nunca queda un viaje cancelado con
+// reservas activas, ni una reserva pagada cancelada sin su reembolso.
 func (s *Service) CancelTrip(ctx context.Context, conductorID, viajeID uuid.UUID, req CancelTripRequest) (*CancelTripResponse, error) {
 	if s.pool == nil {
 		return nil, httpx.Internal(errors.New("routes_trips: pool de base de datos no configurado"))
 	}
+	// Sin el modulo de reservas no hay forma de cancelar las reservas del
+	// viaje: se falla antes de tocar la base en vez de cancelar a medias.
+	if s.booking == nil {
+		return nil, httpx.Internal(errors.New("routes_trips: BookingPort no configurado"))
+	}
 
 	var (
-		cancelado         *cancelTripRow
-		reservasAfectadas int
+		cancelado *cancelTripRow
+		afectadas []contracts.CancelledBookingInfo
+		resumen   refundSummary
 	)
 
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -522,14 +547,14 @@ func (s *Service) CancelTrip(ctx context.Context, conductorID, viajeID uuid.UUID
 		}
 
 		// Las reservas las cancela su dueno, search_bookings, por el puerto.
-		if s.booking != nil {
-			afectadas, err := s.booking.CancelReservationsByTrip(ctx, tx, viajeID, conductorID, req.Motivo)
-			if err != nil {
-				return err
-			}
-			reservasAfectadas = len(afectadas)
+		afectadas, err = s.booking.CancelReservationsByTrip(ctx, tx, viajeID, conductorID, req.Motivo)
+		if err != nil {
+			return err
 		}
-		return nil
+
+		// Reembolso dentro de la misma transaccion: si falla, se revierte todo.
+		resumen, err = s.refundDigitalPayments(ctx, tx, cancelado.Codigo, afectadas)
+		return err
 	})
 	if txErr != nil {
 		return nil, txErr
@@ -543,14 +568,91 @@ func (s *Service) CancelTrip(ctx context.Context, conductorID, viajeID uuid.UUID
 		})
 	}
 
+	// Los avisos van despues de confirmar: NotificationPort no recibe la
+	// transaccion y un push caido no debe deshacer una cancelacion ya aplicada.
+	for _, reserva := range afectadas {
+		s.notify(ctx, contracts.NotifyCmd{
+			UserID:   reserva.PasajeroID,
+			Category: categoriaReserva,
+			Priority: prioridadAlta,
+			Title:    "Tu viaje fue cancelado",
+			Message:  mensajeCancelacion(cancelado.Codigo, reserva),
+			SendPush: true,
+			Data: map[string]any{
+				"viaje_id":   cancelado.ID.String(),
+				"reserva_id": reserva.ReservaID.String(),
+				"motivo":     req.Motivo,
+			},
+		})
+	}
+
 	return &CancelTripResponse{
-		ID:                 cancelado.ID.String(),
-		Codigo:             cancelado.Codigo,
-		Estado:             cancelado.Estado,
-		MotivoCancelacion:  req.Motivo,
-		CanceladoAt:        cancelado.CanceladoAt.Format(time.RFC3339),
-		ReservasCanceladas: reservasAfectadas,
+		ID:                   cancelado.ID.String(),
+		Codigo:               cancelado.Codigo,
+		Estado:               cancelado.Estado,
+		MotivoCancelacion:    req.Motivo,
+		CanceladoAt:          cancelado.CanceladoAt.Format(time.RFC3339),
+		ReservasCanceladas:   len(afectadas),
+		ReembolsosProcesados: resumen.cantidad,
+		MontoReembolsado:     resumen.monto,
 	}, nil
+}
+
+// refundSummary resume los reembolsos aplicados en una cancelacion.
+type refundSummary struct {
+	cantidad int
+	monto    float64
+}
+
+// refundDigitalPayments reembolsa el 100 % de las reservas pagadas en digital.
+// Las pagadas en efectivo no tienen nada que devolver por la billetera.
+func (s *Service) refundDigitalPayments(ctx context.Context, tx pgx.Tx, codigoViaje string, reservas []contracts.CancelledBookingInfo) (refundSummary, error) {
+	var resumen refundSummary
+
+	for _, reserva := range reservas {
+		if !reserva.WasPaidDigital || reserva.PrecioTotal <= 0 {
+			continue
+		}
+		// Nunca se cancela una reserva pagada sin poder devolver el dinero.
+		if s.wallet == nil {
+			return refundSummary{}, httpx.Internal(errors.New("routes_trips: WalletPort no configurado para reembolsar"))
+		}
+
+		err := s.wallet.CreditPassengerRefund(ctx, tx,
+			reserva.PasajeroID, referenciaReserva, reserva.ReservaID,
+			reserva.PrecioTotal,
+			"Reembolso por cancelacion del viaje "+codigoViaje)
+		if err != nil {
+			return refundSummary{}, err
+		}
+
+		resumen.cantidad++
+		resumen.monto = round2(resumen.monto + reserva.PrecioTotal)
+	}
+	return resumen, nil
+}
+
+// mensajeCancelacion arma el texto del aviso segun si hubo reembolso.
+func mensajeCancelacion(codigoViaje string, reserva contracts.CancelledBookingInfo) string {
+	if reserva.WasPaidDigital && reserva.PrecioTotal > 0 {
+		return fmt.Sprintf("El conductor cancelo el viaje %s. Te devolvimos S/ %.2f a tu billetera.",
+			codigoViaje, reserva.PrecioTotal)
+	}
+	return fmt.Sprintf("El conductor cancelo el viaje %s. Busca otra salida disponible.", codigoViaje)
+}
+
+// notify envia un aviso sin propagar el error: la operacion principal ya se
+// confirmo y un fallo del proveedor de push no debe revertirla.
+func (s *Service) notify(ctx context.Context, cmd contracts.NotifyCmd) {
+	if s.notifier == nil {
+		return
+	}
+	if err := s.notifier.Notify(ctx, cmd); err != nil {
+		s.logger.WarnContext(ctx, "no se pudo enviar la notificacion",
+			"usuario_id", cmd.UserID.String(),
+			"categoria", cmd.Category,
+			"error", err.Error())
+	}
 }
 
 // explainMissingTrip distingue entre un viaje inexistente o ajeno (404) y uno
