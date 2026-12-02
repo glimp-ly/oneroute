@@ -111,7 +111,7 @@ fun IncomingRequestsDialog(
                 TextButton(onClick = {
                     val target = rejectTargetId!!
                     rejectTargetId = null
-                    if (routes != null) {
+                    if (state.isAuthenticated && routes != null) {
                         routes.rejectIncoming(target, rejectReason) { _, message ->
                             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
@@ -169,7 +169,7 @@ fun IncomingRequestsDialog(
                                         enabled = remainingSeconds > 0,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
-                                            if (routes != null) {
+                                            if (state.isAuthenticated && routes != null) {
                                                 routes.acceptIncoming(req.id) { _, message ->
                                                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                                                 }

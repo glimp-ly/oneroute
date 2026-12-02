@@ -36,6 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,13 +48,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.oneroute.BuildConfig
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
+import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.GoogleSignInHelper
+import com.oneroute.data.remote.auth.GoogleSignInResult
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.EcoContainer
@@ -63,6 +73,7 @@ import com.oneroute.core.theme.PrimaryContainer
 import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 private data class OnboardingSlide(val title: String, val body: String, val badgeTop: String, val badgeBottom: String)
 
@@ -88,8 +99,13 @@ private val slides = listOf(
 )
 
 @Composable
-fun OnboardingScreen(nav: AppNavigator) {
+fun OnboardingScreen(state: AppState, nav: AppNavigator) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val authController = LocalAuthController.current
     val pagerState = rememberPagerState(pageCount = { slides.size })
+    var googleLaunching by remember { mutableStateOf(false) }
+    val isBusy = state.authBusy || googleLaunching
 
     Column(
         modifier = Modifier
@@ -142,8 +158,44 @@ fun OnboardingScreen(nav: AppNavigator) {
         Spacer(Modifier.height(12.dp))
         TonalPillButton(
             text = "Iniciar sesión",
+            enabled = !isBusy,
             onClick = { nav.navigate(Route.Login) }
         )
+        Spacer(Modifier.height(12.dp))
+        GoogleAuthButton(
+            text = if (isBusy) "Conectando con Google..." else "Continuar con Google",
+            enabled = !isBusy,
+            onClick = {
+                if (authController == null) {
+                    nav.resetTo(Route.Home)
+                    return@GoogleAuthButton
+                }
+                authController.clearError()
+                scope.launch {
+                    googleLaunching = true
+                    val googleResult = GoogleSignInHelper.requestIdToken(
+                        context = context,
+                        webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+                    )
+                    googleLaunching = false
+                    when (googleResult) {
+                        is GoogleSignInResult.Success -> {
+                            authController.signInWithGoogle(
+                                idToken = googleResult.idToken
+                            ) {
+                                nav.resetTo(Route.Home)
+                            }
+                        }
+                        GoogleSignInResult.Cancelled -> Unit
+                        is GoogleSignInResult.Error -> authController.reportAuthError(googleResult.message)
+                    }
+                }
+            }
+        )
+        if (!state.authError.isNullOrBlank()) {
+            Spacer(Modifier.height(12.dp))
+            AuthErrorBanner(state.authError)
+        }
         Spacer(Modifier.height(12.dp))
         TextButton(onClick = { nav.resetTo(Route.Home) }) {
             Text("Explorar viajes como invitado", style = MaterialTheme.typography.labelLarge, color = TextSecondary)

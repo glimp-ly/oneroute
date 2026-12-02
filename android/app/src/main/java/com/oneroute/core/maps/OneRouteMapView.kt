@@ -48,15 +48,19 @@ private var osmdroidConfigured = false
 
 private fun configureOsmdroid(context: Context) {
     if (osmdroidConfigured) return
-    synchronized(CartoVoyagerTileSource) {
+    synchronized(OpenStreetMapTileSource) {
         if (osmdroidConfigured) return
         val appContext = context.applicationContext
         val cfg = Configuration.getInstance()
-        cfg.userAgentValue = appContext.packageName
+        cfg.userAgentValue = "${appContext.packageName}/1.0"
         val baseDir = File(appContext.cacheDir, "osmdroid")
         val tileDir = File(baseDir, "tiles")
         if (!tileDir.exists()) {
             tileDir.mkdirs()
+        }
+        val legacyCartoDir = File(tileDir, "CartoVoyager")
+        if (legacyCartoDir.exists()) {
+            legacyCartoDir.deleteRecursively()
         }
         cfg.osmdroidBasePath = baseDir
         cfg.osmdroidTileCache = tileDir
@@ -64,19 +68,14 @@ private fun configureOsmdroid(context: Context) {
     }
 }
 
-private object CartoVoyagerTileSource : XYTileSource(
-    "CartoVoyager",
+private object OpenStreetMapTileSource : XYTileSource(
+    "OpenStreetMap",
     0,
     19,
     256,
     ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
-    ),
-    "© OpenStreetMap contributors © CARTO"
+    arrayOf("https://tile.openstreetmap.org/"),
+    "© OpenStreetMap contributors"
 )
 
 private fun createCircleMarkerDrawable(
@@ -164,7 +163,7 @@ fun OneRouteMapView(
     val mapView = remember {
         configureOsmdroid(context)
         MapView(context).apply {
-            setTileSource(CartoVoyagerTileSource)
+            setTileSource(OpenStreetMapTileSource)
             isTilesScaledToDpi = true
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 4.0

@@ -32,6 +32,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,13 +47,14 @@ import androidx.compose.ui.unit.dp
 import com.oneroute.BuildConfig
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
-import com.oneroute.core.components.OutlinedPillButton
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.GoogleSignInHelper
+import com.oneroute.data.remote.auth.GoogleSignInResult
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.OutlineSoft
@@ -62,10 +65,12 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val authController = LocalAuthController.current
     var account by rememberSaveable {
         mutableStateOf(
@@ -79,8 +84,10 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
     }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var rememberMe by rememberSaveable { mutableStateOf(true) }
+    var googleLaunching by remember { mutableStateOf(false) }
 
-    val canSubmit = isValidAccountInput(account) && password.length >= 6 && !state.authBusy
+    val isBusy = state.authBusy || googleLaunching
+    val canSubmit = isValidAccountInput(account) && password.length >= 6 && !isBusy
 
     Scaffold(
         topBar = {
@@ -209,10 +216,35 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
                 }
             }
             item {
-                OutlinedPillButton(
-                    text = "Continuar con Google",
+                GoogleAuthButton(
+                    text = if (isBusy) "Conectando con Google..." else "Continuar con Google",
+                    enabled = !isBusy,
                     onClick = {
-                        Toast.makeText(context, "Inicio con Google disponible próximamente", Toast.LENGTH_SHORT).show()
+                        if (authController == null) {
+                            nav.resetTo(Route.Home)
+                            return@GoogleAuthButton
+                        }
+                        authController.clearError()
+                        scope.launch {
+                            googleLaunching = true
+                            val googleResult = GoogleSignInHelper.requestIdToken(
+                                context = context,
+                                webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+                            )
+                            googleLaunching = false
+                            when (googleResult) {
+                                is GoogleSignInResult.Success -> {
+                                    authController.signInWithGoogle(
+                                        idToken = googleResult.idToken,
+                                        rememberMe = rememberMe
+                                    ) {
+                                        nav.resetTo(Route.Home)
+                                    }
+                                }
+                                GoogleSignInResult.Cancelled -> Unit
+                                is GoogleSignInResult.Error -> authController.reportAuthError(googleResult.message)
+                            }
+                        }
                     }
                 )
             }

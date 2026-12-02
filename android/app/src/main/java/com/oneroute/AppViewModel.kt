@@ -17,6 +17,9 @@ import com.oneroute.data.remote.routes.RoutesRepository
 import com.oneroute.data.remote.bookings.BookingsApi
 import com.oneroute.data.remote.bookings.BookingsController
 import com.oneroute.data.remote.bookings.BookingsRepository
+import com.oneroute.data.remote.messaging.MessagingApi
+import com.oneroute.data.remote.messaging.MessagingController
+import com.oneroute.data.remote.messaging.MessagingRepository
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state = AppState()
@@ -35,8 +38,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     )
 
+    private val authApi = networkModule.createService<AuthApi>()
+
     val authRepository = AuthRepository(
-        api = networkModule.createService<AuthApi>(),
+        api = authApi,
         tokenStore = tokenStore,
         gson = networkModule.gson
     )
@@ -68,6 +73,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         state = state,
         repository = bookingsRepository,
         webSocketClient = networkModule.webSocketClient,
+        scope = viewModelScope
+    )
+
+    val messagingRepository = MessagingRepository(
+        api = networkModule.createService<MessagingApi>(),
+        gson = networkModule.gson
+    )
+
+    val messagingController = MessagingController(
+        state = state,
+        repository = messagingRepository,
         scope = viewModelScope
     )
 

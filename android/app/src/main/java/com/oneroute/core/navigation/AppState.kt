@@ -179,6 +179,9 @@ class AppState {
         scheduledTrips = emptyList()
         rideRequests = emptyList()
         historyTrips = emptyList()
+        conversations = emptyList()
+        notifications = emptyList()
+        receivedReportCases = emptyList()
         emergencyContacts = emptyList()
         remoteAttemptsByTrip = emptyMap()
     }
@@ -233,6 +236,53 @@ class AppState {
         if (historyTrips != null) {
             this.historyTrips = historyTrips
         }
+    }
+
+    fun replaceConversations(items: List<Conversation>) {
+        conversations = items
+    }
+
+    fun replaceConversationMessages(reservaId: String, messages: List<ChatMessage>) {
+        val hasExisting = conversations.any { it.id == reservaId }
+        val last = messages.lastOrNull()
+        conversations = if (hasExisting) {
+            conversations.map { conv ->
+                if (conv.id == reservaId) {
+                    conv.copy(
+                        messages = messages,
+                        preview = last?.text ?: conv.preview,
+                        time = last?.time ?: conv.time,
+                        unread = 0
+                    )
+                } else {
+                    conv
+                }
+            }
+        } else {
+            listOf(
+                Conversation(
+                    id = reservaId,
+                    name = "Chat de reserva",
+                    roleLabel = "Chat activo",
+                    rating = 5.0,
+                    preview = last?.text ?: "Conversacion",
+                    time = last?.time ?: "Ahora",
+                    unread = 0,
+                    routeLabel = "Reserva",
+                    active = true,
+                    finished = false,
+                    messages = messages
+                )
+            ) + conversations
+        }
+    }
+
+    fun replaceNotifications(items: List<NotificationItem>) {
+        notifications = items
+    }
+
+    fun replaceReceivedReportCases(items: List<ReceivedReportCase>) {
+        receivedReportCases = items
     }
 
     fun registerUser(name: String, email: String, phone: String) {

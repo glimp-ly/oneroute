@@ -37,13 +37,20 @@ data class LoginResponseDto(
     @SerializedName("access_token") val accessToken: String = "",
     @SerializedName("refresh_token") val refreshToken: String = "",
     @SerializedName("user") val user: UserSummaryDto? = null,
-    @SerializedName("roles") val roles: List<String> = emptyList()
+    @SerializedName("roles") val roles: List<String> = emptyList(),
+    @SerializedName("is_new_user") val isNewUser: Boolean = false
 )
 
 data class ConsentDto(
     @SerializedName("tipo") val tipo: String,
     @SerializedName("version_documento") val versionDocumento: String,
     @SerializedName("aceptado") val aceptado: Boolean
+)
+
+data class GoogleAuthRequestDto(
+    @SerializedName("id_token") val idToken: String,
+    @SerializedName("dispositivo") val dispositivo: DeviceDto? = null,
+    @SerializedName("consentimientos") val consentimientos: List<ConsentDto> = emptyList()
 )
 
 data class RegisterRequestDto(

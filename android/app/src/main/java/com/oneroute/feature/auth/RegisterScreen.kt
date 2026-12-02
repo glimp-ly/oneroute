@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,14 +34,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.oneroute.BuildConfig
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
@@ -51,8 +56,11 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.GoogleSignInHelper
+import com.oneroute.data.remote.auth.GoogleSignInResult
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
+import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
@@ -60,9 +68,12 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 @Composable
 fun RegisterScreen(state: AppState, nav: AppNavigator) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val authController = LocalAuthController.current
     var name by rememberSaveable { mutableStateOf("Sofía Morales Valdez") }
     var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.pe") }
@@ -71,10 +82,12 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var acceptTerms by rememberSaveable { mutableStateOf(true) }
     var acceptPromos by rememberSaveable { mutableStateOf(true) }
+    var googleLaunching by remember { mutableStateOf(false) }
 
+    val isBusy = state.authBusy || googleLaunching
     val emailOk = isValidEmail(email)
     val passwordOk = password.length >= 8 && password.any { it.isDigit() } && password.any { it.isLetter() }
-    val canCreate = name.trim().length >= 3 && emailOk && phone.count { it.isDigit() } >= 8 && passwordOk && acceptTerms && !state.authBusy
+    val canCreate = name.trim().length >= 3 && emailOk && phone.count { it.isDigit() } >= 8 && passwordOk && acceptTerms && !isBusy
 
     Scaffold(
         topBar = { AppTopBar("Registro de Usuario", showBrandLogo = true, onBack = { nav.back() }) },
@@ -103,9 +116,57 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
                 Text("Ingresa tus datos personales para comenzar a viajar y compartir gastos.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
             item {
+                GoogleAuthButton(
+                    text = if (isBusy) "Conectando con Google..." else "Crear cuenta con Google",
+                    enabled = !isBusy,
+                    onClick = {
+                        if (!acceptTerms) {
+                            authController?.reportAuthError("Debes aceptar los Términos y Condiciones y la Política de Privacidad.")
+                            return@GoogleAuthButton
+                        }
+                        if (authController == null) {
+                            nav.resetTo(Route.Home)
+                            return@GoogleAuthButton
+                        }
+                        authController.clearError()
+                        scope.launch {
+                            googleLaunching = true
+                            val googleResult = GoogleSignInHelper.requestIdToken(
+                                context = context,
+                                webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+                            )
+                            googleLaunching = false
+                            when (googleResult) {
+                                is GoogleSignInResult.Success -> {
+                                    authController.signInWithGoogle(
+                                        idToken = googleResult.idToken,
+                                        acceptedTerms = acceptTerms,
+                                        acceptedPromos = acceptPromos
+                                    ) {
+                                        nav.resetTo(Route.Home)
+                                    }
+                                }
+                                GoogleSignInResult.Cancelled -> Unit
+                                is GoogleSignInResult.Error -> authController.reportAuthError(googleResult.message)
+                            }
+                        }
+                    }
+                )
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    HorizontalDivider(Modifier.weight(1f), color = OutlineSoft)
+                    Text("  O regístrate con tu correo  ", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                    HorizontalDivider(Modifier.weight(1f), color = OutlineSoft)
+                }
+            }
+            item {
                 AppTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        authController?.clearError()
+                    },
                     label = "Nombre completo",
                     leadingIcon = Icons.Rounded.Person,
                     supportingText = "Tal como aparece en tu identificación oficial"
@@ -114,7 +175,10 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
             item {
                 AppTextField(
                     value = email,
-                    onValueChange = { email = it },
+                    onValueChange = {
+                        email = it
+                        authController?.clearError()
+                    },
                     label = "Correo electrónico",
                     leadingIcon = Icons.Rounded.Email,
                     keyboardType = KeyboardType.Email,
@@ -147,7 +211,10 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = {
+                            password = it
+                            authController?.clearError()
+                        },
                         label = "Contraseña",
                         leadingIcon = Icons.Rounded.Lock,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),

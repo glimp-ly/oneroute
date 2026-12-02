@@ -1,3 +1,4 @@
+import java.io.File
 import java.util.Properties
 
 plugins {
@@ -22,6 +23,23 @@ fun resolveBuildString(key: String, defaultValue: String): String {
 val apiBaseUrl = resolveBuildString("API_BASE_URL", "http://10.0.2.2:8080/api/v1/")
     .let { if (it.endsWith("/")) it else "$it/" }
 val wsUrl = resolveBuildString("WS_URL", "ws://10.0.2.2:8080/api/v1/ws")
+val googleWebClientId = resolveBuildString("GOOGLE_WEB_CLIENT_ID", "")
+
+val releaseSigningPropsFile = File(System.getProperty("user.home"), ".android/oneroute-release.properties")
+val releaseSigningProps = Properties().apply {
+    if (releaseSigningPropsFile.exists()) {
+        releaseSigningPropsFile.inputStream().use { load(it) }
+    }
+}
+val releaseStoreFilePath = releaseSigningProps.getProperty("storeFile")?.trim().orEmpty()
+val releaseStorePassword = releaseSigningProps.getProperty("storePassword")?.trim().orEmpty()
+val releaseKeyAlias = releaseSigningProps.getProperty("keyAlias")?.trim().orEmpty()
+val releaseKeyPassword = releaseSigningProps.getProperty("keyPassword")?.trim().orEmpty()
+val hasReleaseSigning = releaseStoreFilePath.isNotEmpty() &&
+    File(releaseStoreFilePath).exists() &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
 
 android {
     namespace = "com.oneroute"
@@ -39,10 +57,25 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "WS_URL", "\"$wsUrl\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = File(releaseStoreFilePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = false
             }
@@ -75,6 +108,9 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.osmdroid.android)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)

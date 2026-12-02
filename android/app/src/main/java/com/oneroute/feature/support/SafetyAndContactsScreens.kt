@@ -66,6 +66,7 @@ import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.messaging.LocalMessagingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerContainer
@@ -230,6 +231,12 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
 @Composable
 fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val messagingController = LocalMessagingController.current
+    LaunchedEffect(messagingController, state.isAuthenticated) {
+        if (messagingController != null && state.isAuthenticated) {
+            messagingController.syncReceivedReports()
+        }
+    }
     var tabIndex by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
 
     // Tab 0: Incidentes
@@ -261,7 +268,15 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
             confirmButton = {
                 TextButton(onClick = {
                     val id = defenseCaseId!!
-                    if (state.submitReportDefense(id, defenseText)) {
+                    if (messagingController != null) {
+                        messagingController.submitDefense(id, defenseText) { ok, msg ->
+                            if (ok) {
+                                defenseText = ""
+                                defenseCaseId = null
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    } else if (state.submitReportDefense(id, defenseText)) {
                         defenseText = ""
                         defenseCaseId = null
                         Toast.makeText(context, "Descargo registrado", Toast.LENGTH_SHORT).show()
@@ -314,7 +329,13 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                     PrimaryPillButton(
                                         text = "Registrar incidente",
                                         onClick = {
-                                            if (state.reportIncident(tripId ?: "st1", incidentCat, incidentDesc)) {
+                                            val targetTripId = tripId ?: state.scheduledTrips.firstOrNull()?.id ?: "st1"
+                                            if (messagingController != null) {
+                                                messagingController.reportIncident(targetTripId, incidentCat, incidentDesc) { ok, msg ->
+                                                    if (ok) incidentDesc = ""
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else if (state.reportIncident(targetTripId, incidentCat, incidentDesc)) {
                                                 incidentDesc = ""
                                                 Toast.makeText(context, "Incidente registrado correctamente", Toast.LENGTH_SHORT).show()
                                             } else {

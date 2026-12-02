@@ -184,6 +184,52 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun authenticateWithGoogle_sendsSnakeCasePayloadAndPersistsTokens() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "access_token": "google-jwt-access",
+                    "refresh_token": "google-opaque-refresh",
+                    "is_new_user": true,
+                    "roles": ["pasajero"],
+                    "user": {
+                      "id": "33333333-3333-3333-3333-333333333333",
+                      "nombres": "Camila",
+                      "apellidos": "Vargas",
+                      "correo": "camila@gmail.com",
+                      "telefono": "",
+                      "roles": ["pasajero"]
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.authenticateWithGoogle(
+            idToken = "  google-id-token-123  ",
+            acceptedTerms = true,
+            acceptedPromos = false,
+            rememberMe = true
+        )
+
+        assertTrue(result is ApiResult.Success)
+        val data = (result as ApiResult.Success).data
+        assertTrue(data.isNewUser)
+        assertEquals("google-jwt-access", tokenStore.getTokens()?.accessToken)
+        assertEquals("google-opaque-refresh", tokenStore.getTokens()?.refreshToken)
+
+        val req = server.takeRequest()
+        assertEquals("/api/v1/auth/google", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains(""""id_token":"google-id-token-123""""))
+        assertTrue(body.contains(""""consentimientos":"""))
+    }
+
+    @Test
     fun splitFullName_handlesSingleTwoAndMultipleWords() {
         assertEquals("Ana" to "Ana", splitFullName("Ana"))
         assertEquals("Ana" to "Perez", splitFullName("Ana Perez"))

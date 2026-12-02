@@ -90,19 +90,24 @@ import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.data.model.ChatMessage
 import com.oneroute.data.model.ChatMessageType
+import com.oneroute.data.remote.messaging.LocalMessagingController
 
 private val quickReplies = listOf("Ya estoy en el punto", "Llego en 2 min", "¿Color del auto?")
 
 @Composable
 fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val messagingController = LocalMessagingController.current
     val conversation = state.conversations.firstOrNull { it.id == conversationId }
     var draft by rememberSaveable { mutableStateOf("") }
     var tripExpanded by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(conversationId) {
+    LaunchedEffect(conversationId, messagingController, state.isAuthenticated) {
         state.markConversationRead(conversationId)
+        if (messagingController != null && state.isAuthenticated) {
+            messagingController.syncChatMessages(conversationId)
+        }
     }
 
     LaunchedEffect(conversation?.messages?.size) {
@@ -134,7 +139,15 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                         ) {
                             items(quickReplies) { reply ->
                                 Surface(
-                                    onClick = { state.sendRideMessage(conversationId, reply) },
+                                    onClick = {
+                                        if (messagingController != null && state.isAuthenticated) {
+                                            messagingController.sendChatMessage(conversationId, reply) { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            state.sendRideMessage(conversationId, reply)
+                                        }
+                                    },
                                     color = SoftContainer,
                                     shape = CircleShape
                                 ) {
@@ -173,8 +186,15 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                             Surface(
                                 onClick = {
                                     if (draft.isNotBlank()) {
-                                        state.sendRideMessage(conversationId, draft)
+                                        val msgText = draft
                                         draft = ""
+                                        if (messagingController != null && state.isAuthenticated) {
+                                            messagingController.sendChatMessage(conversationId, msgText) { err ->
+                                                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
+                                            state.sendRideMessage(conversationId, msgText)
+                                        }
                                     } else {
                                         Toast.makeText(context, "Mantén para grabar nota de voz", Toast.LENGTH_SHORT).show()
                                     }

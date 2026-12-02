@@ -22,6 +22,10 @@ class AuthSessionController(
         state.updateAuthError(null)
     }
 
+    fun reportAuthError(message: String) {
+        state.updateAuthError(message)
+    }
+
     suspend fun restoreSessionIfPresent(): Boolean {
         if (!repository.hasStoredSession()) {
             return false
@@ -84,6 +88,62 @@ class AuthSessionController(
                         driverRating = user?.calificacionConductor ?: 5.0,
                         totalTrips = totalTrips,
                         roles = data.roles.ifEmpty { user?.roles.orEmpty() }
+                    )
+                    if (data.accessToken.isNotBlank()) {
+                        webSocketClient.connect(data.accessToken)
+                    }
+                    user?.id?.takeIf { it.isNotBlank() }?.let { id ->
+                        webSocketClient.subscribe("user:$id")
+                    }
+                    refreshEmergencyContacts()
+                    state.updateAuthBusy(false)
+                    onSuccess()
+                }
+                is ApiResult.Failure -> {
+                    state.updateAuthBusy(false)
+                    state.updateAuthError(result.error.message)
+                }
+            }
+        }
+    }
+
+    fun signInWithGoogle(
+        idToken: String,
+        acceptedTerms: Boolean = true,
+        acceptedPromos: Boolean = false,
+        rememberMe: Boolean = true,
+        onSuccess: () -> Unit
+    ) {
+        if (state.authBusy) return
+        scope.launch {
+            state.updateAuthBusy(true)
+            state.updateAuthError(null)
+            when (
+                val result = repository.authenticateWithGoogle(
+                    idToken = idToken,
+                    acceptedTerms = acceptedTerms,
+                    acceptedPromos = acceptedPromos,
+                    rememberMe = rememberMe
+                )
+            ) {
+                is ApiResult.Success -> {
+                    val data = result.data
+                    val user = data.user
+                    val fullName = listOfNotNull(user?.nombres, user?.apellidos)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
+                    state.applyLoginSession(
+                        userId = user?.id.orEmpty(),
+                        fullName = fullName,
+                        email = user?.correo.orEmpty(),
+                        phone = user?.telefono.orEmpty(),
+                        identityVerified = user?.identidadVerificada ?: false,
+                        driverApproved = user?.driverApproved ?: false,
+                        passengerRating = user?.calificacionPasajero ?: 5.0,
+                        driverRating = user?.calificacionConductor ?: 5.0,
+                        totalTrips = totalTrips,
+                        roles = data.roles.ifEmpty { user?.roles.orEmpty().ifEmpty { listOf("pasajero") } }
                     )
                     if (data.accessToken.isNotBlank()) {
                         webSocketClient.connect(data.accessToken)

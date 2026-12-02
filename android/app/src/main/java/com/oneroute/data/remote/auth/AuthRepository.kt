@@ -78,6 +78,39 @@ class AuthRepository(
         }
     }
 
+    suspend fun authenticateWithGoogle(
+        idToken: String,
+        acceptedTerms: Boolean = true,
+        acceptedPromos: Boolean = false,
+        rememberMe: Boolean = true,
+        device: DeviceDto? = null
+    ): ApiResult<LoginResponseDto> {
+        val consents = buildList {
+            add(ConsentDto("terminos_condiciones", "1.0", acceptedTerms))
+            add(ConsentDto("politica_privacidad", "1.0", acceptedTerms))
+            add(ConsentDto("comunicaciones_comerciales", "1.0", acceptedPromos))
+        }
+        val result = safeApiCall(gson) {
+            api.loginWithGoogle(
+                GoogleAuthRequestDto(
+                    idToken = idToken.trim(),
+                    dispositivo = device,
+                    consentimientos = consents
+                )
+            )
+        }
+        if (result is ApiResult.Success) {
+            val data = result.data
+            if (data.accessToken.isNotBlank() && data.refreshToken.isNotBlank()) {
+                tokenStore.saveTokens(
+                    TokenPair(data.accessToken, data.refreshToken),
+                    persist = rememberMe
+                )
+            }
+        }
+        return result
+    }
+
     suspend fun restoreSession(): ApiResult<MeProfileDto> {
         if (!tokenStore.hasSession()) {
             return ApiResult.Failure(

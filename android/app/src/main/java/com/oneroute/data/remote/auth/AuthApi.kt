@@ -16,6 +16,9 @@ interface AuthApi {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): Response<ApiResponse<LoginResponseDto>>
 
+    @POST("auth/google")
+    suspend fun loginWithGoogle(@Body body: GoogleAuthRequestDto): Response<ApiResponse<LoginResponseDto>>
+
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): Response<ApiResponse<SessionTokensDto>>
 
