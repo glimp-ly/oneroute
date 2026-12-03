@@ -21,6 +21,7 @@ import (
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 )
 
 type dbQuerier interface {
@@ -30,14 +31,30 @@ type dbQuerier interface {
 
 // Port implements contracts.WalletPort and scheduler.CreditReleaser.
 type Port struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	payments providers.PaymentGateway
 }
 
 var _ contracts.WalletPort = (*Port)(nil)
 
-// NewPort returns a PostgreSQL-backed WalletPort implementation.
+// NewPort returns a PostgreSQL-backed WalletPort implementation using the mock payment gateway.
 func NewPort(pool *pgxpool.Pool) *Port {
-	return &Port{pool: pool}
+	return &Port{pool: pool, payments: providers.NewMockPaymentGateway("success")}
+}
+
+// NewPortWithGateway returns a WalletPort implementation backed by the given payment gateway.
+func NewPortWithGateway(pool *pgxpool.Pool, gateway providers.PaymentGateway) *Port {
+	port := NewPort(pool)
+	port.SetPaymentGateway(gateway)
+	return port
+}
+
+// SetPaymentGateway replaces the digital payment gateway used by settlement and tips.
+func (p *Port) SetPaymentGateway(gateway providers.PaymentGateway) {
+	if p == nil || gateway == nil {
+		return
+	}
+	p.payments = gateway
 }
 
 func (p *Port) querier(tx pgx.Tx) dbQuerier {
@@ -243,22 +260,6 @@ func (p *Port) ScheduleDelayedCredit(
 		VALUES ($1, $2, $3, $4, $5::numeric(12,2), 'billetera', 'pendiente', $6, $7)
 	`, pagoID, reservaID, modPtr, monedaID, fmt.Sprintf("%.2f", rounded), motivo, availableAt)
 	return db.MapPgError(err)
-}
-
-func (p *Port) SettleRidePayment(ctx context.Context, tx pgx.Tx, cmd contracts.SettlePaymentCmd) (*contracts.SettlePaymentResult, error) {
-	return nil, &httpx.AppError{
-		Status:  501,
-		Code:    "NOT_IMPLEMENTED",
-		Message: "Pasarela de pagos en desarrollo.",
-	}
-}
-
-func (p *Port) ProcessTipPayment(ctx context.Context, tx pgx.Tx, cmd contracts.TipCmd) (uuid.UUID, error) {
-	return uuid.Nil, &httpx.AppError{
-		Status:  501,
-		Code:    "NOT_IMPLEMENTED",
-		Message: "Pasarela de pagos en desarrollo.",
-	}
 }
 
 func parseConfigFloat(raw []byte, fallback float64) float64 {

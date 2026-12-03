@@ -99,7 +99,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 			// Module mount hooks (each module owns its routes.go and wires here with coordination):
 			walletPort := deps.Wallet
 			if walletPort == nil && deps.Pool != nil {
-				walletPort = paymentswallets.NewPort(deps.Pool)
+				walletPort = paymentswallets.NewPortWithGateway(deps.Pool, deps.PaymentGateway)
 			}
 			var authRepo *authidentity.Repository
 			if deps.AuthMiddleware != nil {
@@ -156,8 +156,23 @@ func NewRouter(deps AppDependencies) http.Handler {
 				routestrips.NewHandler(routesTripsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
 				searchbookings.NewHandler(searchBookingsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
+			if deps.Pool != nil && deps.AuthMiddleware != nil {
+				paymentsPort, _ := walletPort.(*paymentswallets.Port)
+				if paymentsPort == nil {
+					paymentsPort = paymentswallets.NewPortWithGateway(deps.Pool, deps.PaymentGateway)
+				}
+				paymentsSvc := paymentswallets.NewService(
+					paymentswallets.NewRepository(deps.Pool),
+					paymentswallets.Dependencies{
+						Port:         paymentsPort,
+						Gateway:      deps.PaymentGateway,
+						Notification: notificationPort,
+						Logger:       logger,
+					},
+				)
+				paymentswallets.NewHandler(paymentsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
+			}
 			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
-			// - payments_wallets: paymentsWalletsHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 		})
 	})
 
@@ -338,7 +353,7 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 		return nil, fmt.Errorf("init auth manager: %w", err)
 	}
 
-	walletPort := paymentswallets.NewPort(pool)
+	walletPort := paymentswallets.NewPortWithGateway(pool, selected.payment)
 
 	runner := scheduler.NewRunner(pool, scheduler.Options{
 		CreditReleaser:           walletPort,
