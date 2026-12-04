@@ -8,8 +8,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -244,16 +246,18 @@ func TestGoogleAuthIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	email := "google-" + uuid.NewString() + "@example.invalid"
+	localEmail := "local-" + uuid.NewString() + "@example.invalid"
 	wallet := &walletSpy{}
 	verifier := &stubGoogleVerifier{
 		identity: GoogleIdentity{
-			Subject:       "sub-" + uuid.NewString(),
-			Email:         email,
-			EmailVerified: true,
-			GivenName:     "Camila",
-			FamilyName:    "Rojas",
-			FullName:      "Camila Rojas",
-			Picture:       "https://lh3.googleusercontent.com/a/test-avatar",
+			Subject:            "sub-" + uuid.NewString(),
+			Email:              email,
+			EmailVerified:      true,
+			EmailAuthoritative: true,
+			GivenName:          "Camila",
+			FamilyName:         "Rojas",
+			FullName:           "Camila Rojas",
+			Picture:            "https://lh3.googleusercontent.com/a/test-avatar",
 		},
 	}
 	service := NewService(NewRepository(pool), mgr, Dependencies{
@@ -268,10 +272,10 @@ func TestGoogleAuthIntegration(t *testing.T) {
 		defer done()
 		if err := db.WithTx(c, pool, func(tx pgx.Tx) error {
 			for _, q := range []string{
-				"DELETE FROM consentimiento_usuario WHERE usuario_id=(SELECT id FROM usuario WHERE correo=$1)",
-				"DELETE FROM usuario WHERE correo=$1",
+				"DELETE FROM consentimiento_usuario WHERE usuario_id IN (SELECT id FROM usuario WHERE correo IN ($1,$2))",
+				"DELETE FROM usuario WHERE correo IN ($1,$2)",
 			} {
-				if _, err := tx.Exec(c, q, email); err != nil {
+				if _, err := tx.Exec(c, q, email, localEmail); err != nil {
 					return err
 				}
 			}
@@ -281,21 +285,38 @@ func TestGoogleAuthIntegration(t *testing.T) {
 		}
 	})
 
-	callGoogle := func(payload map[string]any) loginResponse {
+	issueChallenge := func() {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/auth/google/challenge", nil).WithContext(ctx))
+		var env struct {
+			Data googleChallengeResponse `json:"data"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &env) != nil || env.Data.Nonce == "" {
+			t.Fatalf("No se pudo emitir el reto Google: HTTP %d", w.Code)
+		}
+		verifier.identity.Nonce = env.Data.Nonce
+	}
+	googleRequest := func(payload map[string]any) *httptest.ResponseRecorder {
 		t.Helper()
 		raw, _ := json.Marshal(payload)
-		req := httptest.NewRequest("POST", "/auth/google", bytes.NewReader(raw)).WithContext(ctx)
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		if w.Code != 200 {
-			t.Fatalf("POST /auth/google: HTTP %d body=%s", w.Code, w.Body.String())
+		router.ServeHTTP(w, httptest.NewRequest("POST", "/auth/google", bytes.NewReader(raw)).WithContext(ctx))
+		return w
+	}
+	callGoogle := func(payload map[string]any) loginResponse {
+		t.Helper()
+		issueChallenge()
+		w := googleRequest(payload)
+		if w.Code != http.StatusOK {
+			t.Fatalf("POST /auth/google: HTTP %d", w.Code)
 		}
 		var env struct {
 			Success bool          `json:"success"`
 			Data    loginResponse `json:"data"`
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || !env.Success {
-			t.Fatalf("envelope invalido: %v body=%s", err, w.Body.String())
+			t.Fatal("respuesta de autenticación inválida")
 		}
 		return env.Data
 	}
@@ -308,7 +329,7 @@ func TestGoogleAuthIntegration(t *testing.T) {
 		},
 	})
 	if !first.IsNewUser || first.User == nil || first.User.Correo != email || first.AccessToken == "" || first.RefreshToken == "" {
-		t.Fatalf("primera autenticacion Google inesperada: %+v", first)
+		t.Fatal("primera autenticación Google inesperada")
 	}
 	if len(first.Roles) != 1 || first.Roles[0] != "pasajero" {
 		t.Fatalf("roles inesperados en primera autenticacion: %v", first.Roles)
@@ -319,13 +340,70 @@ func TestGoogleAuthIntegration(t *testing.T) {
 		t.Fatalf("correo_verificado debe ser true, err=%v val=%v", err, correoVerificado)
 	}
 
+	if replay := googleRequest(map[string]any{"id_token": "mock-id-token"}); replay.Code != http.StatusBadRequest {
+		t.Fatalf("se esperaba rechazar la reutilización del reto, HTTP %d", replay.Code)
+	}
+	originalSubject := verifier.identity.Subject
+	verifier.identity.Subject = "other-" + uuid.NewString()
+	issueChallenge()
+	if collision := googleRequest(map[string]any{"id_token": "mock-id-token"}); collision.Code != http.StatusConflict || !bytes.Contains(collision.Body.Bytes(), []byte("GOOGLE_LINK_REQUIRED")) {
+		t.Fatalf("se esperaba pedir vinculación explícita, HTTP %d", collision.Code)
+	}
+	verifier.identity.Subject = originalSubject
+	verifier.identity.Email = "changed-" + uuid.NewString() + "@example.invalid"
+
 	second := callGoogle(map[string]any{
 		"id_token": "mock-id-token",
 	})
 	if second.IsNewUser || second.User == nil || second.User.ID != first.User.ID {
-		t.Fatalf("segunda autenticacion Google debio reutilizar usuario: first=%+v second=%+v", first, second)
+		t.Fatal("la segunda autenticación Google debe reutilizar el usuario por sub")
 	}
 	if wallet.calls != 2 {
 		t.Fatalf("se esperaba EnsureUserWallets en ambos flujos, llamadas=%d", wallet.calls)
+	}
+
+	var localUser, localSession uuid.UUID
+	if err := db.WithTx(ctx, pool, func(tx pgx.Tx) error {
+		var err error
+		localUser, err = createPassenger(ctx, tx, registration{Nombres: "Cuenta", Apellidos: "Local", Correo: localEmail}, "hash-de-fixture")
+		if err != nil {
+			return err
+		}
+		localSession, err = createSession(ctx, tx, localUser, nil, uuid.NewString(), time.Now().Add(time.Hour))
+		return err
+	}); err != nil {
+		t.Fatal("No se pudo preparar la sesión local de prueba")
+	}
+	access, err := mgr.GenerateAccessToken(localUser, localSession, []string{"pasajero"}, false, false)
+	if err != nil {
+		t.Fatal("No se pudo generar la sesión local de prueba")
+	}
+	postAsLocalUser := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body)).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+access)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	verifier.identity.Subject = "link-" + uuid.NewString()
+	verifier.identity.Email = localEmail
+	issueChallenge()
+	if w := postAsLocalUser("/me/google", `{"id_token":"mock-id-token"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("un reto público no puede vincular una cuenta, HTTP %d", w.Code)
+	}
+	challenge := postAsLocalUser("/me/google/challenge", "")
+	var linkChallenge struct {
+		Data googleChallengeResponse `json:"data"`
+	}
+	if challenge.Code != http.StatusOK || json.Unmarshal(challenge.Body.Bytes(), &linkChallenge) != nil || linkChallenge.Data.Nonce == "" {
+		t.Fatalf("no se pudo emitir el reto de vinculación, HTTP %d", challenge.Code)
+	}
+	verifier.identity.Nonce = linkChallenge.Data.Nonce
+	if w := postAsLocalUser("/me/google", `{"id_token":"mock-id-token"}`); w.Code != http.StatusOK {
+		t.Fatalf("falló la vinculación desde la sesión local, HTTP %d", w.Code)
+	}
+	linked := callGoogle(map[string]any{"id_token": "mock-id-token"})
+	if linked.IsNewUser || linked.User == nil || linked.User.ID != localUser {
+		t.Fatal("Google debe abrir la cuenta local vinculada")
 	}
 }

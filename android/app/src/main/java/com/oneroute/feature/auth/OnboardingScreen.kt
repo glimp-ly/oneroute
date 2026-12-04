@@ -51,14 +51,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.oneroute.BuildConfig
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
-import com.oneroute.data.remote.auth.GoogleSignInHelper
 import com.oneroute.data.remote.auth.GoogleSignInResult
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
@@ -173,10 +171,7 @@ fun OnboardingScreen(state: AppState, nav: AppNavigator) {
                 authController.clearError()
                 scope.launch {
                     googleLaunching = true
-                    val googleResult = GoogleSignInHelper.requestIdToken(
-                        context = context,
-                        webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
-                    )
+                    val googleResult = authController.requestGoogleIdToken(context)
                     googleLaunching = false
                     when (googleResult) {
                         is GoogleSignInResult.Success -> {

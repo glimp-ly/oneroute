@@ -45,7 +45,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.oneroute.BuildConfig
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
@@ -56,7 +55,6 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
-import com.oneroute.data.remote.auth.GoogleSignInHelper
 import com.oneroute.data.remote.auth.GoogleSignInResult
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
@@ -131,10 +129,7 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
                         authController.clearError()
                         scope.launch {
                             googleLaunching = true
-                            val googleResult = GoogleSignInHelper.requestIdToken(
-                                context = context,
-                                webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
-                            )
+                            val googleResult = authController.requestGoogleIdToken(context)
                             googleLaunching = false
                             when (googleResult) {
                                 is GoogleSignInResult.Success -> {
