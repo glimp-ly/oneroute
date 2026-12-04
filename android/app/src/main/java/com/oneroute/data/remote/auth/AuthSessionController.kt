@@ -1,6 +1,8 @@
 package com.oneroute.data.remote.auth
 
+import android.content.Context
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.oneroute.BuildConfig
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.RealtimeWebSocketClient
@@ -107,9 +109,28 @@ class AuthSessionController(
         }
     }
 
+    suspend fun requestGoogleIdToken(context: Context, linking: Boolean = false): GoogleSignInResult {
+        if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isBlank()) {
+            return GoogleSignInResult.Error("Falta configurar el inicio de sesión con Google en la app.")
+        }
+        return when (val challenge = repository.googleChallenge(linking)) {
+            is ApiResult.Success -> GoogleSignInHelper.requestIdToken(context, BuildConfig.GOOGLE_WEB_CLIENT_ID, challenge.data.nonce)
+            is ApiResult.Failure -> GoogleSignInResult.Error(challenge.error.message)
+        }
+    }
+
+    suspend fun linkGoogle(context: Context): String? = when (val signIn = requestGoogleIdToken(context, linking = true)) {
+        is GoogleSignInResult.Success -> when (val result = repository.linkGoogle(signIn.idToken)) {
+            is ApiResult.Success -> "Cuenta de Google vinculada."
+            is ApiResult.Failure -> result.error.message
+        }
+        is GoogleSignInResult.Error -> signIn.message
+        GoogleSignInResult.Cancelled -> null
+    }
+
     fun signInWithGoogle(
         idToken: String,
-        acceptedTerms: Boolean = true,
+        acceptedTerms: Boolean = false,
         acceptedPromos: Boolean = false,
         rememberMe: Boolean = true,
         onSuccess: () -> Unit

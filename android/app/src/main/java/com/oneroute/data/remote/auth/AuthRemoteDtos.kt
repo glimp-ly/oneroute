@@ -47,6 +47,10 @@ data class ConsentDto(
     @SerializedName("aceptado") val aceptado: Boolean
 )
 
+data class GoogleChallengeDto(val nonce: String)
+
+data class GoogleLinkRequestDto(@SerializedName("id_token") val idToken: String)
+
 data class GoogleAuthRequestDto(
     @SerializedName("id_token") val idToken: String,
     @SerializedName("dispositivo") val dispositivo: DeviceDto? = null,

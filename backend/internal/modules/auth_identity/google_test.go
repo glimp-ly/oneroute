@@ -20,6 +20,28 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+func TestGoogleRegistrationRequiresCurrentDocumentConsents(t *testing.T) {
+	terms := consent{Tipo: "terminos_condiciones", Version: "1.0", Aceptado: true}
+	privacy := consent{Tipo: "politica_privacidad", Version: "1.0", Aceptado: true}
+	for _, tc := range []struct {
+		name  string
+		input []consent
+		ok    bool
+	}{
+		{"explicit acceptance", []consent{terms, privacy}, true},
+		{"missing one document", []consent{terms}, false},
+		{"no implied acceptance", nil, false},
+		{"duplicate acceptance", []consent{terms, privacy, terms}, false},
+		{"old version", []consent{terms, {Tipo: privacy.Tipo, Version: "0.9", Aceptado: true}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateGoogleRegistrationConsents(tc.input); (err == nil) != tc.ok {
+				t.Fatalf("consents validation: %v, want success=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
 func signTestGoogleJWT(t *testing.T, priv *rsa.PrivateKey, kid string, claims googleClaims) string {
 	t.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
@@ -76,6 +98,7 @@ func TestGoogleJWKSIDTokenVerifier(t *testing.T) {
 			},
 			Email:         "Sofia.Morales@Example.com",
 			EmailVerified: true,
+			Nonce:         "server-issued-nonce",
 			GivenName:     "Sofia",
 			FamilyName:    "Morales",
 			Name:          "Sofia Morales",
@@ -100,7 +123,7 @@ func TestGoogleJWKSIDTokenVerifier(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if id.Email != "sofia.morales@example.com" || id.GivenName != "Sofia" || id.FamilyName != "Morales" || id.Subject != "google-sub-123" {
+		if id.Email != "sofia.morales@example.com" || id.GivenName != "Sofia" || id.FamilyName != "Morales" || id.Subject != "google-sub-123" || id.Nonce != "server-issued-nonce" || id.EmailAuthoritative {
 			t.Fatalf("unexpected identity: %+v", id)
 		}
 	})
@@ -159,9 +182,9 @@ func TestGoogleJWKSIDTokenVerifier(t *testing.T) {
 
 func TestResolveGoogleNames(t *testing.T) {
 	cases := []struct {
-		name               string
-		given, family      string
-		full, email        string
+		name                string
+		given, family       string
+		full, email         string
 		wantFirst, wantLast string
 	}{
 		{"given and family", "Ana Maria", "Perez Diaz", "Ana Maria Perez Diaz", "ana@example.com", "Ana Maria", "Perez Diaz"},
@@ -185,6 +208,15 @@ func TestGoogleAuthEndpointValidation(t *testing.T) {
 	r.Route("/api/v1", func(api chi.Router) {
 		h.RegisterRoutes(api, auth.NewMiddleware(nil, nil))
 	})
+	for _, path := range []string{"/api/v1/me/google", "/api/v1/me/google/challenge"} {
+		t.Run(path+" requires a OneRoute session", func(t *testing.T) {
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest("POST", path, nil))
+			if w.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401, got %d", w.Code)
+			}
+		})
+	}
 
 	t.Run("empty id_token returns 400", func(t *testing.T) {
 		w := httptest.NewRecorder()
