@@ -20,6 +20,10 @@ import com.oneroute.data.remote.bookings.BookingsRepository
 import com.oneroute.data.remote.messaging.MessagingApi
 import com.oneroute.data.remote.messaging.MessagingController
 import com.oneroute.data.remote.messaging.MessagingRepository
+import com.oneroute.data.remote.tracking.RealtimeTrackingSocket
+import com.oneroute.data.remote.tracking.TrackingApi
+import com.oneroute.data.remote.tracking.TrackingController
+import com.oneroute.data.remote.tracking.TrackingRepository
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state = AppState()
@@ -84,6 +88,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val messagingController = MessagingController(
         state = state,
         repository = messagingRepository,
+        scope = viewModelScope
+    )
+
+    // Modulo 4 (active_trip_gps)
+    val trackingRepository = TrackingRepository(
+        api = networkModule.createService<TrackingApi>(),
+        gson = networkModule.gson
+    )
+
+    val trackingController = TrackingController(
+        state = state,
+        repository = trackingRepository,
+        webSocketClient = RealtimeTrackingSocket(networkModule.webSocketClient),
         scope = viewModelScope
     )
 

@@ -19,6 +19,10 @@ type TripPort interface {
 	AddOperationalStop(ctx context.Context, tx pgx.Tx, stop AddStopCmd) (uuid.UUID, error)
 	// CancelAllTripBookingsTrigger triggers cancellation of all active reservations associated with a cancelled trip.
 	CancelAllTripBookingsTrigger(ctx context.Context, tx pgx.Tx, viajeID, actorID uuid.UUID, reason string) error
+	// TransitionTripState changes the trip state for its owning driver, enforcing the allowed origin states inside tx.
+	TransitionTripState(ctx context.Context, tx pgx.Tx, viajeID, driverID uuid.UUID, allowedFrom []string, toState string) error
+	// UpdateGPSProgress persists the last known position, route fraction, and GPS reliability flag of a trip inside tx.
+	UpdateGPSProgress(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID, ubicacionEWKT string, fraccionAvance float64, gpsConfiable bool) error
 }
 
 // TripSnapshot provides a read-only projection of a trip needed by search_bookings and active_trip_gps.
@@ -68,6 +72,8 @@ type BookingPort interface {
 	MarkReservationBoarded(ctx context.Context, tx pgx.Tx, reservaID, driverID uuid.UUID) error
 	// MarkReservationCompleted transitions an active reservation to completada upon trip or segment completion.
 	MarkReservationCompleted(ctx context.Context, tx pgx.Tx, reservaID uuid.UUID) error
+	// CancelReservation cancels a single reservation for its passenger or the trip driver and logs the event.
+	CancelReservation(ctx context.Context, tx pgx.Tx, reservaID, actorID uuid.UUID, reason string) error
 }
 
 // AcceptRequestCmd carries the trip-validated parameters needed by search_bookings

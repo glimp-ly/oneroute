@@ -20,6 +20,8 @@ import com.oneroute.data.remote.messaging.LocalMessagingController
 import com.oneroute.data.remote.messaging.MessagingController
 import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.routes.RoutesController
+import com.oneroute.data.remote.tracking.LocalTrackingController
+import com.oneroute.data.remote.tracking.TrackingController
 import kotlinx.coroutines.launch
 import com.oneroute.feature.auth.ForgotPasswordScreen
 import com.oneroute.feature.auth.LoginScreen
@@ -65,7 +67,8 @@ fun AppNavHost(
     authController: AuthSessionController? = null,
     bookingsController: BookingsController? = null,
     routesController: RoutesController? = null,
-    messagingController: MessagingController? = null
+    messagingController: MessagingController? = null,
+    trackingController: TrackingController? = null
 ) {
     val route = nav.current
     val isAuth = route.isAuthRoute()
@@ -100,7 +103,8 @@ fun AppNavHost(
             LocalAuthController provides authController,
             LocalBookingsController provides bookingsController,
             LocalRoutesController provides routesController,
-            LocalMessagingController provides messagingController
+            LocalMessagingController provides messagingController,
+            LocalTrackingController provides trackingController
         ) {
             if (variant == null) {
                 screen()

@@ -421,3 +421,54 @@ func (a *BookingAdapter) MarkReservationCompleted(
 		return nil
 	})
 }
+
+// CancelReservation cancela una sola reserva. El modulo 4 calcula el reembolso
+// y registra reserva_cancelacion; search_bookings, dueno de reserva, aplica el
+// cambio de estado y el evento de auditoria dentro de la misma transaccion.
+func (a *BookingAdapter) CancelReservation(
+	ctx context.Context,
+	tx pgx.Tx,
+	reservaID, actorID uuid.UUID,
+	reason string,
+) error {
+	if a.svc == nil {
+		return httpx.Internal(errors.New("search_bookings: service no configurado"))
+	}
+
+	return db.WithExistingOrNewTx(ctx, tx, a.svc.pool, func(workTx pgx.Tx) error {
+		res, err := a.svc.repo.LockReservaByID(ctx, workTx, reservaID)
+		if err != nil {
+			return err
+		}
+		if res.PasajeroID != actorID {
+			var conductorID uuid.UUID
+			if err := workTx.QueryRow(ctx, `SELECT conductor_id FROM viaje WHERE id = $1`, res.ViajeID).Scan(&conductorID); err != nil {
+				return db.MapPgError(err)
+			}
+			if conductorID != actorID {
+				return httpx.Forbidden("Solo el pasajero o el conductor de la reserva pueden cancelarla.")
+			}
+		}
+		if res.Estado != "confirmada" && res.Estado != "en_curso" {
+			return httpx.Conflict("INVALID_RESERVATION_STATE", "La reserva no puede cancelarse en su estado actual.")
+		}
+
+		cleanReason := strings.TrimSpace(reason)
+		if cleanReason == "" {
+			cleanReason = "Cancelacion individual de reserva"
+		}
+		if err := a.svc.repo.UpdateReservaEstado(ctx, workTx, res.ID, "cancelada"); err != nil {
+			return err
+		}
+		if err := a.svc.repo.InsertReservaEvento(
+			ctx, workTx, res.ID, &actorID,
+			"cancelada_individual", res.Estado, "cancelada", cleanReason, nil,
+		); err != nil {
+			return err
+		}
+		if a.svc.notifier != nil {
+			return a.svc.notifier.CloseReservationChat(ctx, workTx, res.ID)
+		}
+		return nil
+	})
+}

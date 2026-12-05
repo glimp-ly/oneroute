@@ -187,7 +187,7 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
                             trip = trip,
                             onReceipt = { Toast.makeText(context, "Descargando recibo...", Toast.LENGTH_SHORT).show() },
                             onRebook = { nav.selectTab(MainTab.BUSCAR) },
-                            onRate = { nav.navigate(Route.RateUser(trip.id, trip.counterpart, trip.counterpartInfo)) },
+                            onRate = { nav.navigate(Route.RateUser(trip.reservationId.ifBlank { trip.id }, trip.counterpart, trip.counterpartInfo)) },
                             onRefund = { refundDialogText = trip.refundNote },
                             onRepublish = { nav.navigate(Route.CreateTrip) }
                         )

@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,7 @@ import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -97,6 +99,13 @@ private val activePassengers = listOf(
 @Composable
 fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val trackingController = LocalTrackingController.current
+
+    DisposableEffect(tripId, trackingController) {
+        if (state.isAuthenticated) trackingController?.subscribeTrip(tripId)
+        onDispose { trackingController?.unsubscribeTrip(tripId) }
+    }
+
     val trip = state.scheduledTrip(tripId) ?: state.scheduledTrips.firstOrNull()
     val origin = trip?.origin ?: "Miraflores"
     val originDetail = trip?.originDetail ?: "Parque Kennedy"
@@ -377,8 +386,15 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 val targetId = trip?.id ?: tripId
-                                state.completeActiveTrip(targetId)
-                                nav.navigate(Route.TripSummary(targetId))
+                                if (state.isAuthenticated && trackingController != null) {
+                                    trackingController.completeTrip(
+                                        tripId = targetId,
+                                        onSuccess = { nav.navigate(Route.TripSummary(targetId)) }
+                                    )
+                                } else {
+                                    state.completeActiveTrip(targetId)
+                                    nav.navigate(Route.TripSummary(targetId))
+                                }
                             }
                         )
                         DangerPillButton(

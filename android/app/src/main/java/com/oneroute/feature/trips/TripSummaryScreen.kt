@@ -75,6 +75,9 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val historyItem = state.historyTrips.firstOrNull { it.id == "ht-done-$tripId" || it.id == tripId }
     val scheduledItem = state.scheduledTrip(tripId)
+    val reservationId = historyItem?.reservationId?.ifBlank { null }
+        ?: scheduledItem?.reservationId?.ifBlank { null }
+        ?: tripId
     val driver = scheduledItem?.driver ?: MockRepository.carlos
     val origin = historyItem?.origin ?: scheduledItem?.origin ?: "Miraflores"
     val destination = historyItem?.destination ?: scheduledItem?.destination ?: "San Isidro"
@@ -222,7 +225,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     PrimaryPillButton(
                         text = "Calificar a ${driver.name}",
                         icon = Icons.Rounded.Star,
-                        onClick = { nav.navigate(Route.RateUser(tripId, driver.name, "$vehicleLabel • ${driver.plate}")) }
+                        onClick = { nav.navigate(Route.RateUser(reservationId, driver.name, "$vehicleLabel • ${driver.plate}")) }
                     )
                     TonalPillButton(
                         text = "Reportar usuario / incidente",

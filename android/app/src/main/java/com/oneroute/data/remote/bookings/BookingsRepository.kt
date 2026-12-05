@@ -206,6 +206,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
             val duration = (r.distanciaReservadaKm * 3.0).roundToInt().coerceAtLeast(15)
             ScheduledTrip(
                 id = r.id,
+                reservationId = r.id,
                 role = TripRole.PASSENGER,
                 dateTag = timeInfo.dateTag,
                 seatInfo = if (r.asientosReservados == 1) "1 asiento" else "${r.asientosReservados} asientos",
@@ -307,6 +308,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
             }
             HistoryTrip(
                 id = r.id,
+                reservationId = r.id,
                 month = monthLabel,
                 dateLabel = dateLabel,
                 status = if (stateKey == "completada") HistoryStatus.COMPLETED else HistoryStatus.CANCELLED,

@@ -59,6 +59,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
@@ -87,6 +88,7 @@ private val tipOptions = listOf("No", "+S/ 5", "+S/ 10", "+S/ 20", "Otro")
 @Composable
 fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val trackingController = LocalTrackingController.current
     val firstName = route.targetName.substringBefore(' ')
     var stars by rememberSaveable { mutableIntStateOf(5) }
     val selectedTags = remember { mutableStateListOf("Conducción segura", "Muy puntual", "Auto limpio y cómodo") }
@@ -245,9 +247,25 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
                         text = buttonText,
                         icon = Icons.AutoMirrored.Rounded.Send,
                         onClick = {
-                            state.submitRating(route.tripId, stars, selectedTags.toSet(), tipAmount, comment, anonymous)
-                            Toast.makeText(context, "¡Muchas gracias por tu calificación!", Toast.LENGTH_LONG).show()
-                            nav.resetTo(Route.Home)
+                            if (state.isAuthenticated && trackingController != null) {
+                                trackingController.rateReservation(
+                                    reservationId = route.tripId,
+                                    stars = stars,
+                                    tags = selectedTags.toList(),
+                                    comment = comment,
+                                    anonymous = anonymous,
+                                    tipAmount = tipAmount,
+                                    onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+                                    onSuccess = {
+                                        Toast.makeText(context, "¡Muchas gracias por tu calificación!", Toast.LENGTH_LONG).show()
+                                        nav.resetTo(Route.Home)
+                                    }
+                                )
+                            } else {
+                                state.submitRating(route.tripId, stars, selectedTags.toSet(), tipAmount, comment, anonymous)
+                                Toast.makeText(context, "¡Muchas gracias por tu calificación!", Toast.LENGTH_LONG).show()
+                                nav.resetTo(Route.Home)
+                            }
                         }
                     )
                     TextButton(onClick = { nav.back() }) {

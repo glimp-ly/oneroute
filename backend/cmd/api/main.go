@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	activetripgps "github.com/glimp-ly/oneroute/backend/internal/modules/active_trip_gps"
 	authidentity "github.com/glimp-ly/oneroute/backend/internal/modules/auth_identity"
 	messagingsafetysupport "github.com/glimp-ly/oneroute/backend/internal/modules/messaging_safety_support"
 	paymentswallets "github.com/glimp-ly/oneroute/backend/internal/modules/payments_wallets"
@@ -84,12 +85,18 @@ func NewRouter(deps AppDependencies) http.Handler {
 	r.With(httpx.Timeout(defaultRESTTimeout)).Get("/healthz", healthHandler(deps, timezone))
 
 	r.Route("/api/v1", func(api chi.Router) {
+		// The GPS WebSocket handler is assigned once the active_trip_gps service is built below.
+		var gpsHandler realtime.ClientMessageHandler
 		if deps.Hub != nil && deps.AuthMiddleware != nil {
 			// WebSocket connections are long-lived, so they intentionally omit httpx.Timeout.
 			api.Get("/ws", deps.Hub.ServeWS(
 				deps.AuthMiddleware.AuthenticateToken,
 				defaultRoomAuthorizer(deps.Pool),
-				nil,
+				func(ctx context.Context, userID uuid.UUID, msg realtime.ClientMessage) {
+					if gpsHandler != nil {
+						gpsHandler(ctx, userID, msg)
+					}
+				},
 			))
 		}
 
@@ -101,9 +108,11 @@ func NewRouter(deps AppDependencies) http.Handler {
 			if walletPort == nil && deps.Pool != nil {
 				walletPort = paymentswallets.NewPortWithGateway(deps.Pool, deps.PaymentGateway)
 			}
+			var identityPort contracts.IdentityPort
 			var authRepo *authidentity.Repository
 			if deps.AuthMiddleware != nil {
 				authRepo = authidentity.NewRepository(deps.Pool)
+				identityPort = authRepo
 				store, _ := deps.Storage.(storage.PresignedStorage)
 				var googleClientIDs []string
 				if deps.Config != nil {
@@ -155,6 +164,31 @@ func NewRouter(deps AppDependencies) http.Handler {
 
 				routestrips.NewHandler(routesTripsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
 				searchbookings.NewHandler(searchBookingsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
+
+				// Modulo 4: active_trip_gps consumes the ports owned by other modules.
+				if deps.Pool != nil {
+					// Only the public cloud URL is used: APP_BASE_URL defaults to localhost,
+					// which would produce unusable links on physical phones.
+					trackingBaseURL := ""
+					if deps.Config != nil {
+						trackingBaseURL = deps.Config.App.CloudPublicAPIURL
+					}
+					trackingSvc := activetripgps.NewService(
+						activetripgps.NewRepository(deps.Pool),
+						activetripgps.Dependencies{
+							Booking:       searchBookingsSvc.Port(),
+							Wallet:        walletPort,
+							Notification:  notificationPort,
+							Identity:      identityPort,
+							Trip:          routesTripsSvc.Port(),
+							Hub:           deps.Hub,
+							Logger:        logger,
+							PublicBaseURL: trackingBaseURL,
+						},
+					)
+					gpsHandler = trackingSvc.HandleWSMessage
+					activetripgps.NewHandler(trackingSvc).RegisterRoutes(rest, deps.AuthMiddleware)
+				}
 			}
 			if deps.Pool != nil && deps.AuthMiddleware != nil {
 				paymentsPort, _ := walletPort.(*paymentswallets.Port)
@@ -172,7 +206,6 @@ func NewRouter(deps AppDependencies) http.Handler {
 				)
 				paymentswallets.NewHandler(paymentsSvc).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
-			// - active_trip_gps: activeTripGPSHandler.RegisterRoutes(rest, deps.AuthMiddleware)
 		})
 	})
 
