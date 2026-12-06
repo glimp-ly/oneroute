@@ -28,7 +28,8 @@ class AuthInterceptor(
             .header("Accept", "application/json")
 
         val path = original.url.encodedPath
-        if (!isPublicCredentialPath(path) && original.header("Authorization") == null) {
+        val skipAuth = original.header("No-Auth") != null
+        if (!isPublicCredentialPath(path) && !skipAuth && original.header("Authorization") == null) {
             tokenStore.getTokens()?.accessToken?.takeIf { it.isNotBlank() }?.let { token ->
                 builder.header("Authorization", "Bearer $token")
             }
@@ -62,7 +63,7 @@ class TokenAuthenticator(
             return null
         }
         val path = response.request.url.encodedPath
-        if (isPublicCredentialPath(path)) {
+        if (isPublicCredentialPath(path) || response.request.header("No-Auth") != null) {
             return null
         }
 

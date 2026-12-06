@@ -56,6 +56,7 @@ import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerContainer
@@ -81,6 +82,7 @@ private val cancelReasons = listOf(
 @Composable
 fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val trackingController = LocalTrackingController.current
     val trip = state.scheduledTrip(tripId) ?: state.scheduledTrips.firstOrNull()
     val driverName = trip?.driver?.name ?: "Carlos Mendoza"
     val price = trip?.price ?: 65
@@ -99,9 +101,22 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
             confirmButton = {
                 TextButton(onClick = {
                     showConfirm = false
-                    state.cancelScheduledTrip(trip?.id ?: tripId, cancelReasons[reasonIndex])
-                    Toast.makeText(context, "Viaje cancelado. Reembolso acreditado.", Toast.LENGTH_LONG).show()
-                    nav.selectTab(MainTab.MIS_VIAJES)
+                    val reservationId = trip?.reservationId?.takeIf { it.isNotBlank() } ?: trip?.id ?: tripId
+                    if (state.isAuthenticated && trackingController != null) {
+                        trackingController.cancelReservation(
+                            reservationId = reservationId,
+                            reason = cancelReasons[reasonIndex],
+                            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+                            onSuccess = {
+                                Toast.makeText(context, "Viaje cancelado. Reembolso acreditado.", Toast.LENGTH_LONG).show()
+                                nav.selectTab(MainTab.MIS_VIAJES)
+                            }
+                        )
+                    } else {
+                        state.cancelScheduledTrip(reservationId, cancelReasons[reasonIndex])
+                        Toast.makeText(context, "Viaje cancelado. Reembolso acreditado.", Toast.LENGTH_LONG).show()
+                        nav.selectTab(MainTab.MIS_VIAJES)
+                    }
                 }) { Text("Sí, cancelar", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Volver") } }

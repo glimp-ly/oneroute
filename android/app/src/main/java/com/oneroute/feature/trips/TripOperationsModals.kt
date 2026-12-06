@@ -49,6 +49,7 @@ import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.theme.DangerContainer
 import com.oneroute.core.theme.DangerRed
@@ -67,6 +68,7 @@ import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.bookings.LocalBookingsController
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import kotlinx.coroutines.delay
 
 @Composable
@@ -408,6 +410,7 @@ fun EarlyFinishDialog(
     onFinished: () -> Unit
 ) {
     val context = LocalContext.current
+    val trackingController = LocalTrackingController.current
     var dropoffPoint by remember { mutableStateOf("Av. Javier Prado Este cdra. 24 (GPS actual)") }
     val recalculated = (trip.price * 0.7).toInt().coerceAtLeast(5)
     val refund = (trip.price - recalculated).coerceAtLeast(0)
@@ -435,9 +438,25 @@ fun EarlyFinishDialog(
                 text = "Confirmar descenso",
                 icon = Icons.Rounded.CheckCircle,
                 onClick = {
-                    state.finishTripEarly(trip.id, dropoffPoint, recalculated)
-                    Toast.makeText(context, "Recorrido finalizado anticipadamente", Toast.LENGTH_LONG).show()
-                    onFinished()
+                    if (state.isAuthenticated && trackingController != null) {
+                        val point = LimaCoordinates.resolve(dropoffPoint, LimaCoordinates.defaultDestination)
+                        val reservationId = trip.reservationId.ifBlank { trip.id }
+                        trackingController.earlyFinish(
+                            reservationId = reservationId,
+                            lat = point.lat,
+                            lng = point.lng,
+                            description = dropoffPoint,
+                            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+                            onSuccess = {
+                                Toast.makeText(context, "Recorrido finalizado anticipadamente", Toast.LENGTH_LONG).show()
+                                onFinished()
+                            }
+                        )
+                    } else {
+                        state.finishTripEarly(trip.id, dropoffPoint, recalculated)
+                        Toast.makeText(context, "Recorrido finalizado anticipadamente", Toast.LENGTH_LONG).show()
+                        onFinished()
+                    }
                 }
             )
         },
@@ -453,11 +472,18 @@ fun NoShowWaitDialog(
     onDeclared: () -> Unit
 ) {
     val context = LocalContext.current
+    val trackingController = LocalTrackingController.current
     var totalSeconds by remember(trip.id) { mutableIntStateOf(5 * 60 + trip.waitExtendedMinutes * 60) }
     var observations by remember { mutableStateOf("") }
 
+    val reservationId = trip.reservationId.ifBlank { trip.id }
+
     LaunchedEffect(trip.id, trip.waitExtendedMinutes) {
-        state.markDriverArrived(trip.id)
+        if (state.isAuthenticated && trackingController != null) {
+            trackingController.markArrived(reservationId)
+        } else {
+            state.markDriverArrived(trip.id)
+        }
         while (totalSeconds > 0) {
             delay(1000L)
             totalSeconds--
@@ -484,7 +510,11 @@ fun NoShowWaitDialog(
                         text = "+3 min espera",
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            state.extendNoShowWait(trip.id, 3)
+                            if (state.isAuthenticated && trackingController != null) {
+                                trackingController.extendWait(reservationId, 3)
+                            } else {
+                                state.extendNoShowWait(trip.id, 3)
+                            }
                             totalSeconds += 180
                         }
                     )
@@ -503,9 +533,21 @@ fun NoShowWaitDialog(
                 text = "Declarar No-Show",
                 enabled = totalSeconds == 0,
                 onClick = {
-                    state.declareNoShow(trip.id, observations)
-                    Toast.makeText(context, "No-show registrado y capacidad liberada", Toast.LENGTH_LONG).show()
-                    onDeclared()
+                    if (state.isAuthenticated && trackingController != null) {
+                        trackingController.declareNoShow(
+                            reservationId = reservationId,
+                            observations = observations,
+                            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+                            onSuccess = {
+                                Toast.makeText(context, "No-show registrado y capacidad liberada", Toast.LENGTH_LONG).show()
+                                onDeclared()
+                            }
+                        )
+                    } else {
+                        state.declareNoShow(trip.id, observations)
+                        Toast.makeText(context, "No-show registrado y capacidad liberada", Toast.LENGTH_LONG).show()
+                        onDeclared()
+                    }
                 }
             )
         },
@@ -521,8 +563,19 @@ fun TrackingLinkDialog(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val trackingController = LocalTrackingController.current
     var shareUrl by remember(trip.id, trip.trackingShareUrl) {
         mutableStateOf(trip.trackingShareUrl ?: state.generateTrackingLink(trip.id))
+    }
+
+    LaunchedEffect(trip.id, state.isAuthenticated, trackingController) {
+        if (trackingController != null && state.isAuthenticated) {
+            // La URL local ya mostrada se sustituye por la del backend cuando llega.
+            trackingController.createTrackingLink(
+                tripId = trip.id,
+                onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+            )
+        }
     }
 
     AlertDialog(
@@ -552,7 +605,15 @@ fun TrackingLinkDialog(
                         icon = Icons.Rounded.LinkOff,
                         modifier = Modifier.weight(0.8f),
                         onClick = {
-                            state.revokeTrackingLink(trip.id)
+                            val linkId = if (state.isAuthenticated) trackingController?.linkIdForTrip(trip.id) else null
+                            if (trackingController != null && linkId != null) {
+                                trackingController.revokeTrackingLink(
+                                    linkId = linkId,
+                                    onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
+                                )
+                            } else {
+                                state.revokeTrackingLink(trip.id)
+                            }
                             Toast.makeText(context, "Enlace revocado", Toast.LENGTH_SHORT).show()
                             onDismiss()
                         }

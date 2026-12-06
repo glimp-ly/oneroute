@@ -86,6 +86,11 @@ class AppState {
 
     private var remoteAttemptsByTrip by mutableStateOf<Map<String, Int>>(emptyMap())
 
+    // Modulo 4 (active_trip_gps): estado remoto reflejado por REST y WebSocket.
+    private var remoteGpsByTrip by mutableStateOf<Map<String, RemoteGpsSnapshot>>(emptyMap())
+    private var remoteTripStatusByTrip by mutableStateOf<Map<String, String>>(emptyMap())
+    private var remoteBoardedTrips by mutableStateOf<Set<String>>(emptySet())
+
     private var publishedCounter = 0
     private var generatedId = 0
 
@@ -184,6 +189,9 @@ class AppState {
         receivedReportCases = emptyList()
         emergencyContacts = emptyList()
         remoteAttemptsByTrip = emptyMap()
+        remoteGpsByTrip = emptyMap()
+        remoteTripStatusByTrip = emptyMap()
+        remoteBoardedTrips = emptySet()
     }
 
     fun updateBookingsBusy(busy: Boolean) {
@@ -594,6 +602,7 @@ class AppState {
         historyTrips = listOf(
             HistoryTrip(
                 id = "ht-done-$tripId",
+                reservationId = trip.reservationId,
                 month = "Noviembre 2026",
                 dateLabel = "Hoy (Finalizado antes)",
                 status = HistoryStatus.COMPLETED,
@@ -697,6 +706,7 @@ class AppState {
         historyTrips = listOf(
             HistoryTrip(
                 id = "ht-done-$tripId",
+                reservationId = trip.reservationId,
                 month = "Noviembre 2026",
                 dateLabel = "Hoy",
                 status = HistoryStatus.COMPLETED,
@@ -717,7 +727,7 @@ class AppState {
     fun submitRating(tripId: String?, stars: Int, tags: Set<String>, tip: Int, comment: String, anonymous: Boolean) {
         require(stars in 1..5)
         historyTrips = historyTrips.map {
-            if (it.id == tripId || it.id == "ht-done-$tripId") it.copy(canRate = false) else it
+            if (it.id == tripId || it.id == "ht-done-$tripId" || it.reservationId == tripId) it.copy(canRate = false) else it
         }
         if (tip > 0) {
             walletTransactions = listOf(
@@ -916,7 +926,63 @@ class AppState {
             if (it.id == tripId) it.copy(acceptsNewBookings = accepts) else it
         }
     }
+
+    // ---------- Modulo 4 (active_trip_gps): estado remoto ----------
+
+    /** Guarda la ultima posicion confirmada por REST o por el evento WS trip.gps_updated. */
+    fun updateGpsSnapshot(
+        tripId: String,
+        lat: Double,
+        lng: Double,
+        fraction: Double,
+        reliable: Boolean,
+        registradoAt: String? = null
+    ) {
+        remoteGpsByTrip = remoteGpsByTrip + (
+            tripId to RemoteGpsSnapshot(
+                lat = lat,
+                lng = lng,
+                fraccionAvance = fraction.coerceIn(0.0, 1.0),
+                gpsConfiable = reliable,
+                registradoAt = registradoAt
+            )
+            )
+    }
+
+    fun gpsSnapshot(tripId: String): RemoteGpsSnapshot? = remoteGpsByTrip[tripId]
+
+    /** Muestra en la pantalla el enlace publico devuelto por el backend. */
+    fun setRemoteTrackingUrl(tripId: String, url: String) {
+        if (url.isBlank()) return
+        scheduledTrips = scheduledTrips.map {
+            if (it.id == tripId) it.copy(trackingShareUrl = url) else it
+        }
+    }
+
+    /** Registra que el conductor confirmo el abordaje en el servidor. */
+    fun setDriverBoarded(tripId: String) {
+        remoteBoardedTrips = remoteBoardedTrips + tripId
+    }
+
+    fun isDriverBoarded(tripId: String): Boolean = tripId in remoteBoardedTrips
+
+    /** Estado del viaje informado por trip.status_changed. */
+    fun setRemoteTripStatus(tripId: String, status: String) {
+        if (status.isBlank()) return
+        remoteTripStatusByTrip = remoteTripStatusByTrip + (tripId to status)
+    }
+
+    fun remoteTripStatus(tripId: String): String? = remoteTripStatusByTrip[tripId]
 }
+
+/** Posicion del viaje ya proyectada sobre la ruta por el backend. */
+data class RemoteGpsSnapshot(
+    val lat: Double,
+    val lng: Double,
+    val fraccionAvance: Double,
+    val gpsConfiable: Boolean,
+    val registradoAt: String? = null
+)
 
 private fun String.arrivalAfter(minutes: Int): String {
     val (h, m) = split(':').map { it.toInt() }

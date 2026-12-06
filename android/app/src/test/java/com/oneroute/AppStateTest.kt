@@ -164,6 +164,62 @@ class AppStateTest {
     }
 
     @Test
+    fun updateGpsSnapshot_keepsLatestPositionAndReliability() {
+        state.updateGpsSnapshot(
+            tripId = "st1",
+            lat = -12.11,
+            lng = -77.03,
+            fraction = 0.42,
+            reliable = true,
+            registradoAt = "2026-12-04T15:00:00-05:00"
+        )
+
+        val snapshot = state.gpsSnapshot("st1")
+        assertNotNull(snapshot)
+        assertEquals(-12.11, snapshot!!.lat, 0.0001)
+        assertEquals(-77.03, snapshot.lng, 0.0001)
+        assertEquals(0.42, snapshot.fraccionAvance, 0.0001)
+        assertTrue(snapshot.gpsConfiable)
+        assertEquals("2026-12-04T15:00:00-05:00", snapshot.registradoAt)
+
+        state.updateGpsSnapshot("st1", -12.12, -77.04, 1.4, false)
+        assertEquals(1.0, state.gpsSnapshot("st1")!!.fraccionAvance, 0.0001)
+        assertFalse(state.gpsSnapshot("st1")!!.gpsConfiable)
+    }
+
+    @Test
+    fun setRemoteTrackingUrlAndStatus_reflectBackendState() {
+        state.setRemoteTrackingUrl("st1", "https://oneroute.pe/seguir/remoto")
+
+        assertEquals("https://oneroute.pe/seguir/remoto", state.scheduledTrip("st1")!!.trackingShareUrl)
+        assertFalse(state.isDriverBoarded("st1"))
+
+        state.setDriverBoarded("st1")
+        state.setRemoteTripStatus("st1", "en_curso")
+
+        assertTrue(state.isDriverBoarded("st1"))
+        assertEquals("en_curso", state.remoteTripStatus("st1"))
+    }
+
+    @Test
+    fun reservationId_isPropagatedToHistoryAndRatingLookup() {
+        val remoteTrip = state.scheduledTrip("st1")!!.copy(reservationId = "res-123")
+        state.applyRemoteMyBookings(
+            scheduledPassengerTrips = listOf(remoteTrip),
+            driverTripsToKeep = emptyList(),
+            passengerRequests = emptyList(),
+            incomingDriverRequestsToKeep = emptyList()
+        )
+
+        state.completeActiveTrip("st1")
+
+        val history = state.historyTrips.first { it.reservationId == "res-123" }
+        assertEquals("res-123", history.reservationId)
+        state.submitRating("res-123", 5, setOf("Puntual"), 0, "", false)
+        assertFalse(state.historyTrips.first { it.reservationId == "res-123" }.canRate)
+    }
+
+    @Test
     fun toggleDriverMode_switchesActiveRoleAndFiltersScheduledTrips() {
         assertFalse(state.driverModeEnabled)
         assertEquals(TripRole.PASSENGER, state.activeTripRole)

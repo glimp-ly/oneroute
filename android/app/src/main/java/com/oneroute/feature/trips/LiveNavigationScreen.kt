@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,7 @@ import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -82,6 +84,13 @@ import com.oneroute.data.repository.MockRepository
 @Composable
 fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val trackingController = LocalTrackingController.current
+
+    DisposableEffect(tripId, trackingController) {
+        if (state.isAuthenticated) trackingController?.subscribeTrip(tripId)
+        onDispose { trackingController?.unsubscribeTrip(tripId) }
+    }
+
     val trip = state.scheduledTrip(tripId)
     val driver = trip?.driver ?: MockRepository.carlos
     var muted by remember { mutableStateOf(false) }

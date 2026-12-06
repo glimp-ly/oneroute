@@ -72,6 +72,14 @@ func (s *tripPortStub) CancelAllTripBookingsTrigger(ctx context.Context, tx pgx.
 	return nil
 }
 
+func (s *tripPortStub) TransitionTripState(ctx context.Context, tx pgx.Tx, viajeID, driverID uuid.UUID, allowedFrom []string, toState string) error {
+	return nil
+}
+
+func (s *tripPortStub) UpdateGPSProgress(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID, ubicacionEWKT string, fraccionAvance float64, gpsConfiable bool) error {
+	return nil
+}
+
 var _ TripPort = (*tripPortStub)(nil)
 
 type bookingPortStub struct{}
@@ -111,6 +119,10 @@ func (s *bookingPortStub) MarkReservationBoarded(ctx context.Context, tx pgx.Tx,
 }
 
 func (s *bookingPortStub) MarkReservationCompleted(ctx context.Context, tx pgx.Tx, reservaID uuid.UUID) error {
+	return nil
+}
+
+func (s *bookingPortStub) CancelReservation(ctx context.Context, tx pgx.Tx, reservaID, actorID uuid.UUID, reason string) error {
 	return nil
 }
 
