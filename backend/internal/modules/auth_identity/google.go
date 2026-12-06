@@ -2,7 +2,6 @@ package authidentity
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -33,13 +32,15 @@ const (
 
 // GoogleIdentity holds the verified identity attributes extracted from a Google ID token.
 type GoogleIdentity struct {
-	Subject       string
-	Email         string
-	EmailVerified bool
-	GivenName     string
-	FamilyName    string
-	FullName      string
-	Picture       string
+	Subject            string
+	Email              string
+	EmailVerified      bool
+	EmailAuthoritative bool
+	Nonce              string
+	GivenName          string
+	FamilyName         string
+	FullName           string
+	Picture            string
 }
 
 // GoogleTokenVerifier validates Google ID tokens and extracts verified claims.
@@ -90,6 +91,8 @@ type googleClaims struct {
 	jwt.RegisteredClaims
 	Email         string `json:"email"`
 	EmailVerified bool   `json:"email_verified"`
+	HostedDomain  string `json:"hd"`
+	Nonce         string `json:"nonce"`
 	GivenName     string `json:"given_name"`
 	FamilyName    string `json:"family_name"`
 	Name          string `json:"name"`
@@ -150,14 +153,20 @@ func (v *GoogleJWKSIDTokenVerifier) VerifyIDToken(ctx context.Context, idToken s
 		return GoogleIdentity{}, httpx.Unauthorized("La cuenta de Google no tiene un correo verificado valido.")
 	}
 
+	subject := strings.TrimSpace(claims.Subject)
+	if subject == "" || len(subject) > 255 {
+		return GoogleIdentity{}, httpx.Unauthorized("La identidad de Google no es válida.")
+	}
 	return GoogleIdentity{
-		Subject:       strings.TrimSpace(claims.Subject),
-		Email:         email,
-		EmailVerified: claims.EmailVerified,
-		GivenName:     strings.TrimSpace(claims.GivenName),
-		FamilyName:    strings.TrimSpace(claims.FamilyName),
-		FullName:      strings.TrimSpace(claims.Name),
-		Picture:       strings.TrimSpace(claims.Picture),
+		Subject:            subject,
+		Email:              email,
+		EmailVerified:      claims.EmailVerified,
+		EmailAuthoritative: strings.HasSuffix(email, "@gmail.com") || strings.TrimSpace(claims.HostedDomain) != "",
+		Nonce:              claims.Nonce,
+		GivenName:          strings.TrimSpace(claims.GivenName),
+		FamilyName:         strings.TrimSpace(claims.FamilyName),
+		FullName:           strings.TrimSpace(claims.Name),
+		Picture:            strings.TrimSpace(claims.Picture),
 	}, nil
 }
 
@@ -355,47 +364,53 @@ func (s *Service) googleAuth(ctx context.Context, req googleAuthRequest) (*login
 		return nil, err
 	}
 
+	if err = s.consumeGoogleIdentity(ctx, identity, nil); err != nil {
+		return nil, err
+	}
+
 	var out loginResponse
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		userID, estado, err := lockUserByEmail(ctx, tx, identity.Email)
-		isNewUser := false
-		if errors.Is(err, pgx.ErrNoRows) {
-			randomBytes := make([]byte, 32)
-			if _, randErr := rand.Read(randomBytes); randErr != nil {
-				return randErr
+		userID, estado, err := lockGoogleUser(ctx, tx, identity.Subject)
+		isNewUser := errors.Is(err, pgx.ErrNoRows)
+		if isNewUser {
+			if _, _, err = lockUserByEmail(ctx, tx, identity.Email); err == nil {
+				return googleLinkRequired()
 			}
-			hash, hashErr := auth.HashPassword(base64.RawURLEncoding.EncodeToString(randomBytes))
-			if hashErr != nil {
-				return hashErr
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
 			}
-			consents := req.Consentimientos
-			if len(consents) == 0 {
-				consents = []consent{
-					{Tipo: "terminos_condiciones", Version: "1.0", Aceptado: true},
-					{Tipo: "politica_privacidad", Version: "1.0", Aceptado: true},
-				}
+			if !identity.EmailAuthoritative {
+				return httpx.Conflict("GOOGLE_EMAIL_PROOF_REQUIRED", "Crea tu cuenta OneRoute con correo e inicia sesión antes de vincular Google desde tu perfil.")
 			}
-			nombres, apellidos := resolveGoogleNames(identity.GivenName, identity.FamilyName, identity.FullName, identity.Email)
-			userID, err = createGooglePassenger(ctx, tx, nombres, apellidos, identity.Email, identity.Picture, hash, consents)
+			if err = validateGoogleRegistrationConsents(req.Consentimientos); err != nil {
+				return err
+			}
+			secret, err := newGoogleNonce()
 			if err != nil {
 				return err
 			}
-			if err = s.wallet.EnsureUserWallets(ctx, tx, userID); err != nil {
+			hash, err := auth.HashPassword(secret)
+			if err != nil {
 				return err
 			}
-			isNewUser = true
+			nombres, apellidos := resolveGoogleNames(identity.GivenName, identity.FamilyName, identity.FullName, identity.Email)
+			userID, err = createGooglePassenger(ctx, tx, nombres, apellidos, identity.Email, identity.Picture, hash, req.Consentimientos)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return googleLinkRequired()
+			}
+			if err != nil {
+				return err
+			}
+			if err = attachGoogleIdentity(ctx, tx, userID, identity.Subject); err != nil {
+				return err
+			}
 		} else if err != nil {
 			return err
-		} else {
-			if estado != "activo" {
-				return httpx.Forbidden("Tu cuenta no se encuentra activa.")
-			}
-			if err = syncGoogleUserProfile(ctx, tx, userID, identity.Picture); err != nil {
-				return err
-			}
-			if err = s.wallet.EnsureUserWallets(ctx, tx, userID); err != nil {
-				return err
-			}
+		} else if estado != "activo" {
+			return httpx.Forbidden("Tu cuenta no se encuentra activa.")
+		}
+		if err = s.wallet.EnsureUserWallets(ctx, tx, userID); err != nil {
+			return err
 		}
 
 		var deviceID *uuid.UUID

@@ -3,6 +3,8 @@ package routestrips
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -146,6 +148,89 @@ func (a *TripAdapter) CancelAllTripBookingsTrigger(ctx context.Context, tx pgx.T
 	}
 	_, err := a.svc.booking.CancelReservationsByTrip(ctx, tx, viajeID, actorID, reason)
 	return err
+}
+
+// TransitionTripState cambia el estado del viaje dentro de tx, validando que el
+// actor sea el conductor y que el estado actual permita la transicion.
+func (a *TripAdapter) TransitionTripState(ctx context.Context, tx pgx.Tx, viajeID, driverID uuid.UUID, allowedFrom []string, toState string) error {
+	if tx == nil {
+		return httpx.Internal(errors.New("routes_trips: TransitionTripState requiere una transaccion"))
+	}
+	if viajeID == uuid.Nil || driverID == uuid.Nil {
+		return httpx.BadRequest("El viaje y el conductor son obligatorios.")
+	}
+	if toState == "" || len(allowedFrom) == 0 {
+		return httpx.Validation("La transicion de estado no es valida.", nil)
+	}
+
+	var current string
+	err := tx.QueryRow(ctx, `
+		SELECT estado FROM viaje WHERE id = $1 AND conductor_id = $2 FOR UPDATE
+	`, viajeID, driverID).Scan(&current)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.NotFound("El viaje no existe o no pertenece al conductor.")
+		}
+		return db.MapPgError(err)
+	}
+
+	allowed := false
+	for _, state := range allowedFrom {
+		if current == state {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return httpx.Conflict("TRIP_STATE_CONFLICT", fmt.Sprintf("El viaje esta en estado %s y no permite esta operacion.", current))
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE viaje
+		SET estado = $3,
+		    inicio_real_at = CASE WHEN $3 = 'en_curso' THEN COALESCE(inicio_real_at, NOW()) ELSE inicio_real_at END,
+		    finalizado_at  = CASE WHEN $3 = 'completado' THEN COALESCE(finalizado_at, NOW()) ELSE finalizado_at END,
+		    updated_at = NOW()
+		WHERE id = $1 AND conductor_id = $2
+	`, viajeID, driverID, toState)
+	if err != nil {
+		return db.MapPgError(err)
+	}
+	return nil
+}
+
+// UpdateGPSProgress guarda la ultima posicion conocida y el avance sobre la ruta
+// operativa. El EWKT debe usar el orden PostGIS longitud, latitud.
+func (a *TripAdapter) UpdateGPSProgress(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID, ubicacionEWKT string, fraccionAvance float64, gpsConfiable bool) error {
+	if tx == nil {
+		return httpx.Internal(errors.New("routes_trips: UpdateGPSProgress requiere una transaccion"))
+	}
+	if viajeID == uuid.Nil {
+		return httpx.BadRequest("El identificador del viaje es obligatorio.")
+	}
+	if ubicacionEWKT == "" {
+		return httpx.Validation("La ubicacion del viaje es obligatoria.", nil)
+	}
+	if math.IsNaN(fraccionAvance) || math.IsInf(fraccionAvance, 0) || fraccionAvance < 0 || fraccionAvance > 1 {
+		return httpx.Validation("La fraccion de avance debe estar entre 0 y 1.", nil)
+	}
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE viaje
+		SET ultima_ubicacion = ST_GeogFromText($2),
+		    ultima_ubicacion_at = NOW(),
+		    fraccion_avance_ruta = $3,
+		    gps_confiable = $4,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, viajeID, ubicacionEWKT, fraccionAvance, gpsConfiable)
+	if err != nil {
+		return db.MapPgError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return httpx.NotFound("El viaje solicitado no existe.")
+	}
+	return nil
 }
 
 // tiposParadaOperativa son los valores aceptados por el CHECK de viaje_parada.

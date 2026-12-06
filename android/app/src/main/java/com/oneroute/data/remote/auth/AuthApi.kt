@@ -19,6 +19,15 @@ interface AuthApi {
     @POST("auth/google")
     suspend fun loginWithGoogle(@Body body: GoogleAuthRequestDto): Response<ApiResponse<LoginResponseDto>>
 
+    @POST("auth/google/challenge")
+    suspend fun googleSignInChallenge(): Response<ApiResponse<GoogleChallengeDto>>
+
+    @POST("me/google/challenge")
+    suspend fun googleLinkChallenge(): Response<ApiResponse<GoogleChallengeDto>>
+
+    @POST("me/google")
+    suspend fun linkGoogle(@Body body: GoogleLinkRequestDto): Response<ApiResponse<JsonElement>>
+
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): Response<ApiResponse<SessionTokensDto>>
 

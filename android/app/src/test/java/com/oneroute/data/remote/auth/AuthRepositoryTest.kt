@@ -3,6 +3,7 @@ package com.oneroute.data.remote.auth
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.InMemoryTokenStore
 import com.oneroute.core.network.NetworkModule
+import com.oneroute.core.network.TokenPair
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -227,6 +228,33 @@ class AuthRepositoryTest {
         val body = req.body.readUtf8()
         assertTrue(body.contains(""""id_token":"google-id-token-123""""))
         assertTrue(body.contains(""""consentimientos":"""))
+    }
+
+    @Test
+    fun googleLinkUsesSeparateChallengeAndPreservesSession() = runTest {
+        tokenStore.saveTokens(TokenPair("one-route-access", "one-route-refresh"), persist = true)
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"nonce":"public-challenge"}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"nonce":"link-challenge"}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true}"""))
+
+        assertEquals("public-challenge", (repo.googleChallenge(false) as ApiResult.Success).data.nonce)
+        assertEquals("link-challenge", (repo.googleChallenge(true) as ApiResult.Success).data.nonce)
+        assertTrue(repo.linkGoogle("google-token") is ApiResult.Success)
+        assertEquals("/api/v1/auth/google/challenge", server.takeRequest().path)
+        assertEquals("/api/v1/me/google/challenge", server.takeRequest().path)
+        val link = server.takeRequest()
+        assertEquals("/api/v1/me/google", link.path)
+        assertEquals("""{"id_token":"google-token"}""", link.body.readUtf8())
+        assertEquals("one-route-access", tokenStore.getTokens()?.accessToken)
+    }
+
+    @Test
+    fun googleLoginDoesNotAssumeTermsWereAccepted() = runTest {
+        server.enqueue(MockResponse().setResponseCode(409).setBody(
+            """{"success":false,"error":{"code":"GOOGLE_CONSENT_REQUIRED"}}"""
+        ))
+        assertTrue(repo.authenticateWithGoogle("google-token") is ApiResult.Failure)
+        assertTrue(server.takeRequest().body.readUtf8().contains("\"consentimientos\":[]"))
     }
 
     @Test

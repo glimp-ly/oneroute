@@ -35,11 +35,15 @@ Todos los endpoints siguen el prefijo `/api/v1`, formato JSON `camelCase` o `sna
 |---|---|---|---|
 | `POST` | `/auth/register` | Público | Registro + envío OTP correo + creación billetera `pasajero`. |
 | `POST` | `/auth/login` | Público | Login → `access_token`, `refresh_token`, `user`, `roles`. |
+| `POST` | `/auth/google/challenge` | Público | Emite un `nonce` de un solo uso, válido por 5 minutos. |
+| `POST` | `/auth/google` | Público | Canjea `id_token` de Google con el `nonce` emitido. Resuelve el usuario por `sub`. El alta exige términos y privacidad explícitos. |
 | `POST` | `/auth/refresh` | Público | Rotación de refresh token (`usuario_sesion`). |
 | `POST` | `/auth/logout` | `Auth` | Revoca sesión actual. |
 | `POST` | `/auth/otp/send` | `Auth` / Público | Envía OTP (`verificar_correo`, `verificar_telefono`, `recuperar_password`). |
 | `POST` | `/auth/otp/verify` | `Auth` / Público | Valida OTP y marca verificado / cambia password. |
 | `GET` / `PATCH` | `/me` | `Auth` | Ver / editar perfil y foto (`StoragePublic`). |
+| `POST` | `/me/google/challenge` | `Auth` con sesión reciente | Emite un `nonce` ligado a la sesión de OneRoute. |
+| `POST` | `/me/google` | `Auth` con sesión reciente | Vincula el `sub` del `id_token` a la cuenta OneRoute autenticada. |
 | `POST` | `/me/device` | `Auth` | Registra `dispositivo` y `token_push`. |
 | `POST` | `/identity/verification` | `Auth` | Enviar solicitud de DNI + subir documentos (`StoragePrivate`). |
 | `GET` | `/identity/verification` | `Auth` | Estado actual de verificación de identidad. |
@@ -48,6 +52,8 @@ Todos los endpoints siguen el prefijo `/api/v1`, formato JSON `camelCase` o `sna
 | `GET` | `/driver/status` | `Auth` | Estado del perfil conductor, documentos y vehículos. |
 | `POST` | `/admin/driver/{solicitud_id}/review` | `Roles(admin,moderador)` | Aprobar/rechazar solicitud conductor y vehículo. |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/me/emergency-contacts` | `Auth` | CRUD de `contacto_emergencia` + marcar principal. |
+
+El reto público sirve para iniciar sesión o crear cuenta. El reto de vinculación exige una sesión creada en los últimos diez minutos y solo funciona en esa sesión. Cada reto se consume una vez. Una cuenta existente sin vínculo devuelve `GOOGLE_LINK_REQUIRED`. Las cuentas creadas con la integración anterior deben iniciar sesión con su método habitual o recuperar la contraseña por correo y vincular Google desde el perfil. El alta directa requiere que Google pueda confirmar la titularidad del correo.
 
 ### Módulo 2: `routes_trips`
 | Método | Ruta | Auth / Guard | Propósito |

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.MilitaryTech
 import androidx.compose.material.icons.rounded.Schedule
@@ -49,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,16 +93,19 @@ import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val authController = LocalAuthController.current
+    val scope = rememberCoroutineScope()
     val user = state.currentUser
     val vehicle = state.vehicle
     var editDialog by remember { mutableStateOf(false) }
     var editedName by remember(user.name) { mutableStateOf(user.name) }
     var logoutDialog by remember { mutableStateOf(false) }
+    var googleLinking by remember { mutableStateOf(false) }
 
     if (editDialog) {
         AlertDialog(
@@ -251,6 +256,28 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                 Spacer(Modifier.height(8.dp))
                 AppCard(container = SoftContainer, corner = 22) {
                     Column {
+                        if (authController != null && state.isAuthenticated) {
+                            SettingsRow(
+                                icon = Icons.Rounded.Link,
+                                title = if (googleLinking) "Vinculando Google…" else "Vincular Google",
+                                subtitle = "Usa tu cuenta de Google para iniciar sesión",
+                                onClick = {
+                                    if (!googleLinking) {
+                                        googleLinking = true
+                                        scope.launch {
+                                            try {
+                                                authController.linkGoogle(context)?.let { message ->
+                                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                                }
+                                            } finally {
+                                                googleLinking = false
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                            HorizontalDivider(color = OutlineSoft)
+                        }
                         SettingsRow(
                             icon = Icons.Rounded.AccountBalanceWallet,
                             title = if (state.driverModeEnabled) "Billeteras de Conductor" else "Billetera y Pagos",

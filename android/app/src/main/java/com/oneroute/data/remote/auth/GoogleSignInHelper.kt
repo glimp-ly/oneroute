@@ -12,8 +12,6 @@ import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
-import java.security.MessageDigest
-import java.util.UUID
 
 sealed class GoogleSignInResult {
     data class Success(val idToken: String) : GoogleSignInResult()
@@ -24,7 +22,8 @@ sealed class GoogleSignInResult {
 object GoogleSignInHelper {
     suspend fun requestIdToken(
         context: Context,
-        webClientId: String
+        webClientId: String,
+        nonce: String
     ): GoogleSignInResult {
         val trimmedClientId = webClientId.trim()
         if (trimmedClientId.isEmpty()) {
@@ -37,9 +36,9 @@ object GoogleSignInHelper {
                 "No se pudo abrir el selector de cuentas de Google en esta pantalla."
             )
 
-        val hashedNonce = sha256Hex(UUID.randomUUID().toString())
+        if (nonce.isBlank()) return GoogleSignInResult.Error("No se recibió una solicitud válida de OneRoute.")
         val option = GetSignInWithGoogleOption.Builder(trimmedClientId)
-            .setNonce(hashedNonce)
+            .setNonce(nonce)
             .build()
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(option)
@@ -82,10 +81,6 @@ object GoogleSignInHelper {
         }
     }
 
-    private fun sha256Hex(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return digest.joinToString(separator = "") { "%02x".format(it) }
-    }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

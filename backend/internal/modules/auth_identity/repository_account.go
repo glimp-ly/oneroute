@@ -47,22 +47,13 @@ func lockUserByEmail(ctx context.Context, tx pgx.Tx, email string) (uuid.UUID, s
 	return id, estado, err
 }
 
-func syncGoogleUserProfile(ctx context.Context, tx pgx.Tx, userID uuid.UUID, picture string) error {
-	_, err := tx.Exec(ctx, `
-		UPDATE usuario
-		SET correo_verificado=true,
-		foto_perfil=COALESCE(NULLIF(foto_perfil,''), NULLIF($2,'')),
-		updated_at=now()
-		WHERE id=$1`, userID, picture)
-	return err
-}
-
 func createGooglePassenger(ctx context.Context, tx pgx.Tx, nombres, apellidos, email, picture, hash string, consents []consent) (uuid.UUID, error) {
 	var user uuid.UUID
 	err := tx.QueryRow(ctx, `
 		INSERT INTO usuario(nombres,apellidos,correo,telefono,password_hash,foto_perfil,pais_id,correo_verificado)
 		VALUES($1,$2,$3,NULL,$4,NULLIF($5,''),(SELECT id FROM pais
 		WHERE codigo_iso2='PE'),true)
+		ON CONFLICT (correo) DO NOTHING
 		RETURNING id`, nombres, apellidos, email, hash, picture).Scan(&user)
 	if err != nil {
 		return uuid.Nil, err

@@ -78,18 +78,26 @@ class AuthRepository(
         }
     }
 
+    suspend fun googleChallenge(linking: Boolean): ApiResult<GoogleChallengeDto> = safeApiCall(gson) {
+        if (linking) api.googleLinkChallenge() else api.googleSignInChallenge()
+    }
+
+    suspend fun linkGoogle(idToken: String): ApiResult<Unit> = safeEmptyApiCall(gson) {
+        api.linkGoogle(GoogleLinkRequestDto(idToken.trim()))
+    }
+
     suspend fun authenticateWithGoogle(
         idToken: String,
-        acceptedTerms: Boolean = true,
+        acceptedTerms: Boolean = false,
         acceptedPromos: Boolean = false,
         rememberMe: Boolean = true,
         device: DeviceDto? = null
     ): ApiResult<LoginResponseDto> {
-        val consents = buildList {
-            add(ConsentDto("terminos_condiciones", "1.0", acceptedTerms))
-            add(ConsentDto("politica_privacidad", "1.0", acceptedTerms))
+        val consents = if (acceptedTerms) buildList {
+            add(ConsentDto("terminos_condiciones", "1.0", true))
+            add(ConsentDto("politica_privacidad", "1.0", true))
             add(ConsentDto("comunicaciones_comerciales", "1.0", acceptedPromos))
-        }
+        } else emptyList()
         val result = safeApiCall(gson) {
             api.loginWithGoogle(
                 GoogleAuthRequestDto(
