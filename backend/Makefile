@@ -105,4 +105,4 @@ sops-updatekeys:
 	@set -euo pipefail; \
 	test -n "$(SOPS_BIN)" || { echo "Error: sops no esta instalado." >&2; exit 1; }; \
 	test -f "$(SOPS_ENV_FILE)" || { echo "Error: falta $(SOPS_ENV_FILE)." >&2; exit 1; }; \
-	sops updatekeys --input-type dotenv --output-type dotenv "$(SOPS_ENV_FILE)"
+	sops updatekeys --input-type dotenv "$(SOPS_ENV_FILE)"
