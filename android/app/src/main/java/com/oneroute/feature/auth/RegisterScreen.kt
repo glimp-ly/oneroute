@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.oneroute.BuildConfig
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
@@ -73,10 +74,18 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val authController = LocalAuthController.current
-    var name by rememberSaveable { mutableStateOf("Sofía Morales Valdez") }
-    var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.pe") }
-    var phone by rememberSaveable { mutableStateOf("987 654 321") }
-    var password by rememberSaveable { mutableStateOf("Ruta2024!") }
+    var name by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "Sofía Morales Valdez" else "")
+    }
+    var email by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "sofia.morales@ejemplo.pe" else "")
+    }
+    var phone by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "987 654 321" else "")
+    }
+    var password by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "Ruta2024!" else "")
+    }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var acceptTerms by rememberSaveable { mutableStateOf(true) }
     var acceptPromos by rememberSaveable { mutableStateOf(true) }

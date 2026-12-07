@@ -16,6 +16,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
@@ -348,6 +349,92 @@ func TestSearchBookingsAndRoutesTripsCoexistWithoutRouteCollision(t *testing.T) 
 		router.ServeHTTP(rec, req)
 		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
 			t.Errorf("%s %s devolvio %d (colision de rutas)", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
+func TestAllSixModulesMountedAndSafetyPresignProtected(t *testing.T) {
+	dbConfig, err := pgxpool.ParseConfig("postgres://test@localhost/test?sslmode=disable")
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	dbConfig.BeforeConnect = func(context.Context, *pgx.ConnConfig) error {
+		return errors.New("conexion deshabilitada en prueba de rutas")
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), dbConfig)
+	if err != nil {
+		t.Fatalf("NewWithConfig: %v", err)
+	}
+	defer pool.Close()
+
+	hub := realtime.NewHub(newTestLogger())
+	router := NewRouter(AppDependencies{
+		Config:         newTestConfig(),
+		Logger:         newTestLogger(),
+		Pool:           pool,
+		Storage:        storage.NewMockStorage(),
+		Hub:            hub,
+		AuthMiddleware: auth.NewMiddleware(nil, noopAuthDB{}),
+	})
+
+	// Verify POST /api/v1/safety/presign-upload is mounted and requires auth (401 UNAUTHORIZED).
+	presignReq := httptest.NewRequest(http.MethodPost, "/api/v1/safety/presign-upload", strings.NewReader(`{"contexto":"reporte","mime_type":"image/jpeg","content_length":1024}`))
+	presignReq.Header.Set("Content-Type", "application/json")
+	presignRec := httptest.NewRecorder()
+	router.ServeHTTP(presignRec, presignReq)
+	if presignRec.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /api/v1/safety/presign-upload status = %d, want %d; body = %s", presignRec.Code, http.StatusUnauthorized, presignRec.Body.String())
+	}
+	var errEnv struct {
+		Success bool             `json:"success"`
+		Error   *httpx.ErrorBody `json:"error"`
+	}
+	if err := json.Unmarshal(presignRec.Body.Bytes(), &errEnv); err != nil {
+		t.Fatalf("unmarshal presign error response: %v", err)
+	}
+	if errEnv.Success || errEnv.Error == nil || errEnv.Error.Code != "UNAUTHORIZED" {
+		t.Fatalf("expected UNAUTHORIZED envelope, got %+v", errEnv)
+	}
+
+	// Verify all 6 modules are mounted without route collisions (protected routes reject with 401, never 404/405).
+	const sampleID = "11111111-1111-1111-1111-111111111111"
+	cases := []struct {
+		module string
+		method string
+		path   string
+	}{
+		// Module 1: auth_identity
+		{"auth_identity", http.MethodGet, "/api/v1/me"},
+		{"auth_identity", http.MethodGet, "/api/v1/identity/verification"},
+		{"auth_identity", http.MethodGet, "/api/v1/driver/status"},
+		// Module 2: routes_trips
+		{"routes_trips", http.MethodGet, "/api/v1/trips/mine/driver"},
+		{"routes_trips", http.MethodPost, "/api/v1/requests/" + sampleID + "/accept"},
+		// Module 3: search_bookings
+		{"search_bookings", http.MethodGet, "/api/v1/trips/search"},
+		{"search_bookings", http.MethodGet, "/api/v1/reservations/mine"},
+		// Module 4: active_trip_gps
+		{"active_trip_gps", http.MethodPost, "/api/v1/trips/" + sampleID + "/start"},
+		{"active_trip_gps", http.MethodPost, "/api/v1/trips/" + sampleID + "/gps"},
+		{"active_trip_gps", http.MethodPost, "/api/v1/reservations/" + sampleID + "/board"},
+		// Module 5: payments_wallets
+		{"payments_wallets", http.MethodGet, "/api/v1/wallets"},
+		{"payments_wallets", http.MethodPost, "/api/v1/wallets/recharges"},
+		{"payments_wallets", http.MethodPost, "/api/v1/promotions/validate"},
+		// Module 6: messaging_safety_support
+		{"messaging_safety_support", http.MethodPost, "/api/v1/safety/presign-upload"},
+		{"messaging_safety_support", http.MethodGet, "/api/v1/chats"},
+		{"messaging_safety_support", http.MethodPost, "/api/v1/sos"},
+		{"messaging_safety_support", http.MethodGet, "/api/v1/notifications"},
+		{"messaging_safety_support", http.MethodGet, "/api/v1/support/tickets"},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
+			t.Errorf("[%s] %s %s devolvio %d (ruta faltante o colision)", tc.module, tc.method, tc.path, rec.Code)
 		}
 	}
 }

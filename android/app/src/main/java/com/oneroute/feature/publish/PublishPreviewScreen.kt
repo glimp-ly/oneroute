@@ -52,6 +52,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.maps.RoutePreviewResult
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
@@ -65,6 +66,8 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.auth.parsedVehicles
 import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.core.theme.DangerRed
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -75,6 +78,8 @@ import androidx.compose.runtime.LaunchedEffect
 fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
     val draft = state.tripDraft
     val vehicle = state.vehicle
+    val authController = LocalAuthController.current
+    val primaryRemoteVehicle = authController?.driverStatus?.parsedVehicles()?.firstOrNull()
     val routes = LocalRoutesController.current
     // Con backend, el saldo de comisiones lo valida el servidor (COMMISSION_BALANCE_LOW).
     val canPublish = if (routes != null) !state.routesBusy else state.canPublishTrip()
@@ -175,7 +180,11 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             }
                         }
 
-                        Text("Depósito directo: Cuenta CCI terminación ••4109", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(
+                            "Tus cobros digitales se acreditan en tu Billetera de Ganancias en PEN.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
                     }
                 }
             }
@@ -188,8 +197,16 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             StatusPill(draft.dateLabel, container = SoftContainer, content = TextSecondary)
                         }
                         var previewRoute by remember { mutableStateOf<RoutePreviewResult?>(null) }
-                        val originPt = LimaCoordinates.resolve(draft.origin)
-                        val destPt = LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
+                        val originPt = if (draft.hasRouteCoordinates) {
+                            MapLatLng(draft.originLat!!, draft.originLng!!)
+                        } else {
+                            LimaCoordinates.resolve(draft.origin)
+                        }
+                        val destPt = if (draft.hasRouteCoordinates) {
+                            MapLatLng(draft.destinationLat!!, draft.destinationLng!!)
+                        } else {
+                            LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
+                        }
                         StylizedMapCanvas(
                             modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp)),
                             progress = 0.5f,
@@ -203,9 +220,9 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 val km = previewRoute?.distanceKm ?: draft.distanceKm
-                                val min = previewRoute?.durationMin ?: 35
+                                val min = previewRoute?.durationMin ?: draft.durationMin ?: 35
                                 MapOverlayPill("${"%.1f".format(km)} km • ~$min min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                                MapOverlayPill("Vía Av. Arequipa", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                                MapOverlayPill(if (previewRoute?.fromNetwork == true) "Ruta OSRM" else "Ruta directa", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
                             }
                         }
                         RouteTimeline(
@@ -225,14 +242,38 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Vehículo & Espacios", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            StatusPill("Verificado", container = SoftContainer, content = TextPrimary, icon = Icons.Rounded.Shield)
+                            StatusPill(
+                                if (state.isAuthenticated && !state.driverApproved) "Pendiente" else "Verificado",
+                                container = SoftContainer,
+                                content = TextPrimary,
+                                icon = Icons.Rounded.Shield
+                            )
                         }
                         Surface(color = SoftContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 IconBubble(Icons.Rounded.DirectionsCar, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
                                 Column {
-                                    Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("${vehicle.colorName} • Placa ${vehicle.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    if (state.isAuthenticated) {
+                                        if (primaryRemoteVehicle != null) {
+                                            val titleText = listOfNotNull(
+                                                primaryRemoteVehicle.marca.takeIf { it.isNotBlank() },
+                                                primaryRemoteVehicle.modelo.takeIf { it.isNotBlank() },
+                                                primaryRemoteVehicle.anio?.toString()
+                                            ).joinToString(" ").ifBlank { "Vehículo registrado" }
+                                            val detailText = listOfNotNull(
+                                                primaryRemoteVehicle.color?.takeIf { it.isNotBlank() },
+                                                primaryRemoteVehicle.placa.takeIf { it.isNotBlank() }?.let { "Placa $it" }
+                                            ).joinToString(" • ").ifBlank { "${primaryRemoteVehicle.capacidadPasajeros} plazas autorizadas" }
+                                            Text(titleText, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                            Text(detailText, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        } else {
+                                            Text("Registra tu vehículo para publicar", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                            Text("Completa tu perfil de conductor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        }
+                                    } else {
+                                        Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                        Text("${vehicle.colorName} • Placa ${vehicle.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    }
                                 }
                             }
                         }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -163,11 +164,18 @@ func (s *Service) readStore() db.DBTX {
 
 type mockOutcomeCtxKey struct{}
 
+func isProductionEnv() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
+}
+
 // WithMockPaymentOutcome almacena en el contexto el resultado simulado de la
-// pasarela leido del header X-Mock-Payment-Result (solo en desarrollo).
+// pasarela leido del header X-Mock-Payment-Result (solo fuera de produccion).
 func WithMockPaymentOutcome(ctx context.Context, outcome string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if isProductionEnv() {
+		return context.WithValue(ctx, mockOutcomeCtxKey{}, "")
 	}
 	normalizado := strings.ToLower(strings.TrimSpace(outcome))
 	if normalizado != "success" && normalizado != "failed" {
@@ -177,11 +185,22 @@ func WithMockPaymentOutcome(ctx context.Context, outcome string) context.Context
 }
 
 func mockPaymentOutcome(ctx context.Context) string {
-	if ctx == nil {
+	if ctx == nil || isProductionEnv() {
 		return ""
 	}
 	valor, _ := ctx.Value(mockOutcomeCtxKey{}).(string)
 	return valor
+}
+
+func paidNonCashAmount(pago *paymentRow) float64 {
+	if pago == nil || pago.Estado != "pagado" {
+		return 0
+	}
+	paid := roundPEN(pago.MontoBilletera + pago.MontoDigital)
+	if paid <= 0 {
+		return 0
+	}
+	return paid
 }
 
 func (s *Service) tripSnapshot(ctx context.Context, viajeID uuid.UUID) (*contracts.TripSnapshot, error) {
@@ -731,8 +750,16 @@ func (s *Service) BoardPassenger(ctx context.Context, userID, reservaID uuid.UUI
 		if err != nil {
 			return err
 		}
-		if pago == nil {
-			return httpx.BadRequest("La reserva no tiene un pago inicial asociado.")
+
+		metodoOriginal := "digital"
+		montoBase := reserva.PrecioTotal
+		if pago != nil {
+			if strings.TrimSpace(pago.MetodoOriginal) != "" {
+				metodoOriginal = pago.MetodoOriginal
+			}
+			if pago.MontoTotal > 0 {
+				montoBase = pago.MontoTotal
+			}
 		}
 
 		cmd := contracts.SettlePaymentCmd{
@@ -740,8 +767,8 @@ func (s *Service) BoardPassenger(ctx context.Context, userID, reservaID uuid.UUI
 			PasajeroID:     reserva.PasajeroID,
 			ConductorID:    userID,
 			ViajeID:        reserva.ViajeID,
-			MetodoOriginal: pago.MetodoOriginal,
-			Amount:         pago.MontoTotal,
+			MetodoOriginal: metodoOriginal,
+			Amount:         montoBase,
 			Currency:       monedaPEN,
 			// Determinista: un reintento del mismo abordaje no debe generar un cobro nuevo.
 			ClientEventID:    uuid.NewSHA1(uuid.NameSpaceOID, []byte("settle:"+reservaID.String())),
@@ -768,7 +795,7 @@ func (s *Service) BoardPassenger(ctx context.Context, userID, reservaID uuid.UUI
 		}
 		monto := resultado.MontoTotal
 		if monto <= 0 {
-			monto = pago.MontoTotal
+			monto = montoBase
 		}
 		respuesta = &BoardResponse{
 			ReservaID:  reservaID,
@@ -853,30 +880,44 @@ func (s *Service) EarlyFinish(ctx context.Context, userID, reservaID uuid.UUID, 
 		}
 		nuevaDistancia = roundKm(nuevaDistancia)
 
+		asientos := reserva.AsientosReservados
+		if asientos < 1 {
+			asientos = 1
+		}
+
 		precioNuevo := reserva.PrecioTotal
 		switch viaje.TipoTarifa {
 		case "por_km":
-			precioNuevo = viaje.TarifaKm * nuevaDistancia
+			precioNuevo = viaje.TarifaKm * nuevaDistancia * float64(asientos)
 		case "por_asiento":
 			if viaje.PrecioAsientoCompleto > 0 {
 				rango := reserva.FraccionDestino - reserva.FraccionRecogida
 				if rango <= 0 {
 					rango = 1
 				}
-				precioNuevo = viaje.PrecioAsientoCompleto * ((nuevaFraccion - reserva.FraccionRecogida) / rango)
+				precioNuevo = viaje.PrecioAsientoCompleto * ((nuevaFraccion - reserva.FraccionRecogida) / rango) * float64(asientos)
 			}
 		}
 		precioNuevo = roundPEN(clamp(precioNuevo, 0, reserva.PrecioTotal))
 		diferencia := roundPEN(reserva.PrecioTotal - precioNuevo)
 		credito := 0.0
 		if diferencia > 0 && s.wallet != nil {
-			credito = diferencia
-			if err := s.withPortTx(ctx, tx, func(ptx pgx.Tx) error {
-				return s.wallet.CreditPassengerRefund(ctx, ptx, reserva.PasajeroID,
-					"finalizacion_anticipada", reservaID, credito,
-					"Credito por finalizacion anticipada del recorrido.")
-			}); err != nil {
+			pago, err := s.repo.PaymentForReservation(ctx, tx, reservaID)
+			if err != nil {
 				return err
+			}
+			paidNonCash := paidNonCashAmount(pago)
+			if paidNonCash > 0 {
+				credito = roundPEN(math.Min(diferencia, paidNonCash))
+			}
+			if credito > 0 {
+				if err := s.withPortTx(ctx, tx, func(ptx pgx.Tx) error {
+					return s.wallet.CreditPassengerRefund(ctx, ptx, reserva.PasajeroID,
+						"finalizacion_anticipada", reservaID, credito,
+						"Credito por finalizacion anticipada del recorrido.")
+				}); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -967,7 +1008,16 @@ func (s *Service) CancelReservation(ctx context.Context, userID, reservaID uuid.
 		default:
 			porcentaje = porcentajeCerca
 		}
-		importe := roundPEN(reserva.PrecioTotal * porcentaje / 100)
+		importeCalculado := roundPEN(reserva.PrecioTotal * porcentaje / 100)
+		pago, err := s.repo.PaymentForReservation(ctx, tx, reservaID)
+		if err != nil {
+			return err
+		}
+		paidNonCash := paidNonCashAmount(pago)
+		importe := 0.0
+		if importeCalculado > 0 && paidNonCash > 0 {
+			importe = roundPEN(math.Min(importeCalculado, paidNonCash))
+		}
 
 		if _, err := s.repo.InsertCancelacion(ctx, tx, cancelacionParams{
 			ReservaID:   reservaID,
@@ -1182,6 +1232,9 @@ func (s *Service) RateReservation(ctx context.Context, userID, reservaID uuid.UU
 		}
 		if reserva.Estado != "completada" && reserva.Estado != "en_curso" {
 			return httpx.Conflict("RATING_NOT_ALLOWED", "La reserva debe estar completada para calificar.")
+		}
+		if req.PropinaMonto > 0 && reserva.Estado != "completada" {
+			return httpx.Conflict("TIP_NOT_ALLOWED", "La propina solo se permite cuando la reserva esta completada.")
 		}
 
 		rolEvaluado := ""

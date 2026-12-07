@@ -17,16 +17,39 @@ import (
 
 func validPassword(p string) bool { return len(p) >= 8 && len(p) <= 72 }
 
+func validateRegistrationConsents(consents []consent) error {
+	if len(consents) == 0 {
+		return httpx.BadRequest("Debes aceptar los terminos y la politica de privacidad.")
+	}
+	seen := make(map[string]bool, len(consents))
+	for _, c := range consents {
+		switch c.Tipo {
+		case "terminos_condiciones", "politica_privacidad", "comunicaciones_comerciales":
+		default:
+			return httpx.BadRequest("Tipo de consentimiento invalido.")
+		}
+		if c.Version != "1.0" || seen[c.Tipo] {
+			return httpx.BadRequest("Version o tipo de consentimiento invalido o duplicado.")
+		}
+		seen[c.Tipo] = true
+		if c.Tipo != "comunicaciones_comerciales" && !c.Aceptado {
+			return httpx.BadRequest("Debes aceptar los terminos y la politica de privacidad.")
+		}
+	}
+	if !seen["terminos_condiciones"] || !seen["politica_privacidad"] {
+		return httpx.BadRequest("Debes aceptar los terminos y la politica de privacidad.")
+	}
+	return nil
+}
+
 func (s *Service) register(ctx context.Context, req registration) (any, error) {
 	req.Correo = strings.ToLower(strings.TrimSpace(req.Correo))
 	addr, err := mail.ParseAddress(req.Correo)
 	if err != nil || addr.Address != req.Correo || strings.TrimSpace(req.Nombres) == "" || strings.TrimSpace(req.Apellidos) == "" || !validPassword(req.Password) || len(req.Consentimientos) == 0 {
 		return nil, httpx.BadRequest("Datos de registro incompletos o invalidos.")
 	}
-	for _, c := range req.Consentimientos {
-		if c.Tipo == "" || c.Version == "" {
-			return nil, httpx.BadRequest("Consentimiento incompleto.")
-		}
+	if err := validateRegistrationConsents(req.Consentimientos); err != nil {
+		return nil, err
 	}
 	if s.wallet == nil || s.otp == nil {
 		return nil, unavailable()

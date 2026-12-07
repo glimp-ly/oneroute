@@ -2,6 +2,10 @@ package activegps
 
 import (
 	"context"
+	"errors"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/realtime"
 )
 
@@ -358,16 +363,17 @@ func (f *fakeHub) Publish(room, event string, _ any) {
 
 func reservaDePrueba(estado string) *reservationRow {
 	return &reservationRow{
-		ID:               idReservaPrueba,
-		ViajeID:          idViajePrueba,
-		ViajeConductorID: idConductorPrueba,
-		ViajeEstado:      "en_curso",
-		PasajeroID:       idPasajeroPrueba,
-		Estado:           estado,
-		PrecioTotal:      100,
-		MonedaCodigo:     "PEN",
-		FraccionRecogida: 0.1,
-		FraccionDestino:  0.9,
+		ID:                 idReservaPrueba,
+		ViajeID:            idViajePrueba,
+		ViajeConductorID:   idConductorPrueba,
+		ViajeEstado:        "en_curso",
+		PasajeroID:         idPasajeroPrueba,
+		Estado:             estado,
+		AsientosReservados: 1,
+		PrecioTotal:        100,
+		MonedaCodigo:       "PEN",
+		FraccionRecogida:   0.1,
+		FraccionDestino:    0.9,
 	}
 }
 
@@ -526,6 +532,14 @@ func TestCancelReservationPorDistancia(t *testing.T) {
 				reserva:      reservaDePrueba("confirmada"),
 				distanciaKm:  caso.distancia,
 				sinUbicacion: caso.sinUbicacion,
+				pago: &paymentRow{
+					ID:             uuid.New(),
+					MetodoOriginal: "digital",
+					MontoTotal:     100,
+					MontoDigital:   100,
+					Estado:         "pagado",
+					MonedaCodigo:   "PEN",
+				},
 			}
 			svc, _, booking, wallet, _, _, _ := servicioDePrueba(repo)
 
@@ -714,5 +728,282 @@ func TestHandleWSMessageGPSPing(t *testing.T) {
 	svc.HandleWSMessage(context.Background(), idConductorPrueba, mensaje)
 	if len(repo.puntos) != 1 || trip.progresos != 1 {
 		t.Fatalf("el ping no se ingreso: puntos=%d progresos=%d", len(repo.puntos), trip.progresos)
+	}
+}
+
+// Dada una reserva confirmada sin fila previa en pago, Cuando se confirma el
+// abordaje, Entonces BoardPassenger invoca SettleRidePayment con el monto de la
+// reserva y metodo digital por defecto.
+func TestBoardPassengerSinPagoPrevio(t *testing.T) {
+	reserva := reservaDePrueba("confirmada")
+	reserva.PrecioTotal = 45.50
+	repo := &fakeRepo{
+		reserva: reserva,
+		pago:    nil,
+	}
+	svc, _, booking, wallet, _, _, _ := servicioDePrueba(repo)
+
+	respuesta, err := svc.BoardPassenger(context.Background(), idConductorPrueba, idReservaPrueba)
+	if err != nil {
+		t.Fatalf("BoardPassenger sin pago previo devolvio error: %v", err)
+	}
+	if booking.abordajes != 1 {
+		t.Fatalf("se esperaba 1 abordaje en BookingPort y hay %d", booking.abordajes)
+	}
+	if wallet.settleCmd == nil {
+		t.Fatal("SettleRidePayment no fue invocado")
+	}
+	if wallet.settleCmd.Amount != 45.50 || wallet.settleCmd.MetodoOriginal != "digital" || wallet.settleCmd.Currency != monedaPEN {
+		t.Fatalf("comando de liquidacion inesperado: %+v", wallet.settleCmd)
+	}
+	if respuesta.MontoTotal != 45.50 || respuesta.Estado != "en_curso" || respuesta.EstadoPago != "pagado" {
+		t.Fatalf("respuesta de abordaje inesperada: %+v", respuesta)
+	}
+}
+
+// Dada una reserva cancelada sin pago, con pago no pagado, en efectivo o con
+// descuento promocional, Cuando se cancela, Entonces nunca se acredita saldo
+// gratuito y el reembolso queda acotado al monto no efectivo realmente pagado.
+func TestCancelReservationGuardiaDePago(t *testing.T) {
+	casos := []struct {
+		nombre        string
+		pago          *paymentRow
+		esperadoImp   float64
+		reembolsado   bool
+		creditosCount int
+	}{
+		{
+			nombre:        "sin pago inicial",
+			pago:          nil,
+			esperadoImp:   0,
+			reembolsado:   false,
+			creditosCount: 0,
+		},
+		{
+			nombre: "pago pendiente sin cobrar",
+			pago: &paymentRow{
+				ID:           uuid.New(),
+				MontoTotal:   100,
+				MontoDigital: 100,
+				Estado:       "pendiente",
+			},
+			esperadoImp:   0,
+			reembolsado:   false,
+			creditosCount: 0,
+		},
+		{
+			nombre: "pago pagado en efectivo",
+			pago: &paymentRow{
+				ID:            uuid.New(),
+				MontoTotal:    100,
+				MontoEfectivo: 100,
+				Estado:        "pagado",
+			},
+			esperadoImp:   0,
+			reembolsado:   false,
+			creditosCount: 0,
+		},
+		{
+			nombre: "pago mixto con descuento acota reembolso al monto pagado no efectivo",
+			pago: &paymentRow{
+				ID:             uuid.New(),
+				MontoTotal:     60,
+				MontoBilletera: 20,
+				MontoDigital:   40,
+				Estado:         "pagado",
+			},
+			esperadoImp:   60,
+			reembolsado:   true,
+			creditosCount: 1,
+		},
+	}
+
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			repo := &fakeRepo{
+				reserva:     reservaDePrueba("confirmada"),
+				distanciaKm: 5.0,
+				pago:        caso.pago,
+			}
+			svc, _, _, wallet, _, _, _ := servicioDePrueba(repo)
+
+			resp, err := svc.CancelReservation(context.Background(), idPasajeroPrueba, idReservaPrueba,
+				CancelReservationRequest{Motivo: "Cambio de planes"})
+			if err != nil {
+				t.Fatalf("CancelReservation devolvio error: %v", err)
+			}
+			if resp.ImporteReembolso != caso.esperadoImp || resp.Reembolsado != caso.reembolsado {
+				t.Fatalf("reembolso inesperado: importe=%v reembolsado=%v", resp.ImporteReembolso, resp.Reembolsado)
+			}
+			if len(wallet.creditos) != caso.creditosCount {
+				t.Fatalf("creditos en billetera: se esperaban %d y hay %d", caso.creditosCount, len(wallet.creditos))
+			}
+			if caso.creditosCount == 1 && wallet.creditos[0] != caso.esperadoImp {
+				t.Fatalf("monto acreditado %v, esperado %v", wallet.creditos[0], caso.esperadoImp)
+			}
+		})
+	}
+}
+
+// Dada una reserva de multiples asientos que finaliza anticipadamente, Cuando
+// se recalcula la tarifa, Entonces multiplica por asientos_reservados y solo
+// acredita la diferencia si existe un pago no efectivo en estado pagado.
+func TestEarlyFinishMultiAsientoYGuardiaDePago(t *testing.T) {
+	// Dos puntos separados aproximadamente 5.56 km (0.05 grados de latitud).
+	pickupLat, pickupLng := -12.0000, -77.0000
+	earlyLat, earlyLng := -12.0500, -77.0000
+	distReal := roundKm(geo.HaversineKm(geo.Point{Lat: pickupLat, Lng: pickupLng}, geo.Point{Lat: earlyLat, Lng: earlyLng}))
+	distReservada := roundKm(distReal * 2)
+
+	t.Run("por_asiento multiplica por asientos y acredita diferencia pagada", func(t *testing.T) {
+		reserva := reservaDePrueba("en_curso")
+		reserva.AsientosReservados = 2
+		reserva.PrecioTotal = 80
+		reserva.FraccionRecogida = 0
+		reserva.FraccionDestino = 1
+		reserva.DistanciaReservadaKm = distReservada
+		reserva.PickupLat = pickupLat
+		reserva.PickupLng = pickupLng
+
+		repo := &fakeRepo{
+			reserva: reserva,
+			pago: &paymentRow{
+				ID:           uuid.New(),
+				MontoTotal:   80,
+				MontoDigital: 80,
+				Estado:       "pagado",
+			},
+		}
+		svc, trip, _, wallet, _, _, _ := servicioDePrueba(repo)
+		trip.snap.TipoTarifa = "por_asiento"
+		trip.snap.PrecioAsientoCompleto = 40
+
+		resp, err := svc.EarlyFinish(context.Background(), idPasajeroPrueba, idReservaPrueba, EarlyFinishRequest{
+			Punto: PointInput{Lat: earlyLat, Lng: earlyLng},
+		})
+		if err != nil {
+			t.Fatalf("EarlyFinish devolvio error: %v", err)
+		}
+		if math.Abs(resp.PrecioNuevo-40.0) > 0.05 {
+			t.Fatalf("precio_nuevo esperado ~40.00 para 2 asientos al 50%%, se obtuvo %v", resp.PrecioNuevo)
+		}
+		if math.Abs(resp.CreditoPasajero-resp.Diferencia) > 0.01 || len(wallet.creditos) != 1 {
+			t.Fatalf("credito esperado igual a diferencia (%v), se obtuvo credito=%v count=%d", resp.Diferencia, resp.CreditoPasajero, len(wallet.creditos))
+		}
+	})
+
+	t.Run("por_km multiplica por asientos y acota credito al monto pagado no efectivo", func(t *testing.T) {
+		reserva := reservaDePrueba("en_curso")
+		reserva.AsientosReservados = 3
+		reserva.PrecioTotal = 60
+		reserva.FraccionRecogida = 0
+		reserva.FraccionDestino = 1
+		reserva.DistanciaReservadaKm = distReservada
+		reserva.PickupLat = pickupLat
+		reserva.PickupLng = pickupLng
+
+		repo := &fakeRepo{
+			reserva: reserva,
+			pago: &paymentRow{
+				ID:             uuid.New(),
+				MontoTotal:     15,
+				MontoBilletera: 5,
+				MontoDigital:   10,
+				Estado:         "pagado",
+			},
+		}
+		svc, trip, _, wallet, _, _, _ := servicioDePrueba(repo)
+		trip.snap.TipoTarifa = "por_km"
+		trip.snap.TarifaKm = 2.0
+
+		resp, err := svc.EarlyFinish(context.Background(), idPasajeroPrueba, idReservaPrueba, EarlyFinishRequest{
+			Punto: PointInput{Lat: earlyLat, Lng: earlyLng},
+		})
+		if err != nil {
+			t.Fatalf("EarlyFinish devolvio error: %v", err)
+		}
+		esperadoPrecio := roundPEN(2.0 * distReal * 3)
+		if resp.PrecioNuevo != esperadoPrecio {
+			t.Fatalf("precio_nuevo esperado %v para 3 asientos, se obtuvo %v", esperadoPrecio, resp.PrecioNuevo)
+		}
+		if resp.CreditoPasajero != 15 || len(wallet.creditos) != 1 || wallet.creditos[0] != 15 {
+			t.Fatalf("credito debia acotarse a 15 PEN pagados, se obtuvo %v (%v)", resp.CreditoPasajero, wallet.creditos)
+		}
+	})
+
+	t.Run("sin pago o en efectivo no acredita saldo", func(t *testing.T) {
+		for _, caso := range []struct {
+			nombre string
+			pago   *paymentRow
+		}{
+			{"sin pago", nil},
+			{"efectivo", &paymentRow{ID: uuid.New(), MontoTotal: 80, MontoEfectivo: 80, Estado: "pagado"}},
+		} {
+			t.Run(caso.nombre, func(t *testing.T) {
+				reserva := reservaDePrueba("en_curso")
+				reserva.AsientosReservados = 2
+				reserva.PrecioTotal = 80
+				reserva.FraccionRecogida = 0
+				reserva.FraccionDestino = 1
+				reserva.DistanciaReservadaKm = distReservada
+				reserva.PickupLat = pickupLat
+				reserva.PickupLng = pickupLng
+
+				repo := &fakeRepo{reserva: reserva, pago: caso.pago}
+				svc, trip, _, wallet, _, _, _ := servicioDePrueba(repo)
+				trip.snap.TipoTarifa = "por_asiento"
+				trip.snap.PrecioAsientoCompleto = 40
+
+				resp, err := svc.EarlyFinish(context.Background(), idPasajeroPrueba, idReservaPrueba, EarlyFinishRequest{
+					Punto: PointInput{Lat: earlyLat, Lng: earlyLng},
+				})
+				if err != nil {
+					t.Fatalf("EarlyFinish devolvio error: %v", err)
+				}
+				if resp.CreditoPasajero != 0 || len(wallet.creditos) != 0 {
+					t.Fatalf("no debia acreditarse saldo sin pago no efectivo: credito=%v creditos=%v", resp.CreditoPasajero, wallet.creditos)
+				}
+			})
+		}
+	})
+}
+
+// Dada una reserva aun en_curso, Cuando el pasajero envia una propina al
+// calificar, Entonces se rechaza con 409 TIP_NOT_ALLOWED antes de cobrar.
+func TestRateReservationPropinaRequiereCompletada(t *testing.T) {
+	repo := &fakeRepo{reserva: reservaDePrueba("en_curso")}
+	svc, _, _, wallet, _, _, _ := servicioDePrueba(repo)
+
+	_, err := svc.RateReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, RateRequest{
+		Puntuacion:    5,
+		PropinaMonto:  10,
+		PropinaMetodo: "digital",
+		ClientEventID: uuid.New().String(),
+	})
+	if err == nil {
+		t.Fatal("se esperaba rechazo 409 al enviar propina en reserva en_curso")
+	}
+	var appErr *httpx.AppError
+	if !errors.As(err, &appErr) || appErr.Status != http.StatusConflict || appErr.Code != "TIP_NOT_ALLOWED" {
+		t.Fatalf("error inesperado: %v", err)
+	}
+	if wallet.tipCmd != nil || repo.calificacion != nil {
+		t.Fatal("no debia procesarse propina ni insertar calificacion")
+	}
+}
+
+// Cuando APP_ENV=production, los overrides de X-Mock-Payment-Result se ignoran.
+func TestMockPaymentOutcomeIgnoradoEnProduccion(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+
+	ctx := WithMockPaymentOutcome(context.Background(), "failed")
+	if got := mockPaymentOutcome(ctx); got != "" {
+		t.Fatalf("se esperaba resultado simulado vacio en produccion, se obtuvo %q", got)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/reservations/test/board", nil)
+	req.Header.Set("X-Mock-Payment-Result", "failed")
+	if got := mockPaymentHeader(req); got != "" {
+		t.Fatalf("el header mock debia ignorarse en produccion, se obtuvo %q", got)
 	}
 }

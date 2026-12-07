@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"strconv"
+	"strings"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/config"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
@@ -17,10 +19,17 @@ type appProviders struct {
 	push     realtime.PushProvider
 }
 
+func allowStagingMockProviders(env string) bool {
+	if env != "staging" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_STAGING_MOCK_PROVIDERS")), "true")
+}
+
 func buildProviders(cfg *config.Config, hub *realtime.Hub, logger *slog.Logger) (appProviders, error) {
 	settings := cfg.Providers
 	var selected appProviders
-	useMocks := cfg.App.IsDevelopment() || cfg.App.Env == "test"
+	useMocks := cfg.App.IsDevelopment() || cfg.App.Env == "test" || allowStagingMockProviders(cfg.App.Env)
 
 	switch settings.OTPProvider {
 	case "smtp":

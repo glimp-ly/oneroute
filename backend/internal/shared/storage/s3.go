@@ -34,12 +34,13 @@ type S3Config struct {
 
 // S3Storage implements PresignedStorage using AWS SDK v2 S3 against Neon or S3-compatible endpoints.
 type S3Storage struct {
-	client              *s3.Client
-	presigner           *s3.PresignClient
-	publicURL           string
-	publicBucket        string
-	privateBucket       string
-	defaultPresignedTTL time.Duration
+	client                   *s3.Client
+	presigner                *s3.PresignClient
+	publicURL                string
+	publicBucket             string
+	privateBucket            string
+	includeBucketInPublicURL bool
+	defaultPresignedTTL      time.Duration
 }
 
 // NewS3Storage validates cfg and initializes an S3-compatible storage client.
@@ -62,12 +63,15 @@ func NewS3Storage(ctx context.Context, cfg S3Config) (*S3Storage, error) {
 		region = "us-east-1"
 	}
 
-	publicURL := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
+	rawPublicURL := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
+	publicURL := rawPublicURL
 	if publicURL == "" {
 		publicURL = endpoint
 	} else if !strings.HasPrefix(publicURL, "http://") && !strings.HasPrefix(publicURL, "https://") {
 		publicURL = "https://" + publicURL
 	}
+	sameAsEndpoint := strings.EqualFold(publicURL, endpoint)
+	includeBucketInPublicURL := sameAsEndpoint && (rawPublicURL != "" || cfg.UsePathStyle)
 
 	ttl := cfg.DefaultPresignedTTL
 	if ttl <= 0 {
@@ -90,12 +94,13 @@ func NewS3Storage(ctx context.Context, cfg S3Config) (*S3Storage, error) {
 	})
 
 	return &S3Storage{
-		client:              client,
-		presigner:           s3.NewPresignClient(client),
-		publicURL:           publicURL,
-		publicBucket:        publicBucket,
-		privateBucket:       privateBucket,
-		defaultPresignedTTL: ttl,
+		client:                   client,
+		presigner:                s3.NewPresignClient(client),
+		publicURL:                publicURL,
+		publicBucket:             publicBucket,
+		privateBucket:            privateBucket,
+		includeBucketInPublicURL: includeBucketInPublicURL,
+		defaultPresignedTTL:      ttl,
 	}, nil
 }
 
@@ -115,7 +120,7 @@ func (s *S3Storage) BuildPublicURL(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return buildPublicURL(s.publicURL, s.publicBucket, cleanKey), nil
+	return buildObjectPublicURL(s.publicURL, s.publicBucket, cleanKey, s.includeBucketInPublicURL), nil
 }
 
 // GeneratePresignedUploadURL creates a short-lived presigned PUT URL with MIME/size validation
@@ -139,7 +144,7 @@ func (s *S3Storage) GeneratePresignedUploadURL(ctx context.Context, req Presigne
 	var pubURL string
 	if req.Target == BucketTargetPublic {
 		bucket = s.publicBucket
-		pubURL = buildPublicURL(s.publicURL, s.publicBucket, objectKey)
+		pubURL = buildObjectPublicURL(s.publicURL, s.publicBucket, objectKey, s.includeBucketInPublicURL)
 	}
 
 	presigned, err := s.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
@@ -203,7 +208,7 @@ func (s *S3Storage) UploadPublic(ctx context.Context, key string, r io.Reader, s
 	if err != nil {
 		return "", err
 	}
-	return buildPublicURL(s.publicURL, s.publicBucket, cleanKey), nil
+	return buildObjectPublicURL(s.publicURL, s.publicBucket, cleanKey, s.includeBucketInPublicURL), nil
 }
 
 // UploadPrivate uploads an object directly to the private documents bucket and returns its sanitized key.

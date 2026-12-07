@@ -115,18 +115,41 @@ func (p *Port) EnsureUserWallets(ctx context.Context, tx pgx.Tx, userID uuid.UUI
 	return nil
 }
 
+const (
+	cfgKeyMinCommissionPublish  = "comision.saldo_minimo_publicar_pen"
+	cfgKeyMinCommissionFallback = "billetera.saldo_minimo_comisiones_pen"
+	delayedCreditInitialState   = "programado"
+)
+
+func readMinCommissionBalance(ctx context.Context, q dbQuerier) (float64, error) {
+	var rawCfg []byte
+	cfgErr := q.QueryRow(ctx, `
+		SELECT valor
+		FROM configuracion
+		WHERE clave IN ($1, $2)
+		ORDER BY CASE clave
+			WHEN $1 THEN 1
+			ELSE 2
+		END
+		LIMIT 1
+	`, cfgKeyMinCommissionPublish, cfgKeyMinCommissionFallback).Scan(&rawCfg)
+	if cfgErr == nil {
+		return parseConfigFloat(rawCfg, 0.0), nil
+	}
+	if errors.Is(cfgErr, pgx.ErrNoRows) {
+		return 0.0, nil
+	}
+	return 0.0, db.MapPgError(cfgErr)
+}
+
 func (p *Port) HasSufficientCommissionBalance(ctx context.Context, userID uuid.UUID) (bool, error) {
 	if p == nil || p.pool == nil {
 		return false, fmt.Errorf("payments_wallets: pool is nil")
 	}
 
-	minRequired := 0.0
-	var rawCfg []byte
-	cfgErr := p.pool.QueryRow(ctx, `SELECT valor FROM configuracion WHERE clave = 'billetera.saldo_minimo_comisiones_pen'`).Scan(&rawCfg)
-	if cfgErr == nil {
-		minRequired = parseConfigFloat(rawCfg, 0.0)
-	} else if !errors.Is(cfgErr, pgx.ErrNoRows) {
-		return false, db.MapPgError(cfgErr)
+	minRequired, cfgErr := readMinCommissionBalance(ctx, p.pool)
+	if cfgErr != nil {
+		return false, cfgErr
 	}
 
 	var saldo float64
@@ -223,10 +246,10 @@ func (p *Port) creditPassenger(
 	return nil
 }
 
-func (p *Port) ScheduleDelayedCredit(
+func insertDelayedCredit(
 	ctx context.Context,
-	tx pgx.Tx,
-	reservaID, modID, pagoID, userID uuid.UUID,
+	q dbQuerier,
+	reservaID, modID, pagoID uuid.UUID,
 	amount float64,
 	availableAt time.Time,
 	reason string,
@@ -235,8 +258,6 @@ func (p *Port) ScheduleDelayedCredit(
 	if rounded <= 0 {
 		return nil
 	}
-	_ = userID
-	q := p.querier(tx)
 
 	var monedaID uuid.UUID
 	if err := q.QueryRow(ctx, `SELECT id FROM moneda WHERE codigo = 'PEN' AND activo = TRUE LIMIT 1`).Scan(&monedaID); err != nil {
@@ -257,9 +278,21 @@ func (p *Port) ScheduleDelayedCredit(
 			pago_id, reserva_id, reserva_modificacion_id, moneda_id,
 			monto, destino, estado, motivo, disponible_at
 		)
-		VALUES ($1, $2, $3, $4, $5::numeric(12,2), 'billetera', 'pendiente', $6, $7)
-	`, pagoID, reservaID, modPtr, monedaID, fmt.Sprintf("%.2f", rounded), motivo, availableAt)
+		VALUES ($1, $2, $3, $4, $5::numeric(12,2), 'billetera', $6, $7, $8)
+	`, pagoID, reservaID, modPtr, monedaID, fmt.Sprintf("%.2f", rounded), delayedCreditInitialState, motivo, availableAt)
 	return db.MapPgError(err)
+}
+
+func (p *Port) ScheduleDelayedCredit(
+	ctx context.Context,
+	tx pgx.Tx,
+	reservaID, modID, pagoID, userID uuid.UUID,
+	amount float64,
+	availableAt time.Time,
+	reason string,
+) error {
+	_ = userID
+	return insertDelayedCredit(ctx, p.querier(tx), reservaID, modID, pagoID, amount, availableAt, reason)
 }
 
 func parseConfigFloat(raw []byte, fallback float64) float64 {

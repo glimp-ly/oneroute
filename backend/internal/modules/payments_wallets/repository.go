@@ -187,6 +187,9 @@ func (r *Repository) CreateRecharge(ctx context.Context, userID uuid.UUID, req R
 	var result *RechargeDTO
 
 	err := db.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
+			req.ClientEventID = nil
+		}
 		if req.ClientEventID != nil {
 			existing, err := findRechargeByClientEvent(ctx, tx, *req.ClientEventID)
 			if err != nil {
@@ -366,15 +369,101 @@ func getRechargeByID(ctx context.Context, q db.DBTX, rechargeID uuid.UUID) (*Rec
 	return &dto, nil
 }
 
+type withdrawalLookup struct {
+	usuarioID uuid.UUID
+	dto       *WithdrawalDTO
+}
+
+func withdrawalIDForClientEvent(clientEventID uuid.UUID) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("retiro:"+clientEventID.String()))
+}
+
+func findWithdrawalByID(ctx context.Context, q db.DBTX, withdrawalID uuid.UUID) (*withdrawalLookup, error) {
+	var lookup withdrawalLookup
+	var dto WithdrawalDTO
+	var entidad, cuenta, referencia, motivo string
+
+	err := q.QueryRow(ctx, `
+		SELECT usuario_id,
+		       id,
+		       billetera_id,
+		       monto::float8,
+		       metodo_retiro,
+		       COALESCE(entidad_financiera, ''),
+		       COALESCE(cuenta_enmascarada, ''),
+		       COALESCE(referencia_externa, ''),
+		       estado,
+		       COALESCE(motivo_rechazo, ''),
+		       solicitado_at,
+		       procesado_at
+		FROM retiro
+		WHERE id = $1
+		LIMIT 1
+	`, withdrawalID).Scan(
+		&lookup.usuarioID,
+		&dto.ID,
+		&dto.BilleteraID,
+		&dto.Monto,
+		&dto.MetodoRetiro,
+		&entidad,
+		&cuenta,
+		&referencia,
+		&dto.Estado,
+		&motivo,
+		&dto.SolicitadoAt,
+		&dto.ProcesadoAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, db.MapPgError(err)
+	}
+	dto.EntidadFinanciera = entidad
+	dto.CuentaEnmascarada = cuenta
+	dto.ReferenciaExterna = referencia
+	dto.MotivoRechazo = motivo
+	lookup.dto = &dto
+	return &lookup, nil
+}
+
 // PrepareWithdrawal debits the earnings wallet and records a withdrawal in procesando state.
 func (r *Repository) PrepareWithdrawal(ctx context.Context, userID uuid.UUID, req WithdrawalRequest) (*WithdrawalDTO, error) {
+	dto, _, err := r.prepareWithdrawal(ctx, userID, req)
+	return dto, err
+}
+
+func (r *Repository) prepareWithdrawal(ctx context.Context, userID uuid.UUID, req WithdrawalRequest) (*WithdrawalDTO, bool, error) {
 	var result *WithdrawalDTO
+	var existed bool
 
 	err := db.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
+			req.ClientEventID = nil
+		}
+
 		wallet, err := lockWalletByType(ctx, tx, userID, WalletTypeEarnings)
 		if err != nil {
 			return err
 		}
+
+		withdrawalID := uuid.New()
+		if req.ClientEventID != nil {
+			withdrawalID = withdrawalIDForClientEvent(*req.ClientEventID)
+			existing, err := findWithdrawalByID(ctx, tx, withdrawalID)
+			if err != nil {
+				return err
+			}
+			if existing != nil {
+				if existing.usuarioID != userID {
+					return httpx.Conflict("CONFLICT", "El identificador de retiro ya fue utilizado.")
+				}
+				result = existing.dto
+				existed = true
+				return nil
+			}
+		}
+
 		if !wallet.Activa {
 			return httpx.Conflict("WALLET_INACTIVE", "La billetera de ganancias esta inactiva.")
 		}
@@ -382,7 +471,6 @@ func (r *Repository) PrepareWithdrawal(ctx context.Context, userID uuid.UUID, re
 			return httpx.Conflict("INSUFFICIENT_WALLET_BALANCE", "Saldo insuficiente en la billetera de ganancias.")
 		}
 
-		withdrawalID := uuid.New()
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO retiro (
 				id, billetera_id, usuario_id, monto, moneda_id,
@@ -434,9 +522,9 @@ func (r *Repository) PrepareWithdrawal(ctx context.Context, userID uuid.UUID, re
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return result, nil
+	return result, existed, nil
 }
 
 // CompleteWithdrawal marks a withdrawal as paid by the payment provider.

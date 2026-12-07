@@ -1,7 +1,10 @@
 package com.oneroute.feature.profile
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,38 +18,33 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AirlineSeatReclineNormal
-import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.MilitaryTech
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +52,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,9 +73,9 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
-import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
+import com.oneroute.core.theme.DangerContainer
 import com.oneroute.core.theme.DangerRed
 import com.oneroute.core.theme.EcoContainer
 import com.oneroute.core.theme.EcoTeal
@@ -87,12 +84,15 @@ import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
 import com.oneroute.core.theme.SoftContainer
+import com.oneroute.core.theme.SuccessContainer
 import com.oneroute.core.theme.SuccessGreen
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
+import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.auth.parsedVehicles
 import kotlinx.coroutines.launch
 
 @Composable
@@ -106,6 +106,66 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
     var editedName by remember(user.name) { mutableStateOf(user.name) }
     var logoutDialog by remember { mutableStateOf(false) }
     var googleLinking by remember { mutableStateOf(false) }
+
+    val identityStatus = authController?.identityStatus
+    val driverStatus = authController?.driverStatus
+    val uploadBusy = authController?.uploadBusy == true
+    val remoteVehicles = driverStatus?.parsedVehicles().orEmpty()
+    val primaryRemoteVehicle = remoteVehicles.firstOrNull()
+
+    LaunchedEffect(state.isAuthenticated, authController) {
+        if (state.isAuthenticated && authController != null) {
+            authController.syncIdentityVerification()
+            authController.syncDriverStatus()
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null && authController != null && state.isAuthenticated) {
+            authController.uploadProfilePhoto(context, uri) { _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val dniEstado = when {
+        state.identityVerified || identityStatus?.estado == "aprobado" -> "aprobado"
+        else -> identityStatus?.estado.orEmpty()
+    }
+    val driverEstado = when {
+        state.driverApproved || driverStatus?.estado == "aprobado" -> "aprobado"
+        else -> driverStatus?.estado.orEmpty()
+    }
+
+    val (dniBadgeSubtitle, dniTint, dniBg) = when (dniEstado) {
+        "aprobado" -> Triple("Validada oficialmente", SuccessGreen, SuccessContainer)
+        "en_revision", "pendiente" -> Triple("En revisión", WarningAmber, WarningContainer)
+        "rechazado" -> Triple("Rechazada - Reenviar", DangerRed, DangerContainer)
+        else -> Triple("Pendiente de verificación", PrimaryBlueDark, PrimaryContainer)
+    }
+    val dniShortLabel = when (dniEstado) {
+        "aprobado" -> "Verificado"
+        "en_revision", "pendiente" -> "En revisión"
+        "rechazado" -> "Rechazado"
+        else -> "Pendiente"
+    }
+
+    val (driverBadgeSubtitle, driverTint, driverBg) = when (driverEstado) {
+        "aprobado" -> Triple("Habilitado para conducir", SuccessGreen, SuccessContainer)
+        "pendiente", "en_revision" -> Triple("Solicitud en revisión", WarningAmber, WarningContainer)
+        "rechazado" -> Triple("Solicitud rechazada", DangerRed, DangerContainer)
+        else -> Triple("Postular como conductor", PrimaryBlueDark, PrimaryContainer)
+    }
+    val driverShortLabel = when (driverEstado) {
+        "aprobado" -> "Aprobado"
+        "pendiente", "en_revision" -> "En revisión"
+        "rechazado" -> "Rechazado"
+        else -> "Sin perfil"
+    }
+
+    val totalRemoteDocs = (identityStatus?.documentos?.size ?: 0) + (driverStatus?.documentos?.size ?: 0)
 
     if (editDialog) {
         AlertDialog(
@@ -156,12 +216,7 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                 title = "Perfil y Vehículo",
                 showBrandLogo = true,
                 onHelp = { nav.navigate(Route.HelpCenter) },
-                avatarInitials = user.initials,
-                actions = {
-                    IconButton(onClick = { Toast.makeText(context, "Ajustes generales", Toast.LENGTH_SHORT).show() }) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "Ajustes", tint = TextSecondary)
-                    }
-                }
+                avatarInitials = user.initials
             )
         },
         bottomBar = {
@@ -180,58 +235,203 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                     AvatarBadge(
                         initials = user.initials,
                         size = 86,
-                        verified = if (state.isAuthenticated) state.identityVerified else true
+                        verified = if (state.isAuthenticated) state.identityVerified else true,
+                        photoUrl = authController?.profilePhotoUrl,
+                        modifier = if (state.isAuthenticated && authController != null && !uploadBusy) {
+                            Modifier.clickable { photoPicker.launch("image/*") }
+                        } else {
+                            Modifier
+                        }
                     )
                     Text(user.name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                     StatusPill(user.level, container = PrimaryContainer, content = PrimaryBlueDark)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(color = SoftContainer, shape = CircleShape) {
-                            RatingLabel(user.rating, suffix = "(${user.reviewCount})", modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                            RatingLabel(
+                                rating = user.rating,
+                                suffix = if (state.isAuthenticated) null else "(${user.reviewCount})",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
-                            Text("Desde ${user.memberSince}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        if (state.isAuthenticated) {
+                            Text(user.email, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                                Text("Desde ${user.memberSince}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
                         }
                     }
-                    Surface(onClick = { editDialog = true }, color = PrimaryContainer, shape = CircleShape) {
-                        Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
-                            Text("Editar perfil", style = MaterialTheme.typography.labelLarge, color = PrimaryBlueDark)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(onClick = { editDialog = true }, color = PrimaryContainer, shape = CircleShape) {
+                            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
+                                Text("Editar perfil", style = MaterialTheme.typography.labelLarge, color = PrimaryBlueDark)
+                            }
+                        }
+                        if (state.isAuthenticated && authController != null) {
+                            Surface(
+                                onClick = { if (!uploadBusy) photoPicker.launch("image/*") },
+                                color = SoftContainer,
+                                shape = CircleShape
+                            ) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = if (uploadBusy) "Subiendo..." else "Cambiar foto",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = PrimaryBlueDark
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile(Icons.Rounded.DirectionsCar, user.sharedTrips.toString(), "Viajes\ncompartidos", Modifier.weight(1f))
-                    StatTile(Icons.Rounded.Schedule, "${user.punctuality}%", "Índice\npuntual", Modifier.weight(1f))
-                    StatTile(Icons.Rounded.Eco, user.co2SavedKg.toString(), "kg CO₂\nsalvados", Modifier.weight(1f), eco = true)
+                if (state.isAuthenticated) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatTile(Icons.Rounded.DirectionsCar, user.sharedTrips.toString(), "Viajes\ncompartidos", Modifier.weight(1f))
+                        StatTile(Icons.Rounded.VerifiedUser, dniShortLabel, "Estado\nDNI", Modifier.weight(1f))
+                        StatTile(Icons.Rounded.Badge, driverShortLabel, "Perfil\nConductor", Modifier.weight(1f))
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatTile(Icons.Rounded.DirectionsCar, user.sharedTrips.toString(), "Viajes\ncompartidos", Modifier.weight(1f))
+                        StatTile(Icons.Rounded.Schedule, "${user.punctuality}%", "Índice\npuntual", Modifier.weight(1f))
+                        StatTile(Icons.Rounded.Eco, user.co2SavedKg.toString(), "kg CO2\nsalvados", Modifier.weight(1f), eco = true)
+                    }
                 }
             }
 
             item {
-                SectionHeader("Insignias de Confianza", action = "4 de 4 activas")
+                SectionHeader("Verificación de Cuenta")
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
-                        TrustBadgeCard(Icons.Rounded.VerifiedUser, "Identidad DNI", "Validada oficialmente", PrimaryBlue, PrimaryContainer)
+                        TrustBadgeCard(
+                            icon = Icons.Rounded.VerifiedUser,
+                            title = "Identidad DNI",
+                            subtitle = if (state.isAuthenticated) dniBadgeSubtitle else "Verificación DNI",
+                            tint = if (state.isAuthenticated) dniTint else PrimaryBlue,
+                            bg = if (state.isAuthenticated) dniBg else PrimaryContainer,
+                            onClick = { nav.navigate(Route.DocumentVerification) }
+                        )
                     }
-                    if (state.driverModeEnabled) {
-                        item {
-                            TrustBadgeCard(Icons.Rounded.MilitaryTech, "Top Conductor", "+200 viajes • 5.0", WarningAmber, WarningContainer)
-                        }
+                    item {
+                        TrustBadgeCard(
+                            icon = Icons.Rounded.DirectionsCar,
+                            title = "Perfil Conductor",
+                            subtitle = if (state.isAuthenticated) driverBadgeSubtitle else "Registro vehicular",
+                            tint = if (state.isAuthenticated) driverTint else PrimaryBlue,
+                            bg = if (state.isAuthenticated) driverBg else PrimaryContainer,
+                            onClick = { nav.navigate(Route.VehicleRegistration) }
+                        )
                     }
                 }
             }
 
-            if (state.driverModeEnabled) {
+            if (state.isAuthenticated) {
+                item {
+                    SectionHeader(
+                        if (primaryRemoteVehicle != null) "Mi Vehículo Registrado" else "Vehículo y Conductor"
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (primaryRemoteVehicle != null) {
+                        val vehicleStatusLabel = when (primaryRemoteVehicle.estado.ifBlank { driverEstado }) {
+                            "aprobado" -> "Verificado y Aprobado"
+                            "pendiente", "en_revision" -> "Solicitud en revisión"
+                            "rechazado" -> "Observado - Reenviar"
+                            else -> "Registrado"
+                        }
+                        val vehicleBadgeColor = when (primaryRemoteVehicle.estado.ifBlank { driverEstado }) {
+                            "aprobado" -> SuccessGreen
+                            "pendiente", "en_revision" -> WarningAmber
+                            "rechazado" -> DangerRed
+                            else -> PrimaryBlueDark
+                        }
+                        val titleText = listOfNotNull(
+                            primaryRemoteVehicle.marca.takeIf { it.isNotBlank() },
+                            primaryRemoteVehicle.modelo.takeIf { it.isNotBlank() },
+                            primaryRemoteVehicle.anio?.toString()
+                        ).joinToString(" ")
+                        AppCard(onClick = { nav.navigate(Route.VehicleRegistration) }, corner = 24) {
+                            Column {
+                                VehicleBannerCanvas(badge = vehicleStatusLabel, badgeColor = vehicleBadgeColor)
+                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = titleText.ifBlank { "Vehículo registrado" },
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = TextPrimary
+                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (!primaryRemoteVehicle.color.isNullOrBlank()) {
+                                                Text(primaryRemoteVehicle.color, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                            }
+                                            if (primaryRemoteVehicle.placa.isNotBlank()) {
+                                                StatusPill(primaryRemoteVehicle.placa, container = SoftContainer, content = TextPrimary)
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(Icons.Rounded.AirlineSeatReclineNormal, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                            Text("${primaryRemoteVehicle.capacidadPasajeros} plazas autorizadas", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
+                                        }
+                                    }
+                                    IconBubble(Icons.AutoMirrored.Rounded.KeyboardArrowRight, size = 40, container = SoftContainer, tint = TextPrimary)
+                                }
+                            }
+                        }
+                    } else {
+                        val needsDni = !state.identityVerified
+                        AppCard(
+                            onClick = {
+                                if (needsDni) nav.navigate(Route.DocumentVerification)
+                                else nav.navigate(Route.VehicleRegistration)
+                            },
+                            container = SoftContainer,
+                            corner = 22
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IconBubble(
+                                    icon = if (needsDni) Icons.Rounded.VerifiedUser else Icons.Rounded.DirectionsCar,
+                                    size = 42,
+                                    container = PrimaryContainer,
+                                    tint = PrimaryBlueDark
+                                )
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (needsDni) "Verifica tu DNI para conducir" else "Registra tu vehículo",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = if (needsDni) {
+                                            "Primero valida tu identidad para habilitar la postulación de conductor."
+                                        } else {
+                                            "Adjunta licencia, SOAT y tarjeta de propiedad para publicar viajes."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextMuted)
+                            }
+                        }
+                    }
+                }
+            } else if (state.driverModeEnabled) {
                 item {
                     SectionHeader("Mi Vehículo Registrado")
                     Spacer(Modifier.height(8.dp))
                     AppCard(onClick = { nav.navigate(Route.VehicleRegistration) }, corner = 24) {
                         Column {
-                            VehicleBannerCanvas(badge = "Verificado y Aprobado")
+                            VehicleBannerCanvas(badge = "Vista previa")
                             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("${vehicle.model} ${vehicle.year}", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
@@ -259,7 +459,7 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                         if (authController != null && state.isAuthenticated) {
                             SettingsRow(
                                 icon = Icons.Rounded.Link,
-                                title = if (googleLinking) "Vinculando Google…" else "Vincular Google",
+                                title = if (googleLinking) "Vinculando Google..." else "Vincular Google",
                                 subtitle = "Usa tu cuenta de Google para iniciar sesión",
                                 onClick = {
                                     if (!googleLinking) {
@@ -291,17 +491,22 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                         HorizontalDivider(color = OutlineSoft)
                         SettingsRow(
                             icon = Icons.Rounded.Description,
-                            title = "Documentos y Certificaciones",
-                            subtitle = "${state.documents.size} de ${state.documents.size} vigentes",
-                            subtitleColor = SuccessGreen,
+                            title = "Documentos y Verificación DNI",
+                            subtitle = if (state.isAuthenticated) {
+                                "DNI: $dniShortLabel • $totalRemoteDocs documento(s)"
+                            } else {
+                                "${state.documents.size} documento(s)"
+                            },
+                            subtitleColor = if (state.isAuthenticated) dniTint else SuccessGreen,
                             onClick = { nav.navigate(Route.DocumentVerification) }
                         )
                         HorizontalDivider(color = OutlineSoft)
                         SettingsRow(
-                            icon = Icons.Rounded.Tune,
-                            title = "Preferencias de Viaje",
-                            subtitle = "Música suave • No fumar • Mascotas sí",
-                            onClick = { Toast.makeText(context, "Preferencias actualizadas", Toast.LENGTH_SHORT).show() }
+                            icon = Icons.Rounded.DirectionsCar,
+                            title = "Vehículo y Perfil de Conductor",
+                            subtitle = if (state.isAuthenticated) driverBadgeSubtitle else "Gestionar vehículo",
+                            subtitleColor = if (state.isAuthenticated) driverTint else TextSecondary,
+                            onClick = { nav.navigate(Route.VehicleRegistration) }
                         )
                         HorizontalDivider(color = OutlineSoft)
                         SettingsRow(
@@ -334,19 +539,32 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
 }
 
 @Composable
-private fun StatTile(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String, modifier: Modifier = Modifier, eco: Boolean = false) {
+private fun StatTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    eco: Boolean = false
+) {
     AppCard(modifier = modifier, container = SoftContainer, corner = 20) {
         Column(Modifier.fillMaxWidth().padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             IconBubble(icon, size = 34, container = if (eco) EcoContainer else PrimaryContainer, tint = if (eco) EcoTeal else PrimaryBlue)
-            Text(value, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
     }
 }
 
 @Composable
-private fun TrustBadgeCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, tint: Color, bg: Color) {
-    AppCard(container = SoftContainer, corner = 18, modifier = Modifier.width(210.dp)) {
+private fun TrustBadgeCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color,
+    bg: Color,
+    onClick: () -> Unit
+) {
+    AppCard(onClick = onClick, container = SoftContainer, corner = 18, modifier = Modifier.width(220.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             IconBubble(icon, size = 38, container = bg, tint = tint)
             Column {
@@ -358,7 +576,11 @@ private fun TrustBadgeCard(icon: androidx.compose.ui.graphics.vector.ImageVector
 }
 
 @Composable
-internal fun VehicleBannerCanvas(badge: String, bottomText: String? = null) {
+internal fun VehicleBannerCanvas(
+    badge: String,
+    bottomText: String? = null,
+    badgeColor: Color = SuccessGreen
+) {
     Box(Modifier.fillMaxWidth().height(128.dp)) {
         Canvas(Modifier.fillMaxSize()) {
             drawRect(Brush.linearGradient(listOf(Color(0xFF0F2149), Color(0xFF1E3A8A), Color(0xFF334155))))
@@ -373,7 +595,7 @@ internal fun VehicleBannerCanvas(badge: String, bottomText: String? = null) {
         StatusPill(
             badge,
             container = CardSurface,
-            content = SuccessGreen,
+            content = badgeColor,
             modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
         )
         if (bottomText != null) {
@@ -396,15 +618,16 @@ private fun SettingsRow(
     onClick: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().let { it }.padding(horizontal = 14.dp, vertical = 14.dp),
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconBubble(icon, size = 38, container = PrimaryContainer, tint = PrimaryBlueDark)
-        Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Column {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor)
-            }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextMuted)
     }

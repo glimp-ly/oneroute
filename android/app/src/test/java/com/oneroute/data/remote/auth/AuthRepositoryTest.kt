@@ -263,4 +263,254 @@ class AuthRepositoryTest {
         assertEquals("Ana" to "Perez", splitFullName("Ana Perez"))
         assertEquals("Ana Maria" to "Perez Diaz", splitFullName("Ana Maria Perez Diaz"))
     }
+
+    @Test
+    fun requestProfilePhotoUpload_patchesMeAndReturnsPresignedUrl() = runTest {
+        tokenStore.saveTokens(TokenPair("acc", "ref"))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "url": "https://r2.oneroute.pe/public-media/avatars/u1.webp?sig=abc",
+                    "method": "PUT",
+                    "bucket": "public-media",
+                    "object_key": "avatars/u1.webp",
+                    "public_url": "https://cdn.oneroute.pe/avatars/u1.webp",
+                    "expires_at": "2026-12-07T02:00:00Z",
+                    "headers": {
+                      "Content-Type": "image/webp"
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.requestProfilePhotoUpload(mimeType = "image/webp", contentLength = 42000L)
+        assertTrue(result is ApiResult.Success)
+        val data = (result as ApiResult.Success).data
+        assertEquals("https://r2.oneroute.pe/public-media/avatars/u1.webp?sig=abc", data.url)
+        assertEquals("public-media", data.bucket)
+        assertEquals("avatars/u1.webp", data.objectKey)
+        assertEquals("https://cdn.oneroute.pe/avatars/u1.webp", data.publicUrl)
+        assertEquals("image/webp", data.headers["Content-Type"])
+
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/api/v1/me", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains(""""foto_perfil":"""))
+        assertTrue(body.contains(""""mime_type":"image/webp""""))
+        assertTrue(body.contains(""""content_length":42000"""))
+    }
+
+    @Test
+    fun getIdentityVerification_parsesStatusAndDocuments() = runTest {
+        tokenStore.saveTokens(TokenPair("acc", "ref"))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "id": "ver-101",
+                    "estado": "en_revision",
+                    "motivo_rechazo": null,
+                    "documentos": [
+                      {
+                        "id": "doc-1",
+                        "tipo": "dni",
+                        "estado": "pendiente",
+                        "url": "https://r2.oneroute.pe/private-docs/kyc/dni.jpg?sig=1"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.getIdentityVerification()
+        assertTrue(result is ApiResult.Success)
+        val data = (result as ApiResult.Success).data
+        assertEquals("ver-101", data.id)
+        assertEquals("en_revision", data.estado)
+        assertEquals(1, data.documentos.size)
+        assertEquals("dni", data.documentos.first().tipo)
+
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/api/v1/identity/verification", req.path)
+    }
+
+    @Test
+    fun submitIdentityVerification_postsDniPayloadAndReturnsPresignedUploads() = runTest {
+        tokenStore.saveTokens(TokenPair("acc", "ref"))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "id": "app-201",
+                    "estado": "pendiente",
+                    "documentos": [
+                      {
+                        "url": "https://r2.oneroute.pe/private-docs/kyc/dni.jpg?sig=put1",
+                        "method": "PUT",
+                        "bucket": "private-docs",
+                        "object_key": "kyc/dni.jpg",
+                        "headers": {
+                          "Content-Type": "image/jpeg"
+                        }
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.submitIdentityVerification(
+            dniNumber = " 71234567 ",
+            docs = listOf(
+                IdentityDocumentRequestDto(
+                    tipoDocumento = "dni",
+                    mimeType = "image/jpeg",
+                    contentLength = 123456L
+                )
+            )
+        )
+        assertTrue(result is ApiResult.Success)
+        val data = (result as ApiResult.Success).data
+        assertEquals("app-201", data.id)
+        assertEquals("pendiente", data.estado)
+        assertEquals(1, data.documentos.size)
+        assertEquals("private-docs", data.documentos.first().bucket)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/identity/verification", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains(""""numero_documento":"71234567""""))
+        assertTrue(body.contains(""""tipo_documento":"DNI""""))
+        assertTrue(body.contains(""""tipo_documento":"dni""""))
+        assertTrue(body.contains(""""mime_type":"image/jpeg""""))
+        assertTrue(body.contains(""""content_length":123456"""))
+    }
+
+    @Test
+    fun getDriverStatus_parsesVehiclesAndDocuments() = runTest {
+        tokenStore.saveTokens(TokenPair("acc", "ref"))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "id": "drv-301",
+                    "estado": "aprobado",
+                    "vehiculos": [
+                      {
+                        "id": "veh-1",
+                        "placa": "ABC-123",
+                        "marca": "Toyota",
+                        "modelo": "Yaris",
+                        "anio": 2022,
+                        "color": "Plata",
+                        "capacidad_pasajeros": 4,
+                        "estado": "aprobado"
+                      }
+                    ],
+                    "documentos": [
+                      {
+                        "id": "doc-soat",
+                        "tipo": "soat",
+                        "estado": "aprobado",
+                        "url": "https://r2.oneroute.pe/private-docs/driver/soat.pdf?sig=2"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.getDriverStatus()
+        assertTrue(result is ApiResult.Success)
+        val data = (result as ApiResult.Success).data
+        assertEquals("drv-301", data.id)
+        assertEquals("aprobado", data.estado)
+        val vehicles = data.parsedVehicles()
+        assertEquals(1, vehicles.size)
+        assertEquals("ABC-123", vehicles.first().placa)
+        assertEquals("Toyota", vehicles.first().marca)
+        assertEquals("Yaris", vehicles.first().modelo)
+        assertEquals(2022, vehicles.first().anio)
+        assertEquals(4, vehicles.first().capacidadPasajeros)
+        assertEquals(1, data.documentos.size)
+
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/api/v1/driver/status", req.path)
+    }
+
+    @Test
+    fun applyDriver_postsVehicleAndThreeDocumentsReturningPresignedUrls() = runTest {
+        tokenStore.saveTokens(TokenPair("acc", "ref"))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "id": "drv-app-401",
+                    "estado": "pendiente",
+                    "documentos": [
+                      {"url": "https://r2.oneroute.pe/private-docs/lic.jpg", "method": "PUT", "object_key": "driver/lic.jpg"},
+                      {"url": "https://r2.oneroute.pe/private-docs/soat.pdf", "method": "PUT", "object_key": "driver/soat.pdf"},
+                      {"url": "https://r2.oneroute.pe/private-docs/tp.jpg", "method": "PUT", "object_key": "driver/tp.jpg"}
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val request = DriverApplyRequestDto(
+            vehiculo = DriverVehicleRequestDto(
+                placa = "XYZ-987",
+                marca = "Hyundai",
+                modelo = "Accent",
+                anio = 2021,
+                color = "Blanco",
+                capacidadPasajeros = 4
+            ),
+            documentos = listOf(
+                IdentityDocumentRequestDto("licencia", "image/jpeg", 54000L),
+                IdentityDocumentRequestDto("soat", "application/pdf", 88000L),
+                IdentityDocumentRequestDto("tarjeta_propiedad", "image/png", 61000L)
+            )
+        )
+
+        val result = repo.applyDriver(request)
+        assertTrue(result is ApiResult.Success)
+        val data = (result as ApiResult.Success).data
+        assertEquals("drv-app-401", data.id)
+        assertEquals("pendiente", data.estado)
+        assertEquals(3, data.documentos.size)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/driver/apply", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains(""""placa":"XYZ-987""""))
+        assertTrue(body.contains(""""marca":"Hyundai""""))
+        assertTrue(body.contains(""""capacidad_pasajeros":4"""))
+        assertTrue(body.contains(""""tipo_documento":"licencia""""))
+        assertTrue(body.contains(""""tipo_documento":"soat""""))
+        assertTrue(body.contains(""""tipo_documento":"tarjeta_propiedad""""))
+    }
 }

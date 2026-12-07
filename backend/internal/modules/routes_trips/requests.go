@@ -191,7 +191,11 @@ func (s *Service) RejectRequest(ctx context.Context, conductorID, solicitudID uu
 		return nil, httpx.Internal(errors.New("routes_trips: BookingPort no configurado"))
 	}
 
-	var pasajeroID uuid.UUID
+	var (
+		pasajeroID uuid.UUID
+		viajeID    uuid.UUID
+	)
+	motivo := trimSpace(req.Motivo)
 
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		proy, err := s.repo.LockAndProjectRequest(ctx, tx, solicitudID, conductorID)
@@ -210,7 +214,8 @@ func (s *Service) RejectRequest(ctx context.Context, conductorID, solicitudID uu
 		}
 
 		pasajeroID = proy.PasajeroID
-		return s.booking.RejectRequest(ctx, tx, solicitudID, conductorID, trimSpace(req.Motivo))
+		viajeID = proy.ViajeID
+		return s.booking.RejectRequest(ctx, tx, solicitudID, conductorID, motivo)
 	})
 	if txErr != nil {
 		return nil, txErr
@@ -219,15 +224,37 @@ func (s *Service) RejectRequest(ctx context.Context, conductorID, solicitudID uu
 	if s.hub != nil {
 		s.hub.Publish("user:"+pasajeroID.String(), "request.rejected", map[string]any{
 			"solicitud_id": solicitudID.String(),
-			"motivo":       trimSpace(req.Motivo),
+			"motivo":       motivo,
 		})
 	}
+
+	s.notify(ctx, buildRejectNotification(pasajeroID, viajeID, solicitudID, motivo))
 
 	return &RejectRequestResponse{
 		SolicitudID: solicitudID.String(),
 		Estado:      "rechazada",
-		Motivo:      trimSpace(req.Motivo),
+		Motivo:      motivo,
 	}, nil
+}
+
+func buildRejectNotification(pasajeroID, viajeID, solicitudID uuid.UUID, motivo string) contracts.NotifyCmd {
+	message := "El conductor rechazo tu solicitud de reserva. Busca otra salida disponible."
+	if motivo != "" {
+		message = fmt.Sprintf("El conductor rechazo tu solicitud de reserva. Motivo: %s.", motivo)
+	}
+	return contracts.NotifyCmd{
+		UserID:   pasajeroID,
+		Category: categoriaReserva,
+		Priority: prioridadAlta,
+		Title:    "Solicitud rechazada",
+		Message:  message,
+		SendPush: true,
+		Data: map[string]any{
+			"solicitud_id": solicitudID.String(),
+			"viaje_id":     viajeID.String(),
+			"motivo":       motivo,
+		},
+	}
 }
 
 // quoteSegment calcula el precio del tramo segun el tipo de tarifa del viaje.

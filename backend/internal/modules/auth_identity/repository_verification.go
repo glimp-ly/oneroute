@@ -44,6 +44,18 @@ func saveVerification(ctx context.Context, tx pgx.Tx, user uuid.UUID, p identity
 	return err
 }
 
+const updatePrivateDocsDecisionSQL = `
+		UPDATE documento_privado
+		SET estado=$3
+		WHERE verificacion_identidad_id=$1 AND usuario_id=$2`
+
+func privateDocStatusForVerificationDecision(estado string) string {
+	if estado == "rechazado" {
+		return "rechazado"
+	}
+	return "vigente"
+}
+
 func setVerificationDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, p decision) error {
 	var user uuid.UUID
 	err := tx.QueryRow(ctx, `
@@ -56,6 +68,10 @@ func setVerificationDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID
 		return httpx.Conflict("CONFLICT", "Solicitud inexistente o revisada.")
 	}
 	if err != nil {
+		return err
+	}
+	docEstado := privateDocStatusForVerificationDecision(p.Estado)
+	if _, err = tx.Exec(ctx, updatePrivateDocsDecisionSQL, id, user, docEstado); err != nil {
 		return err
 	}
 	if p.Estado == "aprobado" {

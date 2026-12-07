@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 )
@@ -157,5 +160,48 @@ func TestHandlerPreviewRouteRechazaJSONInvalido(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, se esperaba 400. Cuerpo: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRouteOwnershipSQLChecksCreator(t *testing.T) {
+	if !strings.Contains(selectRouteDistanceSQL, "creado_por = $2") {
+		t.Errorf("selectRouteDistanceSQL must filter by creado_por: %s", selectRouteDistanceSQL)
+	}
+	if !strings.Contains(insertTripSQL, "r.creado_por = $1") {
+		t.Errorf("insertTripSQL must filter by r.creado_por = $1: %s", insertTripSQL)
+	}
+}
+
+type spyNotifier struct {
+	contracts.NotificationPort
+	cmds []contracts.NotifyCmd
+}
+
+func (s *spyNotifier) Notify(_ context.Context, cmd contracts.NotifyCmd) error {
+	s.cmds = append(s.cmds, cmd)
+	return nil
+}
+
+func TestBuildRejectNotificationAndNotifyDelivery(t *testing.T) {
+	pasajeroID := uuid.New()
+	viajeID := uuid.New()
+	solicitudID := uuid.New()
+
+	cmd := buildRejectNotification(pasajeroID, viajeID, solicitudID, "Ruta sin cupo")
+	if cmd.UserID != pasajeroID || cmd.Category != categoriaReserva || !cmd.SendPush {
+		t.Fatalf("unexpected notification header: %+v", cmd)
+	}
+	if !strings.Contains(cmd.Message, "Ruta sin cupo") {
+		t.Fatalf("expected reason in message, got %q", cmd.Message)
+	}
+	if cmd.Data["solicitud_id"] != solicitudID.String() || cmd.Data["viaje_id"] != viajeID.String() {
+		t.Fatalf("unexpected notification data: %+v", cmd.Data)
+	}
+
+	spy := &spyNotifier{}
+	svc := NewService(nil, Dependencies{Notification: spy})
+	svc.notify(context.Background(), cmd)
+	if len(spy.cmds) != 1 || spy.cmds[0].UserID != pasajeroID {
+		t.Fatalf("expected 1 notification sent, got %+v", spy.cmds)
 	}
 }

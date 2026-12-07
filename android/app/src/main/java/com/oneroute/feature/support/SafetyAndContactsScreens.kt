@@ -1,6 +1,10 @@
 package com.oneroute.feature.support
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,9 +21,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Report
@@ -33,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -44,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,8 +74,6 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
-import com.oneroute.data.remote.auth.LocalAuthController
-import com.oneroute.data.remote.messaging.LocalMessagingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerContainer
@@ -82,7 +89,11 @@ import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
+import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.messaging.LocalMessagingController
+import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import com.oneroute.data.repository.MockRepository
+import kotlinx.coroutines.launch
 
 @Composable
 fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
@@ -107,7 +118,7 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     AppTextField(value = name, onValueChange = { name = it }, label = "Nombre completo", leadingIcon = Icons.Rounded.Person)
                     AppTextField(value = relationship, onValueChange = { relationship = it }, label = "Parentesco (ej. Madre, Hermano)")
-                    AppTextField(value = phone, onValueChange = { phone = it }, label = "Teléfono", leadingIcon = Icons.Rounded.Phone, keyboardType = KeyboardType.Phone)
+                    AppTextField(value = phone, onValueChange = { phone = it }, label = "Telefono", leadingIcon = Icons.Rounded.Phone, keyboardType = KeyboardType.Phone)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Marcar como contacto principal", style = MaterialTheme.typography.bodyMedium)
                         Switch(checked = isPrimary, onCheckedChange = { isPrimary = it })
@@ -139,7 +150,7 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
                             Toast.makeText(context, "Contacto agregado", Toast.LENGTH_SHORT).show()
                         }
                     } else {
-                        Toast.makeText(context, "Completa nombre y teléfono", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Completa nombre y telefono", Toast.LENGTH_SHORT).show()
                     }
                 }) { Text("Guardar") }
             },
@@ -175,7 +186,7 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconBubble(Icons.Rounded.Shield, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                         Text(
-                            "Al activar el botón SOS durante un viaje activo, la plataforma notificará automáticamente a tus contactos configurados junto con tu ubicación GPS.",
+                            "Al activar el boton SOS durante un viaje activo, la plataforma notificara automaticamente a tus contactos configurados junto con tu ubicacion GPS.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -232,58 +243,110 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
 fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val messagingController = LocalMessagingController.current
+    val coroutineScope = rememberCoroutineScope()
+    val isBusy = messagingController?.busy == true
+
     LaunchedEffect(messagingController, state.isAuthenticated) {
         if (messagingController != null && state.isAuthenticated) {
             messagingController.syncReceivedReports()
         }
     }
+
+    val matchedTrip = remember(tripId, state.scheduledTrips) {
+        tripId?.let { id ->
+            state.scheduledTrip(id) ?: state.scheduledTrips.firstOrNull { it.reservationId == id }
+        } ?: state.scheduledTrips.firstOrNull()
+    }
+
     var tabIndex by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
 
     // Tab 0: Incidentes
     var incidentCat by remember { mutableStateOf(MockRepository.incidentCategories.first()) }
     var incidentDesc by remember { mutableStateOf("") }
+    var incidentEvidenceUri by remember { mutableStateOf<Uri?>(null) }
+    val incidentFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri -> incidentEvidenceUri = uri }
 
     // Tab 1: Reporte a usuario (inmutable)
-    var reportedName by remember { mutableStateOf("Carlos Mendoza") }
+    var reportedName by remember(matchedTrip?.id, state.isAuthenticated) {
+        mutableStateOf(
+            matchedTrip?.driver?.name?.takeIf { it.isNotBlank() }
+                ?: if (state.isAuthenticated) "" else "Carlos Mendoza"
+        )
+    }
     val selectedReportCats = remember { mutableStateListOf("Incumplimiento") }
     var reportDesc by remember { mutableStateOf("") }
+    var reportEvidenceUri by remember { mutableStateOf<Uri?>(null) }
+    val reportFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri -> reportEvidenceUri = uri }
 
     // Tab 2: Descargos
     var defenseCaseId by remember { mutableStateOf<String?>(null) }
     var defenseText by remember { mutableStateOf("") }
+    var defenseEvidenceUri by remember { mutableStateOf<Uri?>(null) }
+    val defenseFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri -> defenseEvidenceUri = uri }
 
     if (defenseCaseId != null) {
         AlertDialog(
-            onDismissRequest = { defenseCaseId = null },
-            title = { Text("Presentar Descargo (Plazo 7 días)") },
+            onDismissRequest = {
+                defenseCaseId = null
+                defenseEvidenceUri = null
+            },
+            title = { Text("Presentar Descargo (Plazo 7 dias)") },
             text = {
-                AppTextField(
-                    value = defenseText,
-                    onValueChange = { defenseText = it },
-                    label = "Tu versión de los hechos",
-                    singleLine = false,
-                    minLines = 4
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppTextField(
+                        value = defenseText,
+                        onValueChange = { defenseText = it },
+                        label = "Tu version de los hechos",
+                        singleLine = false,
+                        minLines = 4
+                    )
+                    EvidenceAttachmentRow(
+                        selectedUri = defenseEvidenceUri,
+                        onPick = { defenseFilePicker.launch("*/*") },
+                        onClear = { defenseEvidenceUri = null }
+                    )
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val id = defenseCaseId!!
-                    if (messagingController != null) {
-                        messagingController.submitDefense(id, defenseText) { ok, msg ->
-                            if (ok) {
-                                defenseText = ""
-                                defenseCaseId = null
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        val id = defenseCaseId!!
+                        if (messagingController != null) {
+                            messagingController.submitDefense(
+                                reportId = id,
+                                defenseText = defenseText,
+                                context = context,
+                                evidenceUri = defenseEvidenceUri
+                            ) { ok, msg ->
+                                if (ok) {
+                                    defenseText = ""
+                                    defenseEvidenceUri = null
+                                    defenseCaseId = null
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        } else if (state.submitReportDefense(id, defenseText)) {
+                            defenseText = ""
+                            defenseEvidenceUri = null
+                            defenseCaseId = null
+                            Toast.makeText(context, "Descargo registrado", Toast.LENGTH_SHORT).show()
                         }
-                    } else if (state.submitReportDefense(id, defenseText)) {
-                        defenseText = ""
-                        defenseCaseId = null
-                        Toast.makeText(context, "Descargo registrado", Toast.LENGTH_SHORT).show()
                     }
-                }) { Text("Enviar descargo") }
+                ) { Text(if (isBusy) "Enviando..." else "Enviar descargo") }
             },
-            dismissButton = { TextButton(onClick = { defenseCaseId = null }) { Text("Cancelar") } }
+            dismissButton = {
+                TextButton(onClick = {
+                    defenseCaseId = null
+                    defenseEvidenceUri = null
+                }) { Text("Cancelar") }
+            }
         )
     }
 
@@ -318,25 +381,48 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         Icon(Icons.Rounded.Warning, contentDescription = null, tint = WarningAmber)
                                         Text("Reportar Incidente en Viaje", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                     }
-                                    Text("Registra fallas mecánicas, desvíos, conflictos o acoso (distinto al botón SOS 105).", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("Registra fallas mecanicas, desvios, conflictos o acoso (distinto al boton SOS 105).", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         MockRepository.incidentCategories.forEach { cat ->
                                             SelectChip(text = cat, selected = incidentCat == cat, onClick = { incidentCat = cat })
                                         }
                                     }
-                                    AppTextField(value = incidentDesc, onValueChange = { incidentDesc = it }, label = "Descripción del incidente", singleLine = false, minLines = 3)
-                                    StatusPill("Se adjuntará tu ubicación GPS y hora actual", container = SoftContainer, content = PrimaryBlueDark, icon = Icons.Rounded.LocationOn)
+                                    AppTextField(value = incidentDesc, onValueChange = { incidentDesc = it }, label = "Descripcion del incidente", singleLine = false, minLines = 3)
+                                    EvidenceAttachmentRow(
+                                        selectedUri = incidentEvidenceUri,
+                                        onPick = { incidentFilePicker.launch("*/*") },
+                                        onClear = { incidentEvidenceUri = null }
+                                    )
+                                    StatusPill("Se adjuntara tu ubicacion GPS y hora actual", container = SoftContainer, content = PrimaryBlueDark, icon = Icons.Rounded.LocationOn)
                                     PrimaryPillButton(
-                                        text = "Registrar incidente",
+                                        text = if (isBusy) "Registrando..." else "Registrar incidente",
+                                        enabled = !isBusy,
                                         onClick = {
-                                            val targetTripId = tripId ?: state.scheduledTrips.firstOrNull()?.id ?: "st1"
+                                            val targetTripId = matchedTrip?.id ?: tripId ?: "st1"
+                                            val targetResId = matchedTrip?.reservationId?.takeIf { it.isNotBlank() }
                                             if (messagingController != null) {
-                                                messagingController.reportIncident(targetTripId, incidentCat, incidentDesc) { ok, msg ->
-                                                    if (ok) incidentDesc = ""
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                coroutineScope.launch {
+                                                    val loc = DeviceLocationHelper.getLastLocation(context)
+                                                    messagingController.reportIncident(
+                                                        viajeId = targetTripId,
+                                                        category = incidentCat,
+                                                        description = incidentDesc,
+                                                        lat = loc?.first,
+                                                        lng = loc?.second,
+                                                        reservaId = targetResId,
+                                                        context = context,
+                                                        evidenceUri = incidentEvidenceUri
+                                                    ) { ok, msg ->
+                                                        if (ok) {
+                                                            incidentDesc = ""
+                                                            incidentEvidenceUri = null
+                                                        }
+                                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                    }
                                                 }
                                             } else if (state.reportIncident(targetTripId, incidentCat, incidentDesc)) {
                                                 incidentDesc = ""
+                                                incidentEvidenceUri = null
                                                 Toast.makeText(context, "Incidente registrado correctamente", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 Toast.makeText(context, "Describe el incidente", Toast.LENGTH_SHORT).show()
@@ -371,7 +457,14 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         Icon(Icons.Rounded.Report, contentDescription = null, tint = DangerRed)
                                         Text("Reportar Usuario (Inmutable)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                     }
-                                    StatusPill("El reporte original no podrá editarse ni eliminarse", container = DangerContainer, content = DangerRed)
+                                    StatusPill("El reporte original no podra editarse ni eliminarse", container = DangerContainer, content = DangerRed)
+                                    if (matchedTrip != null) {
+                                        StatusPill(
+                                            "Viaje: ${matchedTrip.origin} -> ${matchedTrip.destination}",
+                                            container = SoftContainer,
+                                            content = PrimaryBlueDark
+                                        )
+                                    }
                                     AppTextField(value = reportedName, onValueChange = { reportedName = it }, label = "Persona reportada")
                                     Text("Motivos (puedes elegir varios):", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -381,11 +474,38 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         }
                                     }
                                     AppTextField(value = reportDesc, onValueChange = { reportDesc = it }, label = "Detalle de lo ocurrido", singleLine = false, minLines = 3)
+                                    EvidenceAttachmentRow(
+                                        selectedUri = reportEvidenceUri,
+                                        onPick = { reportFilePicker.launch("*/*") },
+                                        onClear = { reportEvidenceUri = null }
+                                    )
                                     PrimaryPillButton(
-                                        text = "Enviar reporte formal",
+                                        text = if (isBusy) "Enviando reporte..." else "Enviar reporte formal",
+                                        enabled = !isBusy,
                                         onClick = {
-                                            if (state.submitUserReport(tripId ?: "st1", reportedName, selectedReportCats.toList(), reportDesc)) {
+                                            val targetTripId = matchedTrip?.id ?: tripId ?: "st1"
+                                            val targetReservaId = matchedTrip?.reservationId?.takeIf { it.isNotBlank() } ?: ""
+                                            val targetReportedId = matchedTrip?.driver?.id?.takeIf { it.isNotBlank() } ?: ""
+                                            if (messagingController != null && state.isAuthenticated) {
+                                                messagingController.createUserReport(
+                                                    viajeId = targetTripId,
+                                                    reservaId = targetReservaId,
+                                                    reportadoId = targetReportedId,
+                                                    reportedName = reportedName,
+                                                    categories = selectedReportCats.toList(),
+                                                    description = reportDesc,
+                                                    context = context,
+                                                    evidenceUri = reportEvidenceUri
+                                                ) { ok, msg ->
+                                                    if (ok) {
+                                                        reportDesc = ""
+                                                        reportEvidenceUri = null
+                                                    }
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            } else if (state.submitUserReport(targetTripId, reportedName, selectedReportCats.toList(), reportDesc)) {
                                                 reportDesc = ""
+                                                reportEvidenceUri = null
                                                 Toast.makeText(context, "Reporte formal registrado", Toast.LENGTH_SHORT).show()
                                             } else {
                                                 Toast.makeText(context, "Completa usuario, motivos y detalle", Toast.LENGTH_SHORT).show()
@@ -418,38 +538,130 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     IconBubble(Icons.Rounded.Gavel, size = 38, container = PrimaryContainer, tint = PrimaryBlueDark)
                                     Text(
-                                        "Tienes 7 días calendario desde la notificación formal para presentar descargos. No responder no implica culpabilidad.",
+                                        "Tienes 7 dias calendario desde la notificacion formal para presentar descargos. No responder no implica culpabilidad.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
                                 }
                             }
                         }
-                        items(state.receivedReportCases, key = { it.id }) { caseItem ->
-                            AppCard(corner = 20) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(caseItem.tripLabel, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                        StatusPill(
-                                            if (caseItem.defenseSubmitted) "Descargo enviado" else "${caseItem.remainingCalendarDays} días restantes",
-                                            container = if (caseItem.defenseSubmitted) SuccessContainer else WarningContainer,
-                                            content = if (caseItem.defenseSubmitted) SuccessGreen else WarningAmber
-                                        )
+                        if (state.receivedReportCases.isEmpty()) {
+                            item {
+                                AppCard(container = SoftContainer, corner = 18) {
+                                    Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("No tienes reportes recibidos pendientes", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                        Text("Tu cuenta no registra notificaciones de descargo.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     }
-                                    Text("Motivo: ${caseItem.category}", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
-                                    Text(caseItem.summary, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                    if (caseItem.defenseSubmitted && caseItem.defenseText != null) {
-                                        Text("Tu descargo: \"${caseItem.defenseText}\"", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                                    } else {
-                                        TonalPillButton(
-                                            text = "Presentar descargo",
-                                            onClick = { defenseCaseId = caseItem.id }
-                                        )
+                                }
+                            }
+                        } else {
+                            items(state.receivedReportCases, key = { it.id }) { caseItem ->
+                                val evidenceLinks = messagingController?.receivedReportEvidenceUrls?.get(caseItem.id).orEmpty()
+                                AppCard(corner = 20) {
+                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text(caseItem.tripLabel, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                            StatusPill(
+                                                if (caseItem.defenseSubmitted) "Descargo enviado" else "${caseItem.remainingCalendarDays} dias restantes",
+                                                container = if (caseItem.defenseSubmitted) SuccessContainer else WarningContainer,
+                                                content = if (caseItem.defenseSubmitted) SuccessGreen else WarningAmber
+                                            )
+                                        }
+                                        Text("Motivo: ${caseItem.category}", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
+                                        Text(caseItem.summary, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+
+                                        if (evidenceLinks.isNotEmpty()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("Evidencias adjuntas:", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                                evidenceLinks.forEachIndexed { idx, link ->
+                                                    val isUrl = link.startsWith("http://") || link.startsWith("https://")
+                                                    Surface(
+                                                        onClick = {
+                                                            if (isUrl) {
+                                                                runCatching {
+                                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                                                                }.onFailure {
+                                                                    Toast.makeText(context, "No se pudo abrir la evidencia", Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            } else {
+                                                                Toast.makeText(context, "Archivo registrado: $link", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        },
+                                                        color = SoftContainer,
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                        ) {
+                                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                                Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                                                Text("Evidencia #${idx + 1}", style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
+                                                            }
+                                                            if (isUrl) {
+                                                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir evidencia", tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if (caseItem.defenseSubmitted && caseItem.defenseText != null) {
+                                            Text("Tu descargo: \"${caseItem.defenseText}\"", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                                        } else if (!caseItem.defenseSubmitted) {
+                                            TonalPillButton(
+                                                text = "Presentar descargo",
+                                                onClick = { defenseCaseId = caseItem.id }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EvidenceAttachmentRow(
+    selectedUri: Uri?,
+    onPick: () -> Unit,
+    onClear: () -> Unit
+) {
+    if (selectedUri == null) {
+        TonalPillButton(
+            text = "Adjuntar evidencia (foto o PDF)",
+            icon = Icons.Rounded.AttachFile,
+            onClick = onPick
+        )
+    } else {
+        Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                    Text(
+                        selectedUri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Archivo seleccionado",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                }
+                IconButton(onClick = onClear, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Quitar adjunto", tint = TextSecondary, modifier = Modifier.size(16.dp))
                 }
             }
         }

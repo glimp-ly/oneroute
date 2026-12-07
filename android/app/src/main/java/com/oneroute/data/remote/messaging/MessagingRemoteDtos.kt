@@ -46,6 +46,22 @@ data class NotificationRemoteDto(
     @SerializedName("created_at") val createdAt: String = ""
 )
 
+data class SafetyPresignRequestDto(
+    @SerializedName("contexto") val contexto: String,
+    @SerializedName("mime_type") val mimeType: String,
+    @SerializedName("content_length") val contentLength: Long
+)
+
+data class PresignedUploadResultDto(
+    @SerializedName("url") val url: String = "",
+    @SerializedName("method") val method: String = "PUT",
+    @SerializedName("bucket") val bucket: String = "",
+    @SerializedName("object_key") val objectKey: String = "",
+    @SerializedName("public_url") val publicUrl: String? = null,
+    @SerializedName("expires_at") val expiresAt: String = "",
+    @SerializedName("headers") val headers: Map<String, String> = emptyMap()
+)
+
 data class CreateSosRequestDto(
     @SerializedName("viaje_id") val viajeId: String,
     @SerializedName("reserva_id") val reservaId: String? = null,
@@ -68,10 +84,27 @@ data class CreateIncidentRequestDto(
     @SerializedName("client_event_id") val clientEventId: String,
     @SerializedName("descripcion") val descripcion: String,
     @SerializedName("lat") val lat: Double? = null,
-    @SerializedName("lng") val lng: Double? = null
+    @SerializedName("lng") val lng: Double? = null,
+    @SerializedName("evidencias") val evidencias: List<String> = emptyList()
 )
 
 data class IncidentRemoteDto(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("estado") val estado: String = ""
+)
+
+data class CreateReportRequestDto(
+    @SerializedName("viaje_id") val viajeId: String,
+    @SerializedName("reserva_id") val reservaId: String,
+    @SerializedName("reportado_id") val reportadoId: String,
+    @SerializedName("categoria_principal_id") val categoriaPrincipalId: String? = null,
+    @SerializedName("categorias_adicionales") val categoriasAdicionales: List<String> = emptyList(),
+    @SerializedName("categoria_nombre") val categoriaNombre: String? = null,
+    @SerializedName("descripcion") val descripcion: String,
+    @SerializedName("evidencias") val evidencias: List<String> = emptyList()
+)
+
+data class IdResultDto(
     @SerializedName("id") val id: String = "",
     @SerializedName("estado") val estado: String = ""
 )
@@ -83,7 +116,10 @@ data class ReportRemoteDto(
     @SerializedName("descripcion") val descripcion: String = "",
     @SerializedName("estado") val estado: String = "",
     @SerializedName("notificado_at") val notificadoAt: String? = null,
-    @SerializedName("created_at") val createdAt: String = ""
+    @SerializedName("created_at") val createdAt: String = "",
+    @SerializedName("dias_restantes") val diasRestantes: Int? = null,
+    @SerializedName("evidencias") val evidencias: List<String> = emptyList(),
+    @SerializedName("evidencia_urls") val evidenciaUrls: List<String> = emptyList()
 )
 
 data class PresentDefenseRequestDto(
@@ -91,14 +127,27 @@ data class PresentDefenseRequestDto(
     @SerializedName("evidencias") val evidencias: List<String> = emptyList()
 )
 
-data class TicketRemoteDto(
+data class SupportTicketRemoteDto(
     @SerializedName("id") val id: String = "",
     @SerializedName("codigo") val codigo: String = "",
     @SerializedName("categoria") val categoria: String = "",
     @SerializedName("asunto") val asunto: String = "",
     @SerializedName("descripcion") val descripcion: String = "",
     @SerializedName("prioridad") val prioridad: String = "normal",
-    @SerializedName("estado") val estado: String = ""
+    @SerializedName("estado") val estado: String = "",
+    @SerializedName("created_at") val createdAt: String = "",
+    @SerializedName("updated_at") val updatedAt: String = ""
+)
+
+typealias TicketRemoteDto = SupportTicketRemoteDto
+
+data class CreateTicketRequestDto(
+    @SerializedName("viaje_id") val viajeId: String? = null,
+    @SerializedName("reserva_id") val reservaId: String? = null,
+    @SerializedName("categoria") val categoria: String,
+    @SerializedName("asunto") val asunto: String,
+    @SerializedName("descripcion") val descripcion: String,
+    @SerializedName("prioridad") val prioridad: String = "normal"
 )
 
 data class TicketMessageRemoteDto(
@@ -106,7 +155,9 @@ data class TicketMessageRemoteDto(
     @SerializedName("ticket_id") val ticketId: String = "",
     @SerializedName("autor_id") val autorId: String = "",
     @SerializedName("mensaje") val mensaje: String = "",
-    @SerializedName("created_at") val createdAt: String = ""
+    @SerializedName("created_at") val createdAt: String = "",
+    @SerializedName("adjuntos") val adjuntos: List<String> = emptyList(),
+    @SerializedName("adjunto_urls") val adjuntoUrls: List<String> = emptyList()
 )
 
 data class AddTicketMessageRequestDto(

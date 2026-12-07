@@ -136,6 +136,9 @@ class AuthRepository(
         return result
     }
 
+    suspend fun getMe(): ApiResult<MeProfileDto> =
+        safeApiCall(gson) { api.getMe() }
+
     suspend fun updateProfileName(fullName: String): ApiResult<MeProfileDto> {
         val (nombres, apellidos) = splitFullName(fullName)
         val patchResult = safeEmptyApiCall(gson) {
@@ -146,6 +149,81 @@ class AuthRepository(
             is ApiResult.Success -> safeApiCall(gson) { api.getMe() }
         }
     }
+
+    suspend fun requestProfilePhotoUpload(
+        mimeType: String,
+        contentLength: Long
+    ): ApiResult<PresignedUploadResultDto> {
+        val result = safeApiCall(gson) {
+            api.patchMePhoto(
+                ProfilePatchRequestDto(
+                    fotoPerfil = UploadMetadataDto(
+                        mimeType = mimeType,
+                        contentLength = contentLength
+                    )
+                )
+            )
+        }
+        return when (result) {
+            is ApiResult.Failure -> result
+            is ApiResult.Success -> {
+                if (result.data.url.isBlank()) {
+                    ApiResult.Failure(
+                        ApiError(
+                            httpStatus = 200,
+                            code = "INVALID_UPLOAD_URL",
+                            message = "No se recibio una URL de carga valida."
+                        )
+                    )
+                } else {
+                    result
+                }
+            }
+        }
+    }
+
+    suspend fun getIdentityVerification(): ApiResult<DniStatusResponseDto> {
+        return when (val result = safeApiCall(gson) { api.getIdentityVerification() }) {
+            is ApiResult.Success -> result
+            is ApiResult.Failure -> {
+                if (result.error.httpStatus == 200 && result.error.code == "EMPTY_RESPONSE") {
+                    ApiResult.Success(DniStatusResponseDto())
+                } else {
+                    result
+                }
+            }
+        }
+    }
+
+    suspend fun submitIdentityVerification(
+        dniNumber: String,
+        docs: List<IdentityDocumentRequestDto>
+    ): ApiResult<ApplicationResultDto> =
+        safeApiCall(gson) {
+            api.submitIdentityVerification(
+                IdentityVerificationRequestDto(
+                    numeroDocumento = dniNumber.trim(),
+                    tipoDocumento = "DNI",
+                    documentos = docs
+                )
+            )
+        }
+
+    suspend fun getDriverStatus(): ApiResult<DriverStatusResponseDto> {
+        return when (val result = safeApiCall(gson) { api.getDriverStatus() }) {
+            is ApiResult.Success -> result
+            is ApiResult.Failure -> {
+                if (result.error.httpStatus == 200 && result.error.code == "EMPTY_RESPONSE") {
+                    ApiResult.Success(DriverStatusResponseDto())
+                } else {
+                    result
+                }
+            }
+        }
+    }
+
+    suspend fun applyDriver(request: DriverApplyRequestDto): ApiResult<ApplicationResultDto> =
+        safeApiCall(gson) { api.applyDriver(request) }
 
     suspend fun logout(): ApiResult<Unit> {
         return try {

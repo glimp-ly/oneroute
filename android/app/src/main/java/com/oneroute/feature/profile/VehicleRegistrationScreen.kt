@@ -1,117 +1,182 @@
 package com.oneroute.feature.profile
 
+import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AirlineSeatReclineNormal
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Luggage
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.CounterStepper
+import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SectionHeader
-import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.CanvasBackground
-import com.oneroute.core.theme.CardSurface
-import com.oneroute.core.theme.OutlineSoft
+import com.oneroute.core.theme.DangerContainer
+import com.oneroute.core.theme.DangerRed
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
 import com.oneroute.core.theme.SoftContainer
+import com.oneroute.core.theme.SuccessContainer
+import com.oneroute.core.theme.SuccessGreen
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
-import com.oneroute.data.model.VehicleInfo
+import com.oneroute.core.theme.WarningAmber
+import com.oneroute.core.theme.WarningContainer
+import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.auth.parsedVehicles
 
-private val exteriorColors = listOf(
-    Color(0xFF0E234E),
-    Color(0xFF6B7280),
-    Color(0xFFF8FAFC),
-    Color(0xFF0F172A),
-    Color(0xFF991B1B)
-)
-
-private val vehicleAmenities = listOf(
-    "Aire Acondicionado (A/C)",
-    "Cargador USB-C",
-    "Audio Bluetooth",
-    "Maletera Amplia",
-    "Asientos de Piel",
-    "Sanitizado Diario",
-    "Acepta Mascotas"
-)
-
-private val luggageLimits = listOf(
-    "Pequeño (1 mochila por viajero)",
-    "Mediano (1 carry-on por viajero)",
-    "Grande (1 maleta por viajero)"
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
-    val initial = state.vehicle
-    var model by rememberSaveable { mutableStateOf(initial.model) }
-    var year by rememberSaveable { mutableIntStateOf(initial.year) }
-    var plate by rememberSaveable { mutableStateOf(initial.plate) }
-    var colorIndex by rememberSaveable { mutableIntStateOf(initial.colorIndex) }
-    var showVin by rememberSaveable { mutableStateOf(false) }
-    var seats by rememberSaveable { mutableIntStateOf(initial.seats) }
-    var luggageIdx by rememberSaveable { mutableIntStateOf(luggageLimits.indexOf(initial.luggage).coerceAtLeast(1)) }
-    val selectedAmenities = remember { mutableStateListOf<String>().apply { addAll(initial.amenities) } }
+    val authController = LocalAuthController.current
+    val driverStatus = authController?.driverStatus
+    val uploadBusy = authController?.uploadBusy == true
+
+    LaunchedEffect(state.isAuthenticated, authController) {
+        if (state.isAuthenticated && authController != null) {
+            authController.syncIdentityVerification()
+            authController.syncDriverStatus()
+        }
+    }
+
+    val remoteVehicles = driverStatus?.parsedVehicles().orEmpty()
+    val primaryVehicle = remoteVehicles.firstOrNull()
+    val driverEstado = when {
+        state.driverApproved || driverStatus?.estado == "aprobado" -> "aprobado"
+        else -> driverStatus?.estado.orEmpty()
+    }
+    val activeVehicle = primaryVehicle?.takeIf {
+        state.isAuthenticated && driverEstado in setOf("aprobado", "pendiente", "en_revision")
+    }
+
+    var plate by rememberSaveable { mutableStateOf("") }
+    var brand by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf("") }
+    var yearText by rememberSaveable { mutableStateOf("") }
+    var colorText by rememberSaveable { mutableStateOf("") }
+    var capacity by rememberSaveable { mutableIntStateOf(4) }
+
+    var licenseUri by remember { mutableStateOf<Uri?>(null) }
+    var licenseName by rememberSaveable { mutableStateOf<String?>(null) }
+    var soatUri by remember { mutableStateOf<Uri?>(null) }
+    var soatName by rememberSaveable { mutableStateOf<String?>(null) }
+    var propertyCardUri by remember { mutableStateOf<Uri?>(null) }
+    var propertyCardName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(primaryVehicle?.id, driverEstado) {
+        if (driverEstado == "rechazado" && primaryVehicle != null && plate.isBlank()) {
+            plate = primaryVehicle.placa
+            brand = primaryVehicle.marca
+            model = primaryVehicle.modelo
+            yearText = primaryVehicle.anio?.toString().orEmpty()
+            colorText = primaryVehicle.color.orEmpty()
+            capacity = primaryVehicle.capacidadPasajeros.coerceIn(1, 8)
+        }
+    }
+
+    val licensePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            licenseUri = uri
+            licenseName = resolveDisplayName(context, uri)
+        }
+    }
+    val soatPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            soatUri = uri
+            soatName = resolveDisplayName(context, uri)
+        }
+    }
+    val propertyCardPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            propertyCardUri = uri
+            propertyCardName = resolveDisplayName(context, uri)
+        }
+    }
+
+    val statusLabel = formatDocumentStatusLabel(driverEstado, emptyFallback = "Sin solicitud")
+    val statusBadgeColor = when (driverEstado) {
+        "aprobado" -> SuccessGreen
+        "pendiente", "en_revision" -> WarningAmber
+        "rechazado" -> DangerRed
+        else -> PrimaryBlueDark
+    }
+    val bannerBottomText = if (primaryVehicle != null) {
+        listOfNotNull(
+            primaryVehicle.marca.takeIf { it.isNotBlank() },
+            primaryVehicle.modelo.takeIf { it.isNotBlank() },
+            primaryVehicle.anio?.toString()
+        ).joinToString(" • ").ifBlank { "Mi vehículo" }
+    } else {
+        listOfNotNull(
+            brand.trim().takeIf { it.isNotBlank() },
+            model.trim().takeIf { it.isNotBlank() },
+            yearText.trim().takeIf { it.length == 4 }
+        ).joinToString(" • ").ifBlank { "Registro de vehículo" }
+    }
+
+    val parsedYear = yearText.trim().toIntOrNull()?.takeIf { it in 1980..2035 }
+    val yearValid = yearText.isBlank() || parsedYear != null
+    val canSubmit = state.isAuthenticated &&
+        state.identityVerified &&
+        authController != null &&
+        plate.trim().length >= 5 &&
+        brand.trim().isNotEmpty() &&
+        model.trim().isNotEmpty() &&
+        yearValid &&
+        licenseUri != null &&
+        soatUri != null &&
+        propertyCardUri != null &&
+        !uploadBusy
 
     Scaffold(
         topBar = {
@@ -130,180 +195,248 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
             item {
                 AppCard(corner = 24) {
                     VehicleBannerCanvas(
-                        badge = "Aprobado para circulación en Lima",
-                        bottomText = "${model.substringAfter(' ')} • $year"
+                        badge = statusLabel,
+                        bottomText = bannerBottomText,
+                        badgeColor = statusBadgeColor
                     )
                 }
             }
 
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = PrimaryBlue)
-                        Text("Ficha Técnica", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    }
-                    StatusPill("Oficial MTC / ATU", container = SoftContainer, content = PrimaryBlueDark)
-                }
-                Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AppTextField(value = model, onValueChange = { model = it }, label = "Marca y Modelo", leadingIcon = Icons.Rounded.DirectionsCar)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Surface(
-                            onClick = { year = if (year >= 2025) 2020 else year + 1 },
-                            color = SoftContainer,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(Modifier.padding(14.dp)) {
-                                Text("Año", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                Text(year.toString(), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            }
+            if (activeVehicle != null) {
+                item {
+                    SectionHeader(
+                        title = "Vehículo Registrado",
+                        badge = statusLabel
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    AppCard(corner = 22) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            VehicleInfoRow("Placa", activeVehicle.placa.ifBlank { "-" })
+                            VehicleInfoRow("Marca", activeVehicle.marca.ifBlank { "-" })
+                            VehicleInfoRow("Modelo", activeVehicle.modelo.ifBlank { "-" })
+                            VehicleInfoRow("Año", activeVehicle.anio?.toString() ?: "No especificado")
+                            VehicleInfoRow("Color", activeVehicle.color?.takeIf { it.isNotBlank() } ?: "No especificado")
+                            VehicleInfoRow("Capacidad de pasajeros", "${activeVehicle.capacidadPasajeros} plazas")
+                            VehicleInfoRow(
+                                "Estado del vehículo",
+                                formatDocumentStatusLabel(activeVehicle.estado.ifBlank { driverEstado }, emptyFallback = statusLabel)
+                            )
                         }
-                        AppTextField(
-                            value = plate,
-                            onValueChange = { plate = it.uppercase() },
-                            label = "Placa",
-                            modifier = Modifier.weight(1.3f)
+                    }
+                }
+
+                val docs = driverStatus?.documentos.orEmpty()
+                if (docs.isNotEmpty()) {
+                    item {
+                        SectionHeader("Documentos de Conductor")
+                    }
+                    items(docs, key = { it.id.ifBlank { "${it.tipo}-${it.url}" } }) { doc ->
+                        RemoteDocumentCard(doc = doc) { url ->
+                            openPresignedDocument(context, url)
+                        }
+                    }
+                }
+
+                if (authController != null) {
+                    item {
+                        TonalPillButton(
+                            text = "Actualizar estado de solicitud",
+                            icon = Icons.Rounded.Refresh,
+                            enabled = !uploadBusy,
+                            onClick = {
+                                authController.syncDriverStatus()
+                                Toast.makeText(context, "Actualizando estado de conductor...", Toast.LENGTH_SHORT).show()
+                            }
                         )
                     }
-
-                    AppCard(container = SoftContainer, corner = 18) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Color Exterior", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                Text(VehicleInfo.colorNames[colorIndex], style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                exteriorColors.forEachIndexed { idx, color ->
-                                    val selected = idx == colorIndex
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(color)
-                                            .border(if (selected) 3.dp else 1.dp, if (selected) PrimaryBlue else OutlineSoft, CircleShape)
-                                            .clickable { colorIndex = idx },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selected) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = if (idx == 2) TextPrimary else Color.White, modifier = Modifier.size(18.dp))
-                                        }
+                }
+            } else {
+                if (state.isAuthenticated && !state.identityVerified) {
+                    item {
+                        AppCard(container = WarningContainer, corner = 20) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    IconBubble(Icons.Rounded.VerifiedUser, size = 38, container = CanvasBackground, tint = WarningAmber)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Identidad DNI requerida", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                        Text(
+                                            "Antes de registrar tu vehículo y postular como conductor, debes completar la verificación de tu DNI.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
                                     }
+                                }
+                                TonalPillButton(
+                                    text = "Ir a verificación de DNI",
+                                    icon = Icons.Rounded.Badge,
+                                    onClick = { nav.navigate(Route.DocumentVerification) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (driverEstado == "rechazado") {
+                    item {
+                        AppCard(container = DangerContainer, corner = 18) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                IconBubble(Icons.Rounded.DirectionsCar, size = 36, container = CanvasBackground, tint = DangerRed)
+                                Column(Modifier.weight(1f)) {
+                                    Text("Solicitud anterior rechazada", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(
+                                        "Corrige los datos de tu vehículo y vuelve a adjuntar licencia, SOAT y tarjeta de propiedad.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
                                 }
                             }
                         }
                     }
-
-                    AppCard(container = SoftContainer, corner = 18) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Número de Serie / VIN", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                val masked = if (showVin) initial.vin else "${initial.vin.take(7)} •••• ${initial.vin.takeLast(4)}"
-                                Text(masked, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            }
-                            IconButton(onClick = { showVin = !showVin }) {
-                                Icon(if (showVin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = "Mostrar VIN", tint = TextSecondary)
-                            }
-                        }
-                    }
                 }
-            }
 
-            item {
-                SectionHeader("Plazas y Habitáculo", badge = "$seats Pasajeros máx.")
-                Spacer(Modifier.height(10.dp))
-                AppCard(container = SoftContainer, corner = 18) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Plazas ofertadas", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text("Confort garantizado (sin apretujones)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                item {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = PrimaryBlue)
+                            Text("Datos del Vehículo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         }
-                        CounterStepper(value = seats, onChange = { seats = it }, range = 1..4)
+                        StatusPill(statusLabel, container = SoftContainer, content = statusBadgeColor)
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                AppCard(container = SoftContainer, corner = 22) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Parabrisas Delantero", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-                            Text("Vista Cenital", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
-                        }
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AppTextField(
+                            value = plate,
+                            onValueChange = { plate = it.uppercase().take(12) },
+                            label = "Placa vehicular",
+                            placeholder = "Ej. ABC-123",
+                            leadingIcon = Icons.Rounded.DirectionsCar
+                        )
+                        AppTextField(
+                            value = brand,
+                            onValueChange = { brand = it },
+                            label = "Marca",
+                            placeholder = "Ej. Toyota",
+                            leadingIcon = Icons.Rounded.DirectionsCar
+                        )
+                        AppTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = "Modelo",
+                            placeholder = "Ej. Yaris",
+                            leadingIcon = Icons.Rounded.DirectionsCar
+                        )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CabinSeatTile(state.currentUser.firstName, "Conductor", active = true, icon = Icons.Rounded.AirlineSeatReclineNormal, modifier = Modifier.weight(1f))
-                            CabinSeatTile("Copiloto", if (seats >= 1) "Disponible" else "Cerrado", active = seats >= 1, icon = Icons.Rounded.AirlineSeatReclineNormal, modifier = Modifier.weight(1f))
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CabinSeatTile("Ventana Izq.", if (seats >= 2) "Plaza 2" else "Cerrado", active = seats >= 2, icon = Icons.Rounded.AirlineSeatReclineNormal, modifier = Modifier.weight(1f))
-                            CabinSeatTile("Central", if (seats >= 4) "Plaza 4" else "Libre", active = seats >= 4, icon = if (seats >= 4) Icons.Rounded.AirlineSeatReclineNormal else Icons.Rounded.Block, modifier = Modifier.weight(0.9f))
-                            CabinSeatTile("Ventana Der.", if (seats >= 3) "Plaza 3" else "Cerrado", active = seats >= 3, icon = Icons.Rounded.AirlineSeatReclineNormal, modifier = Modifier.weight(1f))
-                        }
-                        Text(
-                            "Mantener el asiento central despejado incrementa tu calificación promedio un +18%.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                AppCard(onClick = { luggageIdx = (luggageIdx + 1) % luggageLimits.size }, container = SoftContainer, corner = 18) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.Luggage, contentDescription = null, tint = PrimaryBlue)
-                        Column(Modifier.weight(1f)) {
-                            Text("Límite de Equipaje Sugerido", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            Text(luggageLimits[luggageIdx], style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                        }
-                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = TextSecondary)
-                    }
-                }
-            }
-
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = PrimaryBlue)
-                        Text("Comodidades del Viaje", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    }
-                    Text("${selectedAmenities.size} seleccionadas", style = MaterialTheme.typography.bodySmall, color = TextMuted)
-                }
-                Spacer(Modifier.height(10.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    vehicleAmenities.forEach { amenity ->
-                        val selected = amenity in selectedAmenities
-                        SelectChip(
-                            text = amenity,
-                            selected = selected,
-                            onClick = { if (selected) selectedAmenities.remove(amenity) else selectedAmenities.add(amenity) }
-                        )
-                    }
-                }
-            }
-
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimaryPillButton(
-                        text = "Guardar Cambios del Vehículo",
-                        icon = Icons.Rounded.Save,
-                        enabled = model.isNotBlank() && plate.isNotBlank(),
-                        onClick = {
-                            state.updateVehicle(
-                                initial.copy(
-                                    model = model.trim(),
-                                    year = year,
-                                    plate = plate.trim(),
-                                    colorIndex = colorIndex,
-                                    seats = seats,
-                                    luggage = luggageLimits[luggageIdx],
-                                    amenities = selectedAmenities.toSet()
-                                )
+                            AppTextField(
+                                value = yearText,
+                                onValueChange = { yearText = it.filter(Char::isDigit).take(4) },
+                                label = "Año (opcional)",
+                                placeholder = "2022",
+                                keyboardType = KeyboardType.Number,
+                                isError = !yearValid,
+                                modifier = Modifier.weight(1f)
                             )
-                            Toast.makeText(context, "Vehículo actualizado", Toast.LENGTH_SHORT).show()
-                            nav.back()
+                            AppTextField(
+                                value = colorText,
+                                onValueChange = { colorText = it },
+                                label = "Color (opcional)",
+                                placeholder = "Azul",
+                                leadingIcon = Icons.Rounded.Palette,
+                                modifier = Modifier.weight(1.2f)
+                            )
                         }
-                    )
-                    TonalPillButton(
-                        text = "Agregar otro vehículo",
-                        icon = Icons.Rounded.AddCircleOutline,
-                        onClick = { Toast.makeText(context, "Solo puedes registrar 1 vehículo activo por ahora", Toast.LENGTH_SHORT).show() }
+                        AppCard(container = SoftContainer, corner = 18) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconBubble(
+                                    Icons.Rounded.AirlineSeatReclineNormal,
+                                    size = 38,
+                                    container = PrimaryContainer,
+                                    tint = PrimaryBlueDark
+                                )
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text("Capacidad de pasajeros", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("Asientos disponibles para viajeros", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                                CounterStepper(value = capacity, onChange = { capacity = it }, range = 1..8)
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    SectionHeader("Documentos Obligatorios")
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DriverDocPickerRow(
+                            title = "Licencia de conducir",
+                            fileName = licenseName,
+                            icon = Icons.Rounded.VerifiedUser,
+                            enabled = !uploadBusy,
+                            onPick = { licensePicker.launch(arrayOf("image/*", "application/pdf")) }
+                        )
+                        DriverDocPickerRow(
+                            title = "SOAT vigente",
+                            fileName = soatName,
+                            icon = Icons.Rounded.Shield,
+                            enabled = !uploadBusy,
+                            onPick = { soatPicker.launch(arrayOf("image/*", "application/pdf")) }
+                        )
+                        DriverDocPickerRow(
+                            title = "Tarjeta de propiedad",
+                            fileName = propertyCardName,
+                            icon = Icons.Rounded.Description,
+                            enabled = !uploadBusy,
+                            onPick = { propertyCardPicker.launch(arrayOf("image/*", "application/pdf")) }
+                        )
+                    }
+                }
+
+                item {
+                    PrimaryPillButton(
+                        text = if (uploadBusy) "Enviando solicitud y documentos..." else "Enviar solicitud de conductor",
+                        icon = Icons.Rounded.CloudUpload,
+                        enabled = canSubmit,
+                        onClick = {
+                            val controller = authController ?: return@PrimaryPillButton
+                            val lic = licenseUri ?: return@PrimaryPillButton
+                            val soat = soatUri ?: return@PrimaryPillButton
+                            val card = propertyCardUri ?: return@PrimaryPillButton
+                            controller.applyDriver(
+                                context = context,
+                                plate = plate,
+                                brand = brand,
+                                model = model,
+                                year = parsedYear,
+                                color = colorText.trim().ifBlank { null },
+                                capacity = capacity,
+                                licenseUri = lic,
+                                soatUri = soat,
+                                propertyCardUri = card
+                            ) { ok, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                if (ok) {
+                                    licenseUri = null
+                                    licenseName = null
+                                    soatUri = null
+                                    soatName = null
+                                    propertyCardUri = null
+                                    propertyCardName = null
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -312,22 +445,56 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
 }
 
 @Composable
-private fun CabinSeatTile(
+private fun VehicleInfoRow(label: String, value: String) {
+    Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text(value, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        }
+    }
+}
+
+@Composable
+private fun DriverDocPickerRow(
     title: String,
-    subtitle: String,
-    active: Boolean,
+    fileName: String?,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier
+    enabled: Boolean,
+    onPick: () -> Unit
 ) {
-    Surface(
-        color = if (active) PrimaryContainer else CardSurface,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier
-    ) {
-        Column(Modifier.padding(vertical = 12.dp, horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(icon, contentDescription = null, tint = if (active) PrimaryBlueDark else TextMuted, modifier = Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = if (active) PrimaryBlue else TextMuted)
+    val attached = !fileName.isNullOrBlank()
+    AppCard(container = SoftContainer, corner = 18) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                IconBubble(
+                    icon = if (attached) Icons.Rounded.CheckCircle else icon,
+                    size = 38,
+                    container = if (attached) SuccessContainer else PrimaryContainer,
+                    tint = if (attached) SuccessGreen else PrimaryBlueDark
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Text(
+                        text = fileName ?: "Imagen o PDF (máx. 10 MB)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (attached) SuccessGreen else TextMuted
+                    )
+                }
+            }
+            TonalPillButton(
+                text = if (attached) "Cambiar archivo" else "Adjuntar archivo",
+                icon = Icons.Rounded.AttachFile,
+                enabled = enabled,
+                onClick = onPick
+            )
         }
     }
 }

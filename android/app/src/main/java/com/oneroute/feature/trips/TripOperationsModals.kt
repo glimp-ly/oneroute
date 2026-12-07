@@ -1,5 +1,6 @@
 package com.oneroute.feature.trips
 
+import android.content.ClipData
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,12 +36,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.CounterStepper
@@ -70,6 +72,7 @@ import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.bookings.LocalBookingsController
 import com.oneroute.data.remote.tracking.LocalTrackingController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun IncomingRequestsDialog(
@@ -252,23 +255,26 @@ fun PassengerHoldConfirmationDialog(
                             reservationId = request.id,
                             onSuccess = { confirmed ->
                                 Toast.makeText(context, "Reserva ${confirmed.codigo} confirmada.", Toast.LENGTH_LONG).show()
-                                val match = state.scheduledTrip(confirmed.reservaId) ?: ScheduledTrip(
-                                    id = confirmed.reservaId,
-                                    role = com.oneroute.data.model.TripRole.PASSENGER,
-                                    dateTag = "Hoy",
-                                    seatInfo = "${confirmed.asientosReservados} asiento(s)",
-                                    status = "Confirmada",
-                                    departure = "08:00",
-                                    arrival = "08:30",
-                                    origin = request.pickupPoint,
-                                    originDetail = request.pickupPoint,
-                                    destination = request.destinationPoint,
-                                    destinationDetail = request.destinationPoint,
-                                    durationMin = 30,
-                                    price = confirmed.precioTotal.toInt(),
-                                    boardingCode = confirmed.codigo,
-                                    seatsCount = confirmed.asientosReservados
-                                )
+                                val match = state.scheduledTrip(confirmed.viajeId)
+                                    ?: state.scheduledTrip(confirmed.reservaId)
+                                    ?: ScheduledTrip(
+                                        id = confirmed.viajeId.ifBlank { confirmed.reservaId },
+                                        role = com.oneroute.data.model.TripRole.PASSENGER,
+                                        dateTag = "Hoy",
+                                        seatInfo = "${confirmed.asientosReservados} asiento(s)",
+                                        status = "Confirmada",
+                                        departure = "08:00",
+                                        arrival = "08:30",
+                                        origin = request.pickupPoint,
+                                        originDetail = request.pickupPoint,
+                                        destination = request.destinationPoint,
+                                        destinationDetail = request.destinationPoint,
+                                        durationMin = 30,
+                                        price = confirmed.precioTotal.toInt(),
+                                        boardingCode = confirmed.codigo,
+                                        reservationId = confirmed.reservaId,
+                                        seatsCount = confirmed.asientosReservados
+                                    )
                                 onConfirmed(match)
                             },
                             onError = { msg ->
@@ -381,10 +387,11 @@ fun ModifyReservationDialog(
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             if (ok) onDismiss()
                         }
+                        val targetReservationId = trip.reservationId.ifBlank { trip.id }
                         when (mode) {
-                            0 -> bookingsController.modifyPickup(trip.id, newPickup, "Cambio de recogida", onRes)
-                            1 -> bookingsController.modifyDestination(trip.id, newDest, "Cambio de destino", onRes)
-                            else -> bookingsController.modifySeats(trip.id, newSeats, "Cambio de asientos", onRes)
+                            0 -> bookingsController.modifyPickup(targetReservationId, newPickup, "Cambio de recogida", onRes)
+                            1 -> bookingsController.modifyDestination(targetReservationId, newDest, "Cambio de destino", onRes)
+                            else -> bookingsController.modifySeats(targetReservationId, newSeats, "Cambio de asientos", onRes)
                         }
                     } else {
                         val ok = when (mode) {
@@ -562,7 +569,8 @@ fun TrackingLinkDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val trackingController = LocalTrackingController.current
     var shareUrl by remember(trip.id, trip.trackingShareUrl) {
         mutableStateOf(trip.trackingShareUrl ?: state.generateTrackingLink(trip.id))
@@ -596,7 +604,9 @@ fun TrackingLinkDialog(
                         icon = Icons.Rounded.ContentCopy,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            clipboard.setText(AnnotatedString(shareUrl))
+                            scope.launch {
+                                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("tracking_link", shareUrl)))
+                            }
                             Toast.makeText(context, "Enlace copiado", Toast.LENGTH_SHORT).show()
                         }
                     )

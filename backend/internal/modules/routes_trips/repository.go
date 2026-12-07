@@ -137,14 +137,14 @@ func (r *Repository) ConfigFloat(ctx context.Context, clave string, fallback flo
 	return valor
 }
 
-// selectRouteDistanceSQL devuelve la distancia de una ruta activa.
+// selectRouteDistanceSQL devuelve la distancia de una ruta activa que pertenece al conductor.
 const selectRouteDistanceSQL = `
-SELECT COALESCE(distancia_km, 0) FROM ruta WHERE id = $1 AND activa = TRUE;`
+SELECT COALESCE(distancia_km, 0) FROM ruta WHERE id = $1 AND creado_por = $2 AND activa = TRUE;`
 
-// RouteDistanceKm devuelve la distancia de la ruta para derivar las tarifas.
-func (r *Repository) RouteDistanceKm(ctx context.Context, rutaID uuid.UUID) (float64, error) {
+// RouteDistanceKm devuelve la distancia de la ruta propia para derivar las tarifas.
+func (r *Repository) RouteDistanceKm(ctx context.Context, rutaID, conductorID uuid.UUID) (float64, error) {
 	var distancia float64
-	if err := r.pool.QueryRow(ctx, selectRouteDistanceSQL, rutaID).Scan(&distancia); err != nil {
+	if err := r.pool.QueryRow(ctx, selectRouteDistanceSQL, rutaID, conductorID).Scan(&distancia); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, err
 		}
@@ -203,7 +203,7 @@ SELECT
     $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14,
     r.geometria, r.distancia_km
 FROM ruta r
-WHERE r.id = $3 AND r.activa = TRUE
+WHERE r.id = $3 AND r.creado_por = $1 AND r.activa = TRUE
 RETURNING id, codigo, estado, COALESCE(distancia_operativa_km, 0), created_at;`
 
 // InsertTrip publica el viaje. Los errores de los triggers trg_validar_viaje y

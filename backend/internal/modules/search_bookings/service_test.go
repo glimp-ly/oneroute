@@ -6,7 +6,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -166,5 +168,44 @@ func TestMapPgErrorDeadlockAndDTOJSONFields(t *testing.T) {
 	}
 	if resMap["solicitud_id"] != "sol-1" {
 		t.Fatalf("missing or wrong solicitud_id: %+v", resMap)
+	}
+}
+
+func TestIsReservaHoldExpired(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	past := now.Add(-1 * time.Second)
+	exact := now
+	future := now.Add(30 * time.Second)
+
+	cases := []struct {
+		name   string
+		estado string
+		exp    *time.Time
+		want   bool
+	}{
+		{"expired hold", "esperando_pasajero", &past, true},
+		{"boundary exact expiry", "esperando_pasajero", &exact, true},
+		{"active hold", "esperando_pasajero", &future, false},
+		{"nil hold expiry", "esperando_pasajero", nil, false},
+		{"confirmed ignores old hold timestamp", "confirmada", &past, false},
+		{"in progress ignores old hold timestamp", "en_curso", &past, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isReservaHoldExpired(tc.estado, tc.exp, now); got != tc.want {
+				t.Fatalf("isReservaHoldExpired(%q, %v, %v) = %v, want %v", tc.estado, tc.exp, now, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRepositorySQLFixes(t *testing.T) {
+	if !strings.Contains(hasActiveReservaForTripSQL, "(estado <> 'esperando_pasajero' OR hold_expira_at IS NULL OR hold_expira_at > NOW())") {
+		t.Errorf("hasActiveReservaForTripSQL must ignore expired holds: %s", hasActiveReservaForTripSQL)
+	}
+	if !strings.Contains(syncReservaSegmentosInsertSQL, "COALESCE(vs.fraccion_inicio, 0) < $4") ||
+		!strings.Contains(syncReservaSegmentosInsertSQL, "COALESCE(vs.fraccion_fin, 1) > $3") {
+		t.Errorf("syncReservaSegmentosInsertSQL must use interval overlap: %s", syncReservaSegmentosInsertSQL)
 	}
 }

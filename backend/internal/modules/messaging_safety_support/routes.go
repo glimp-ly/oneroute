@@ -23,6 +23,7 @@ func RegisterRoutes(r chi.Router, h *Handler, authMw *auth.Middleware) {
 		api.Put("/notifications/preferences", h.UpdateNotificationPreferences)
 
 		// Safety & Emergencies
+		api.Post("/safety/presign-upload", h.PresignUpload)
 		api.Post("/sos", h.TriggerSOS)
 		api.Post("/incidents", h.CreateIncident)
 

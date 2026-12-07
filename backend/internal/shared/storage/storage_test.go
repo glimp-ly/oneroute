@@ -264,3 +264,64 @@ func TestMockStorage_ConcurrentAccess(t *testing.T) {
 		t.Fatalf("expected %d remaining private objects, got %d", workers, got)
 	}
 }
+
+func TestBuildObjectPublicURL(t *testing.T) {
+	cases := []struct {
+		name          string
+		publicURL     string
+		bucket        string
+		key           string
+		includeBucket bool
+		want          string
+	}{
+		{
+			name:          "R2 bucket-scoped domain omits bucket",
+			publicURL:     "https://pub-123.r2.dev",
+			bucket:        "public-media",
+			key:           "profiles/avatar.webp",
+			includeBucket: false,
+			want:          "https://pub-123.r2.dev/profiles/avatar.webp",
+		},
+		{
+			name:          "R2 bucket-scoped domain trims trailing slash and leading key slash",
+			publicURL:     "https://pub-123.r2.dev/",
+			bucket:        "public-media",
+			key:           "/profiles/avatar.webp",
+			includeBucket: false,
+			want:          "https://pub-123.r2.dev/profiles/avatar.webp",
+		},
+		{
+			name:          "path-style endpoint includes bucket",
+			publicURL:     "https://br-test.storage.us-east-1.aws.neon.tech",
+			bucket:        "public-media",
+			key:           "profiles/avatar.webp",
+			includeBucket: true,
+			want:          "https://br-test.storage.us-east-1.aws.neon.tech/public-media/profiles/avatar.webp",
+		},
+		{
+			name:          "does not duplicate bucket when publicURL already ends with bucket",
+			publicURL:     "https://cdn.oneroute.pe/public-media/",
+			bucket:        "public-media",
+			key:           "profiles/avatar.webp",
+			includeBucket: true,
+			want:          "https://cdn.oneroute.pe/public-media/profiles/avatar.webp",
+		},
+		{
+			name:          "does not treat partial suffix match as bucket segment",
+			publicURL:     "https://cdn.oneroute.pe/my-public-media",
+			bucket:        "public-media",
+			key:           "profiles/avatar.webp",
+			includeBucket: true,
+			want:          "https://cdn.oneroute.pe/my-public-media/public-media/profiles/avatar.webp",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := buildObjectPublicURL(tc.publicURL, tc.bucket, tc.key, tc.includeBucket)
+			if got != tc.want {
+				t.Errorf("buildObjectPublicURL(%q, %q, %q, %t) = %q, want %q", tc.publicURL, tc.bucket, tc.key, tc.includeBucket, got, tc.want)
+			}
+		})
+	}
+}

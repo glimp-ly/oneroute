@@ -123,6 +123,7 @@ type reservationRow struct {
 	ViajeEstado          string
 	PasajeroID           uuid.UUID
 	Estado               string
+	AsientosReservados   int
 	PrecioTotal          float64
 	MonedaCodigo         string
 	LlegadaConductorAt   *time.Time
@@ -139,6 +140,7 @@ type reservationRow struct {
 
 const reservationSelectFrom = `
 SELECT r.id, r.viaje_id, v.conductor_id, v.estado, r.pasajero_id, r.estado,
+       r.asientos_reservados,
        r.precio_total::double precision, m.codigo,
        r.conductor_llego_recogida_at, r.espera_extendida_hasta_at, r.recogido_at,
        r.fraccion_recogida::double precision, r.fraccion_destino::double precision,
@@ -154,7 +156,7 @@ func scanReservation(row pgx.Row) (*reservationRow, error) {
 	var out reservationRow
 	err := row.Scan(
 		&out.ID, &out.ViajeID, &out.ViajeConductorID, &out.ViajeEstado,
-		&out.PasajeroID, &out.Estado, &out.PrecioTotal, &out.MonedaCodigo,
+		&out.PasajeroID, &out.Estado, &out.AsientosReservados, &out.PrecioTotal, &out.MonedaCodigo,
 		&out.LlegadaConductorAt, &out.ExtensionHastaAt, &out.RecogidoAt,
 		&out.FraccionRecogida, &out.FraccionDestino, &out.DistanciaReservadaKm,
 		&out.PickupLat, &out.PickupLng,
@@ -211,6 +213,9 @@ type paymentRow struct {
 	ID             uuid.UUID
 	MetodoOriginal string
 	MontoTotal     float64
+	MontoBilletera float64
+	MontoDigital   float64
+	MontoEfectivo  float64
 	Estado         string
 	MonedaCodigo   string
 }
@@ -218,13 +223,17 @@ type paymentRow struct {
 func (r *Repository) PaymentForReservation(ctx context.Context, q db.DBTX, reservaID uuid.UUID) (*paymentRow, error) {
 	var out paymentRow
 	err := q.QueryRow(ctx, `
-SELECT p.id, p.metodo_original, p.monto_total::double precision, p.estado, m.codigo
+SELECT p.id, p.metodo_original, p.monto_total::double precision,
+       p.monto_billetera::double precision, p.monto_digital::double precision,
+       p.monto_efectivo::double precision, p.estado, m.codigo
 FROM pago p
 JOIN moneda m ON m.id = p.moneda_id
 WHERE p.reserva_id = $1 AND p.tipo_concepto = 'reserva_inicial'
-ORDER BY p.created_at DESC
+ORDER BY CASE WHEN p.estado = 'pagado' THEN 0 ELSE 1 END, p.created_at DESC
 LIMIT 1`, reservaID).Scan(
-		&out.ID, &out.MetodoOriginal, &out.MontoTotal, &out.Estado, &out.MonedaCodigo,
+		&out.ID, &out.MetodoOriginal, &out.MontoTotal,
+		&out.MontoBilletera, &out.MontoDigital, &out.MontoEfectivo,
+		&out.Estado, &out.MonedaCodigo,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

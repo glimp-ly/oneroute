@@ -63,6 +63,9 @@ func (h *Handler) handleRecharge(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, err)
 		return
 	}
+	if req.ClientEventID == nil || *req.ClientEventID == uuid.Nil {
+		req.ClientEventID = parseIdempotencyHeader(r)
+	}
 	dto, err := h.service.Recharge(r.Context(), userID, req)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -80,6 +83,9 @@ func (h *Handler) handleWithdraw(w http.ResponseWriter, r *http.Request) {
 	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
 		httpx.WriteError(w, err)
 		return
+	}
+	if req.ClientEventID == nil || *req.ClientEventID == uuid.Nil {
+		req.ClientEventID = parseIdempotencyHeader(r)
 	}
 	dto, err := h.service.Withdraw(r.Context(), userID, req)
 	if err != nil {
@@ -104,8 +110,15 @@ func (h *Handler) handleRetryPayment(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, err)
 		return
 	}
-	if sim := normalizeSimulatedOutcome(r.Header.Get("X-Mock-Payment-Result")); sim != "" {
+	if req.ClientEventID == nil || *req.ClientEventID == uuid.Nil {
+		req.ClientEventID = parseIdempotencyHeader(r)
+	}
+	if isProductionEnv() {
+		req.SimulatedOutcome = ""
+	} else if sim := normalizeSimulatedOutcome(r.Header.Get("X-Mock-Payment-Result")); sim != "" {
 		req.SimulatedOutcome = sim
+	} else {
+		req.SimulatedOutcome = normalizeSimulatedOutcome(req.SimulatedOutcome)
 	}
 
 	result, err := h.service.RetryPayment(r.Context(), pagoID, userID, req)
@@ -208,6 +221,21 @@ func decodeOptionalJSON(r *http.Request, dst any) error {
 		return nil
 	}
 	return err
+}
+
+func parseIdempotencyHeader(r *http.Request) *uuid.UUID {
+	if r == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if raw == "" {
+		return nil
+	}
+	parsed, err := uuid.Parse(raw)
+	if err != nil || parsed == uuid.Nil {
+		return nil
+	}
+	return &parsed
 }
 
 func normalizeSimulatedOutcome(value string) string {

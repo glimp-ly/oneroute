@@ -2,6 +2,8 @@ package authidentity
 
 import (
 	"context"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
@@ -77,12 +79,21 @@ func (s *Service) reviewDNI(ctx context.Context, p decision) (any, error) {
 	return nil, err
 }
 
+func downloadFilenameForDoc(id uuid.UUID, objectKey string) string {
+	ext := strings.ToLower(path.Ext(strings.ReplaceAll(strings.TrimSpace(objectKey), "\\", "/")))
+	if ext == "." {
+		ext = ""
+	}
+	return id.String() + ext
+}
+
 func (s *Service) signDownloads(ctx context.Context, docs []docStatus) error {
 	for i := range docs {
 		if s.storage == nil {
 			return unavailable()
 		}
-		url, err := s.storage.GeneratePresignedDownloadURL(ctx, docs[i].URL, docs[i].ID.String(), 3*time.Minute)
+		filename := downloadFilenameForDoc(docs[i].ID, docs[i].URL)
+		url, err := s.storage.GeneratePresignedDownloadURL(ctx, docs[i].URL, filename, 3*time.Minute)
 		if err != nil {
 			return err
 		}

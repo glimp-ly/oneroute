@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.oneroute.BuildConfig
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
@@ -62,8 +63,12 @@ fun ForgotPasswordScreen(nav: AppNavigator) {
     val context = LocalContext.current
     val authController = LocalAuthController.current
     var channel by rememberSaveable { mutableIntStateOf(0) }
-    var email by rememberSaveable { mutableStateOf("sofia.morales@ejemplo.pe") }
-    var phone by rememberSaveable { mutableStateOf("+51 987 654 321") }
+    var email by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "sofia.morales@ejemplo.pe" else "")
+    }
+    var phone by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "+51 987 654 321" else "")
+    }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val contact = if (channel == 0) email.trim() else phone.trim()
@@ -98,14 +103,14 @@ fun ForgotPasswordScreen(nav: AppNavigator) {
                         selected = channel == 0,
                         icon = Icons.Rounded.Email,
                         title = "Enviar por Correo",
-                        subtitle = email,
+                        subtitle = email.ifBlank { "Ingresa tu correo registrado" },
                         onClick = { channel = 0 }
                     )
                     ChannelOption(
                         selected = channel == 1,
                         icon = Icons.AutoMirrored.Rounded.Chat,
                         title = "Enviar por SMS / WhatsApp",
-                        subtitle = phone,
+                        subtitle = phone.ifBlank { "Ingresa tu teléfono registrado" },
                         onClick = { channel = 1 }
                     )
                 }

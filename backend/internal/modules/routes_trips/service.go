@@ -213,10 +213,10 @@ func (s *Service) CreateTrip(ctx context.Context, conductorID uuid.UUID, req Cre
 
 	// La distancia de la ruta se necesita antes de insertar para poder derivar
 	// la tarifa que no envio el conductor (ver resolveFare).
-	distanciaKm, err := s.repo.RouteDistanceKm(ctx, rutaID)
+	distanciaKm, err := s.repo.RouteDistanceKm(ctx, rutaID, conductorID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, httpx.NotFound("La ruta indicada no existe o no esta activa.")
+			return nil, httpx.NotFound("La ruta indicada no existe, no te pertenece o no esta activa.")
 		}
 		return nil, err
 	}

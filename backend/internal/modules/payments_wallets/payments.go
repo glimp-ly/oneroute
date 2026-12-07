@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -62,17 +63,24 @@ func loadLockedReservation(ctx context.Context, q db.DBTX, reservaID uuid.UUID) 
 	return &snap, nil
 }
 
-func findInitialPaymentID(ctx context.Context, q db.DBTX, reservaID uuid.UUID) (uuid.UUID, error) {
-	var pagoID uuid.UUID
-	err := q.QueryRow(ctx, `
+const findInitialPaymentSQL = `
 		SELECT id
 		FROM pago
 		WHERE reserva_id = $1
 		  AND tipo_concepto = 'reserva_inicial'
-		  AND estado NOT IN ('fallido', 'cancelado')
+		  AND (
+		      estado IN ('pagado', 'reembolsado', 'parcialmente_reembolsado')
+		      OR (estado = 'pendiente' AND monto_efectivo > 0 AND EXISTS (
+		          SELECT 1 FROM pago_intento pi WHERE pi.pago_id = pago.id
+		      ))
+		  )
 		ORDER BY created_at DESC
 		LIMIT 1
-	`, reservaID).Scan(&pagoID)
+	`
+
+func findInitialPaymentID(ctx context.Context, q db.DBTX, reservaID uuid.UUID) (uuid.UUID, error) {
+	var pagoID uuid.UUID
+	err := q.QueryRow(ctx, findInitialPaymentSQL, reservaID).Scan(&pagoID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return uuid.Nil, nil
@@ -80,6 +88,17 @@ func findInitialPaymentID(ctx context.Context, q db.DBTX, reservaID uuid.UUID) (
 		return uuid.Nil, db.MapPgError(err)
 	}
 	return pagoID, nil
+}
+
+func isProductionEnv() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production")
+}
+
+func effectiveSimulatedOutcome(raw string) string {
+	if isProductionEnv() {
+		return ""
+	}
+	return normalizeSimulatedOutcome(raw)
 }
 
 // findPaymentByClientEvent locates a payment already created for an offline
@@ -328,7 +347,7 @@ func (p *Port) SettleRidePayment(ctx context.Context, tx pgx.Tx, cmd contracts.S
 				Amount:           digitalAmount,
 				Currency:         "PEN",
 				IdempotencyID:    idempotencyID,
-				SimulatedOutcome: cmd.SimulatedOutcome,
+				SimulatedOutcome: effectiveSimulatedOutcome(cmd.SimulatedOutcome),
 			})
 			if chargeErr != nil {
 				return httpx.Internal(chargeErr)
@@ -548,7 +567,7 @@ func (p *Port) ProcessTipPayment(ctx context.Context, tx pgx.Tx, cmd contracts.T
 				Amount:           digitalAmount,
 				Currency:         "PEN",
 				IdempotencyID:    idempotencyID,
-				SimulatedOutcome: cmd.SimulatedOutcome,
+				SimulatedOutcome: effectiveSimulatedOutcome(cmd.SimulatedOutcome),
 			})
 			if chargeErr != nil {
 				return httpx.Internal(chargeErr)
@@ -696,6 +715,10 @@ func (p *Port) RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req R
 			return httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago no tiene un monto digital pendiente.")
 		}
 
+		if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
+			req.ClientEventID = nil
+		}
+
 		if req.ClientEventID != nil {
 			var existingPago uuid.UUID
 			err := tx.QueryRow(ctx, `
@@ -729,6 +752,10 @@ func (p *Port) RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req R
 		}
 
 		idempotencyID := uuid.New()
+		if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
+			req.ClientEventID = nil
+		}
+
 		if req.ClientEventID != nil {
 			idempotencyID = *req.ClientEventID
 		}
@@ -738,7 +765,7 @@ func (p *Port) RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req R
 			Amount:           digitalAmount,
 			Currency:         "PEN",
 			IdempotencyID:    idempotencyID,
-			SimulatedOutcome: req.SimulatedOutcome,
+			SimulatedOutcome: effectiveSimulatedOutcome(req.SimulatedOutcome),
 		})
 		if err != nil {
 			return httpx.Internal(err)
@@ -1118,6 +1145,61 @@ func creditTipToDriver(ctx context.Context, q db.DBTX, pagoID, driverID, monedaI
 	return err
 }
 
+type rideAccountingBreakdown struct {
+	Base                            float64
+	Commission                      float64
+	CommissionFromNonCash           float64
+	CommissionFromCommissionsWallet float64
+	EarningsNet                     float64
+}
+
+// calculateRideAccounting computes driver net earnings and commission split.
+// Platform-funded promotions (platformPromo) are absorbed by the platform so
+// the driver receives gross - commission minus any cash already collected.
+func calculateRideAccounting(gross, walletAmount, digitalAmount, cashAmount, platformPromo, rate float64) rideAccountingBreakdown {
+	base := roundMoney(gross)
+	if base < 0 {
+		base = 0
+	}
+	commission := roundMoney(base * rate / 100)
+	if commission < 0 {
+		commission = 0
+	}
+
+	nonCash := roundMoney(walletAmount + digitalAmount)
+	promoSubsidy := roundMoney(platformPromo)
+	if promoSubsidy < 0 {
+		promoSubsidy = 0
+	}
+	platformFunds := roundMoney(nonCash + promoSubsidy)
+	totalSettlement := roundMoney(platformFunds + cashAmount)
+
+	cashCommission := 0.0
+	if cashAmount > 0.005 && totalSettlement > 0 {
+		cashCommission = roundMoney(commission * cashAmount / totalSettlement)
+	}
+	commissionFromNonCash := roundMoney(commission - cashCommission)
+	if commissionFromNonCash > platformFunds {
+		commissionFromNonCash = platformFunds
+	}
+	if commissionFromNonCash < 0 {
+		commissionFromNonCash = 0
+	}
+	commissionFromCommissionsWallet := roundMoney(commission - commissionFromNonCash)
+	earningsNet := roundMoney(platformFunds - commissionFromNonCash)
+	if earningsNet < 0 {
+		earningsNet = 0
+	}
+
+	return rideAccountingBreakdown{
+		Base:                            base,
+		Commission:                      commission,
+		CommissionFromNonCash:           commissionFromNonCash,
+		CommissionFromCommissionsWallet: commissionFromCommissionsWallet,
+		EarningsNet:                     earningsNet,
+	}
+}
+
 // applyRideAccounting writes comision_viaje and moves the net earnings or the cash
 // commission exactly once per payment.
 func (p *Port) applyRideAccounting(
@@ -1137,8 +1219,17 @@ func (p *Port) applyRideAccounting(
 		return nil
 	}
 
-	total := roundMoney(walletAmount + digitalAmount + cashAmount)
-	if total <= 0 {
+	var platformPromo float64
+	if err := q.QueryRow(ctx, `
+		SELECT COALESCE(SUM(aporte_plataforma), 0)::float8
+		FROM promocion_aplicacion
+		WHERE reserva_id = $1
+	`, snap.ReservaID).Scan(&platformPromo); err != nil {
+		return db.MapPgError(err)
+	}
+
+	totalSettlement := roundMoney(walletAmount + digitalAmount + cashAmount + platformPromo)
+	if totalSettlement <= 0 {
 		_, err := q.Exec(ctx, `
 			INSERT INTO comision_viaje (
 				id, viaje_id, reserva_id, pago_id, conductor_id,
@@ -1156,30 +1247,12 @@ func (p *Port) applyRideAccounting(
 	if err != nil {
 		return err
 	}
-	base := roundMoney(gross)
-	if base < 0 {
-		base = 0
-	}
-	commission := roundMoney(base * rate / 100)
-	if commission < 0 {
-		commission = 0
-	}
-
-	cashCommission := 0.0
-	if cashAmount > 0.005 && total > 0 {
-		cashCommission = roundMoney(commission * cashAmount / total)
-	}
-	nonCash := roundMoney(walletAmount + digitalAmount)
-	commissionFromNonCash := roundMoney(commission - cashCommission)
-	if commissionFromNonCash > nonCash {
-		cashCommission = roundMoney(cashCommission + (commissionFromNonCash - nonCash))
-		commissionFromNonCash = nonCash
-	}
-	commissionFromCommissionsWallet := roundMoney(commission - commissionFromNonCash)
-	earningsNet := roundMoney(nonCash - commissionFromNonCash)
-	if earningsNet < 0 {
-		earningsNet = 0
-	}
+	breakdown := calculateRideAccounting(gross, walletAmount, digitalAmount, cashAmount, platformPromo, rate)
+	base := breakdown.Base
+	commission := breakdown.Commission
+	commissionFromNonCash := breakdown.CommissionFromNonCash
+	commissionFromCommissionsWallet := breakdown.CommissionFromCommissionsWallet
+	earningsNet := breakdown.EarningsNet
 
 	var earningsMovementID *uuid.UUID
 	if earningsNet > 0.005 {

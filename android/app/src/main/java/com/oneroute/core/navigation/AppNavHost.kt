@@ -18,6 +18,8 @@ import com.oneroute.data.remote.bookings.BookingsController
 import com.oneroute.data.remote.bookings.LocalBookingsController
 import com.oneroute.data.remote.messaging.LocalMessagingController
 import com.oneroute.data.remote.messaging.MessagingController
+import com.oneroute.data.remote.payments.LocalPaymentsController
+import com.oneroute.data.remote.payments.PaymentsController
 import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.routes.RoutesController
 import com.oneroute.data.remote.tracking.LocalTrackingController
@@ -68,7 +70,8 @@ fun AppNavHost(
     bookingsController: BookingsController? = null,
     routesController: RoutesController? = null,
     messagingController: MessagingController? = null,
-    trackingController: TrackingController? = null
+    trackingController: TrackingController? = null,
+    paymentsController: PaymentsController? = null
 ) {
     val route = nav.current
     val isAuth = route.isAuthRoute()
@@ -77,6 +80,16 @@ fun AppNavHost(
 
     LaunchedEffect(isAuth) {
         if (isAuth && drawerState.isOpen) drawerState.close()
+    }
+
+    LaunchedEffect(state.isAuthenticated) {
+        if (state.isAuthenticated) {
+            paymentsController?.syncWallets()
+            bookingsController?.syncMyBookings()
+            messagingController?.syncNotifications()
+        } else {
+            paymentsController?.resetSession()
+        }
     }
 
     BackHandler(enabled = nav.canGoBack) { nav.back() }
@@ -104,7 +117,8 @@ fun AppNavHost(
             LocalBookingsController provides bookingsController,
             LocalRoutesController provides routesController,
             LocalMessagingController provides messagingController,
-            LocalTrackingController provides trackingController
+            LocalTrackingController provides trackingController,
+            LocalPaymentsController provides paymentsController
         ) {
             if (variant == null) {
                 screen()

@@ -205,7 +205,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
             val timeInfo = parseLimaTimeInfo(r.salidaProgramadaAt)
             val duration = (r.distanciaReservadaKm * 3.0).roundToInt().coerceAtLeast(15)
             ScheduledTrip(
-                id = r.id,
+                id = r.viajeId.ifBlank { r.id },
                 reservationId = r.id,
                 role = TripRole.PASSENGER,
                 dateTag = timeInfo.dateTag,
@@ -233,7 +233,8 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                 paymentCard = "Pago al abordar (PEN)",
                 seatsCount = r.asientosReservados,
                 pickupChangesUsed = r.cambiosRecogidaUsados,
-                destinationChangesUsed = r.cambiosDestinoUsados
+                destinationChangesUsed = r.cambiosDestinoUsados,
+                tripCode = r.codigoViaje.takeIf { it.isNotBlank() }
             )
         }
 

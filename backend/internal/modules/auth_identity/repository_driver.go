@@ -96,6 +96,23 @@ func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, p dr
 	return user, nil
 }
 
+const driverStatusDocsSQL = `
+		WITH latest_sol AS (
+			SELECT s.id
+			FROM solicitud_conductor s
+			WHERE s.perfil_conductor_id=$1
+			ORDER BY s.presentado_at DESC, s.id DESC
+			LIMIT 1
+		)
+		SELECT d.id,d.tipo,d.estado,d.archivo_cifrado
+		FROM documento_conductor d
+		WHERE d.perfil_conductor_id=$1
+		  AND (
+			d.solicitud_conductor_id=(SELECT id FROM latest_sol)
+			OR (NOT EXISTS (SELECT 1 FROM latest_sol) AND d.solicitud_conductor_id IS NULL)
+		  )
+		ORDER BY d.created_at,d.id`
+
 func (r *Repository) driverStatus(ctx context.Context, user uuid.UUID) (*driverStatusResult, error) {
 	var status driverStatusResult
 	err := r.pool.QueryRow(ctx, `
@@ -110,10 +127,7 @@ func (r *Repository) driverStatus(ctx context.Context, user uuid.UUID) (*driverS
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.pool.Query(ctx, `
-		SELECT d.id,d.tipo,d.estado,d.archivo_cifrado FROM documento_conductor d JOIN perfil_conductor p ON p.id=d.perfil_conductor_id
-		WHERE p.usuario_id=$1
-		ORDER BY d.created_at,d.id`, user)
+	rows, err := r.pool.Query(ctx, driverStatusDocsSQL, status.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -129,7 +129,8 @@ type CreateReportReq struct {
 	ViajeID               uuid.UUID   `json:"viaje_id"`
 	ReservaID             uuid.UUID   `json:"reserva_id"`
 	ReportadoID           uuid.UUID   `json:"reportado_id"`
-	CategoriaPrincipalID  uuid.UUID   `json:"categoria_principal_id"`
+	CategoriaPrincipalID  uuid.UUID   `json:"categoria_principal_id,omitempty"`
+	CategoriaNombre       string      `json:"categoria_nombre,omitempty"`
 	CategoriasAdicionales []uuid.UUID `json:"categorias_adicionales,omitempty"`
 	Descripcion           string      `json:"descripcion"`
 	Evidencias            []string    `json:"evidencias,omitempty"`
@@ -147,6 +148,21 @@ type ReportDTO struct {
 	Estado               string     `json:"estado"`
 	NotificadoAt         *time.Time `json:"notificado_at,omitempty"`
 	CreatedAt            time.Time  `json:"created_at"`
+}
+
+// ReceivedReportDTO represents a formal user report received by the reported user,
+// including remaining calendar days to present a defense and attached evidences.
+type ReceivedReportDTO struct {
+	ReportDTO
+	DiasRestantes int      `json:"dias_restantes"`
+	Evidencias    []string `json:"evidencias"`
+}
+
+// PresignUploadReq carries the payload for requesting a presigned private R2 upload URL.
+type PresignUploadReq struct {
+	Contexto      string `json:"contexto"`
+	MimeType      string `json:"mime_type"`
+	ContentLength int64  `json:"content_length"`
 }
 
 // PresentDefenseReq carries the payload for presenting a defense (descargo).
@@ -201,5 +217,6 @@ type TicketMessageDTO struct {
 	AutorID   uuid.UUID `json:"autor_id"`
 	Mensaje   string    `json:"mensaje"`
 	Interno   bool      `json:"interno"`
+	Adjuntos  []string  `json:"adjuntos"`
 	CreatedAt time.Time `json:"created_at"`
 }

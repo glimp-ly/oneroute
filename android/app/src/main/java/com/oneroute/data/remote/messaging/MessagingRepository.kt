@@ -69,15 +69,31 @@ class MessagingRepository(
     suspend fun markAllNotificationsRead(): ApiResult<Unit> =
         safeEmptyApiCall(gson) { api.markNotificationsRead(null) }
 
+    suspend fun presignUpload(
+        contexto: String,
+        mimeType: String,
+        contentLength: Long
+    ): ApiResult<PresignedUploadResultDto> = safeApiCall(gson) {
+        api.presignUpload(
+            SafetyPresignRequestDto(
+                contexto = contexto,
+                mimeType = mimeType,
+                contentLength = contentLength
+            )
+        )
+    }
+
     suspend fun triggerSos(
         viajeId: String,
         lat: Double,
         lng: Double,
-        description: String? = null
+        description: String? = null,
+        reservaId: String? = null
     ): ApiResult<SosAlertRemoteDto> = safeApiCall(gson) {
         api.triggerSos(
             CreateSosRequestDto(
                 viajeId = viajeId,
+                reservaId = reservaId,
                 clientEventId = UUID.randomUUID().toString(),
                 lat = lat,
                 lng = lng,
@@ -91,32 +107,144 @@ class MessagingRepository(
         viajeId: String,
         description: String,
         lat: Double? = null,
-        lng: Double? = null
+        lng: Double? = null,
+        reservaId: String? = null,
+        evidencias: List<String> = emptyList()
     ): ApiResult<IncidentRemoteDto> = safeApiCall(gson) {
         api.createIncident(
             CreateIncidentRequestDto(
                 viajeId = viajeId,
+                reservaId = reservaId,
                 clientEventId = UUID.randomUUID().toString(),
                 descripcion = description,
                 lat = lat,
-                lng = lng
+                lng = lng,
+                evidencias = evidencias
             )
         )
     }
 
-    suspend fun fetchReceivedReports(): ApiResult<List<ReceivedReportCase>> {
+    suspend fun createReport(
+        viajeId: String,
+        reservaId: String,
+        reportadoId: String,
+        description: String,
+        categoriaPrincipalId: String? = null,
+        categoriasAdicionales: List<String> = emptyList(),
+        categoriaNombre: String? = null,
+        evidencias: List<String> = emptyList()
+    ): ApiResult<IdResultDto> = safeApiCall(gson) {
+        api.createReport(
+            CreateReportRequestDto(
+                viajeId = viajeId,
+                reservaId = reservaId,
+                reportadoId = reportadoId,
+                categoriaPrincipalId = categoriaPrincipalId,
+                categoriasAdicionales = categoriasAdicionales,
+                categoriaNombre = categoriaNombre,
+                descripcion = description,
+                evidencias = evidencias
+            )
+        )
+    }
+
+    suspend fun fetchReceivedReportsRaw(): ApiResult<List<ReportRemoteDto>> {
         return when (val res = safeApiCall(gson) { api.getReceivedReports() }) {
-            is ApiResult.Success -> ApiResult.Success(res.data.map(::toReceivedReportCase))
+            is ApiResult.Success -> ApiResult.Success(res.data, res.meta)
             is ApiResult.Failure -> {
                 if (res.error.code == "EMPTY_RESPONSE") ApiResult.Success(emptyList()) else res
             }
         }
     }
 
-    suspend fun presentDefense(reportId: String, message: String): ApiResult<Unit> =
-        safeEmptyApiCall(gson) {
-            api.presentDefense(reportId, PresentDefenseRequestDto(mensaje = message.trim()))
+    suspend fun fetchReceivedReports(): ApiResult<List<ReceivedReportCase>> {
+        return when (val res = fetchReceivedReportsRaw()) {
+            is ApiResult.Success -> ApiResult.Success(res.data.map(::toReceivedReportCase))
+            is ApiResult.Failure -> res
         }
+    }
+
+    suspend fun presentDefense(
+        reportId: String,
+        message: String,
+        evidencias: List<String> = emptyList()
+    ): ApiResult<Unit> = safeEmptyApiCall(gson) {
+        api.presentDefense(
+            reportId,
+            PresentDefenseRequestDto(
+                mensaje = message.trim(),
+                evidencias = evidencias
+            )
+        )
+    }
+
+    suspend fun fetchTickets(): ApiResult<List<SupportTicketRemoteDto>> {
+        return when (val res = safeApiCall(gson) { api.getTickets() }) {
+            is ApiResult.Success -> ApiResult.Success(res.data, res.meta)
+            is ApiResult.Failure -> {
+                if (res.error.code == "EMPTY_RESPONSE") ApiResult.Success(emptyList()) else res
+            }
+        }
+    }
+
+    suspend fun createTicket(
+        categoria: String,
+        asunto: String,
+        descripcion: String,
+        prioridad: String = "normal",
+        viajeId: String? = null,
+        reservaId: String? = null
+    ): ApiResult<SupportTicketRemoteDto> = safeApiCall(gson) {
+        api.createTicket(
+            CreateTicketRequestDto(
+                viajeId = viajeId,
+                reservaId = reservaId,
+                categoria = categoria,
+                asunto = asunto.trim(),
+                descripcion = descripcion.trim(),
+                prioridad = prioridad
+            )
+        )
+    }
+
+    suspend fun fetchTicketMessages(ticketId: String): ApiResult<List<TicketMessageRemoteDto>> {
+        return when (val res = safeApiCall(gson) { api.getTicketMessages(ticketId) }) {
+            is ApiResult.Success -> ApiResult.Success(res.data, res.meta)
+            is ApiResult.Failure -> {
+                if (res.error.code == "EMPTY_RESPONSE") ApiResult.Success(emptyList()) else res
+            }
+        }
+    }
+
+    suspend fun addTicketMessage(
+        ticketId: String,
+        mensaje: String,
+        adjuntos: List<String> = emptyList()
+    ): ApiResult<TicketMessageRemoteDto> = safeApiCall(gson) {
+        api.addTicketMessage(
+            ticketId,
+            AddTicketMessageRequestDto(
+                mensaje = mensaje.trim(),
+                adjuntos = adjuntos
+            )
+        )
+    }
+
+    internal fun toReceivedReportCase(dto: ReportRemoteDto): ReceivedReportCase {
+        val notifiedAt = dto.notificadoAt ?: dto.createdAt
+        val remainingDays = dto.diasRestantes?.coerceAtLeast(0) ?: computeRemainingCalendarDays(notifiedAt)
+        val submitted = dto.estado.lowercase(Locale.ROOT) in setOf("en_revision", "resuelto", "cerrado")
+        return ReceivedReportCase(
+            id = dto.id,
+            tripLabel = "Viaje #${dto.viajeId.takeLast(6).uppercase(Locale.ROOT)}",
+            category = dto.estado.replace('_', ' '),
+            summary = dto.descripcion,
+            notifiedAt = formatGroupDay(notifiedAt),
+            remainingCalendarDays = remainingDays,
+            defenseSubmitted = submitted,
+            defenseText = null
+        )
+    }
 
     private fun toConversation(dto: ChatSummaryDto): Conversation {
         val codeSuffix = dto.reservaId.takeLast(6).uppercase(Locale.ROOT)
@@ -179,29 +307,13 @@ class MessagingRepository(
             read = !dto.leidaAt.isNullOrBlank()
         )
     }
-
-    private fun toReceivedReportCase(dto: ReportRemoteDto): ReceivedReportCase {
-        val notifiedAt = dto.notificadoAt ?: dto.createdAt
-        val remainingDays = computeRemainingCalendarDays(notifiedAt)
-        val submitted = dto.estado.lowercase(Locale.ROOT) in setOf("en_revision", "resuelto", "cerrado")
-        return ReceivedReportCase(
-            id = dto.id,
-            tripLabel = "Viaje #${dto.viajeId.takeLast(6).uppercase(Locale.ROOT)}",
-            category = dto.estado.replace('_', ' '),
-            summary = dto.descripcion,
-            notifiedAt = formatGroupDay(notifiedAt),
-            remainingCalendarDays = remainingDays,
-            defenseSubmitted = submitted,
-            defenseText = null
-        )
-    }
 }
 
 private val limaZone = ZoneId.of("America/Lima")
 private val hourFmt = DateTimeFormatter.ofPattern("HH:mm")
 private val dateFmt = DateTimeFormatter.ofPattern("dd/MM")
 
-private fun formatLimaHour(rawIso: String): String {
+internal fun formatLimaHour(rawIso: String): String {
     if (rawIso.isBlank()) return "Ahora"
     return try {
         val dt = OffsetDateTime.parse(rawIso).atZoneSameInstant(limaZone)

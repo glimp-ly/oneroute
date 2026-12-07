@@ -38,11 +38,19 @@ interface MessagingApi {
         @Query("id") notificationId: String? = null
     ): Response<ApiResponse<JsonElement>>
 
+    @POST("safety/presign-upload")
+    suspend fun presignUpload(
+        @Body body: SafetyPresignRequestDto
+    ): Response<ApiResponse<PresignedUploadResultDto>>
+
     @POST("sos")
     suspend fun triggerSos(@Body body: CreateSosRequestDto): Response<ApiResponse<SosAlertRemoteDto>>
 
     @POST("incidents")
     suspend fun createIncident(@Body body: CreateIncidentRequestDto): Response<ApiResponse<IncidentRemoteDto>>
+
+    @POST("reports")
+    suspend fun createReport(@Body body: CreateReportRequestDto): Response<ApiResponse<IdResultDto>>
 
     @GET("reports/received")
     suspend fun getReceivedReports(): Response<ApiResponse<List<ReportRemoteDto>>>
@@ -54,10 +62,12 @@ interface MessagingApi {
     ): Response<ApiResponse<JsonElement>>
 
     @GET("support/tickets")
-    suspend fun getTickets(): Response<ApiResponse<List<TicketRemoteDto>>>
+    suspend fun getTickets(): Response<ApiResponse<List<SupportTicketRemoteDto>>>
 
     @POST("support/tickets")
-    suspend fun createTicket(@Body body: Map<String, Any>): Response<ApiResponse<TicketRemoteDto>>
+    suspend fun createTicket(
+        @Body body: CreateTicketRequestDto
+    ): Response<ApiResponse<SupportTicketRemoteDto>>
 
     @GET("support/tickets/{id}/messages")
     suspend fun getTicketMessages(@Path("id") ticketId: String): Response<ApiResponse<List<TicketMessageRemoteDto>>>

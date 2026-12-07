@@ -647,16 +647,19 @@ func (r *Repository) MaxOccupiedSeatsInInterval(
 	return peak, nil
 }
 
-func (r *Repository) HasActiveReservaForTrip(ctx context.Context, tx pgx.Tx, viajeID, pasajeroID uuid.UUID) (bool, error) {
-	var exists bool
-	err := tx.QueryRow(ctx, `
+const hasActiveReservaForTripSQL = `
 		SELECT EXISTS (
 			SELECT 1
 			FROM reserva
 			WHERE viaje_id = $1
 			  AND pasajero_id = $2
 			  AND estado IN ('esperando_pasajero', 'confirmada', 'en_curso')
-		)`, viajeID, pasajeroID).Scan(&exists)
+			  AND (estado <> 'esperando_pasajero' OR hold_expira_at IS NULL OR hold_expira_at > NOW())
+		)`
+
+func (r *Repository) HasActiveReservaForTrip(ctx context.Context, tx pgx.Tx, viajeID, pasajeroID uuid.UUID) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, hasActiveReservaForTripSQL, viajeID, pasajeroID).Scan(&exists)
 	if err != nil {
 		return false, db.MapPgError(err)
 	}
@@ -1189,8 +1192,16 @@ func (r *Repository) CancelOtherHeldReservations(ctx context.Context, tx pgx.Tx,
 	return len(ids), nil
 }
 
+const syncReservaSegmentosInsertSQL = `
+		INSERT INTO reserva_segmento (reserva_id, segmento_id, asientos, precio_unitario)
+		SELECT $1, vs.id, $5, $6
+		FROM viaje_segmento vs
+		WHERE vs.viaje_id = $2
+		  AND COALESCE(vs.fraccion_inicio, 0) < $4
+		  AND COALESCE(vs.fraccion_fin, 1) > $3`
+
 // SyncReservaSegmentos regenera la asignacion en reserva_segmento para los
-// viaje_segmento completamente cubiertos por [fracStart, fracEnd].
+// viaje_segmento que se solapan con [fracStart, fracEnd].
 func (r *Repository) SyncReservaSegmentos(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -1203,13 +1214,7 @@ func (r *Repository) SyncReservaSegmentos(
 		return db.MapPgError(err)
 	}
 
-	_, err := tx.Exec(ctx, `
-		INSERT INTO reserva_segmento (reserva_id, segmento_id, asientos, precio_unitario)
-		SELECT $1, vs.id, $5, $6
-		FROM viaje_segmento vs
-		WHERE vs.viaje_id = $2
-		  AND COALESCE(vs.fraccion_inicio, 0) >= $3
-		  AND COALESCE(vs.fraccion_fin, 1) <= $4`,
+	_, err := tx.Exec(ctx, syncReservaSegmentosInsertSQL,
 		reservaID, viajeID, fracStart, fracEnd, seats, unitPrice)
 	return db.MapPgError(err)
 }

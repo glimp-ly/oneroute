@@ -1,18 +1,31 @@
 package com.oneroute.data.remote.auth
 
 import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.BuildConfig
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.network.ApiResult
+import com.oneroute.core.network.LocalFilePayload
+import com.oneroute.core.network.PresignedFileUploader
 import com.oneroute.core.network.RealtimeWebSocketClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 val LocalAuthController = staticCompositionLocalOf<AuthSessionController?> { null }
 
+private const val MAX_PUBLIC_PHOTO_BYTES = 5L * 1024L * 1024L
+private const val MAX_PRIVATE_DOC_BYTES = 10L * 1024L * 1024L
+private val PUBLIC_ALLOWED_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+private val PRIVATE_ALLOWED_MIMES = setOf("image/jpeg", "image/png", "image/webp", "application/pdf")
+
 /**
- * Coordinates auth_identity REST calls with AppState, TokenStore, and RealtimeWebSocketClient.
+ * Coordinates auth_identity REST calls with AppState, TokenStore, R2 uploads, and RealtimeWebSocketClient.
  */
 class AuthSessionController(
     private val state: AppState,
@@ -20,6 +33,15 @@ class AuthSessionController(
     private val webSocketClient: RealtimeWebSocketClient,
     private val scope: CoroutineScope
 ) {
+    var profilePhotoUrl by mutableStateOf<String?>(null)
+        private set
+    var identityStatus by mutableStateOf<DniStatusResponseDto?>(null)
+        private set
+    var driverStatus by mutableStateOf<DriverStatusResponseDto?>(null)
+        private set
+    var uploadBusy by mutableStateOf(false)
+        private set
+
     fun clearError() {
         state.updateAuthError(null)
     }
@@ -34,27 +56,20 @@ class AuthSessionController(
         }
         return when (val result = repository.restoreSession()) {
             is ApiResult.Success -> {
-                val me = result.data
-                val fullName = listOf(me.nombres, me.apellidos)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-                state.applyRemoteProfile(
-                    userId = me.id,
-                    fullName = fullName,
-                    email = me.correo,
-                    phone = me.telefono.orEmpty(),
-                    identityVerified = me.identidadVerificada
-                )
+                applyMeProfile(result.data)
                 repository.currentAccessToken()?.let { token ->
                     webSocketClient.connect(token)
                 }
-                if (me.id.isNotBlank()) {
-                    webSocketClient.subscribe("user:${me.id}")
+                if (result.data.id.isNotBlank()) {
+                    webSocketClient.subscribe("user:${result.data.id}")
                 }
                 refreshEmergencyContacts()
+                syncIdentityVerification()
+                syncDriverStatus()
                 true
             }
             is ApiResult.Failure -> {
+                clearLocalState()
                 state.clearAuthSession()
                 false
             }
@@ -98,6 +113,9 @@ class AuthSessionController(
                         webSocketClient.subscribe("user:$id")
                     }
                     refreshEmergencyContacts()
+                    syncProfile()
+                    syncIdentityVerification()
+                    syncDriverStatus()
                     state.updateAuthBusy(false)
                     onSuccess()
                 }
@@ -173,6 +191,9 @@ class AuthSessionController(
                         webSocketClient.subscribe("user:$id")
                     }
                     refreshEmergencyContacts()
+                    syncProfile()
+                    syncIdentityVerification()
+                    syncDriverStatus()
                     state.updateAuthBusy(false)
                     onSuccess()
                 }
@@ -232,6 +253,10 @@ class AuthSessionController(
                     user?.id?.takeIf { it.isNotBlank() }?.let { id ->
                         webSocketClient.subscribe("user:$id")
                     }
+                    refreshEmergencyContacts()
+                    syncProfile()
+                    syncIdentityVerification()
+                    syncDriverStatus()
                     state.updateAuthBusy(false)
                     onSuccess()
                 }
@@ -298,23 +323,253 @@ class AuthSessionController(
         scope.launch {
             when (val result = repository.updateProfileName(fullName)) {
                 is ApiResult.Success -> {
-                    val me = result.data
-                    val resolvedName = listOf(me.nombres, me.apellidos)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                        .ifBlank { fullName.trim() }
-                    state.applyRemoteProfile(
-                        userId = me.id,
-                        fullName = resolvedName,
-                        email = me.correo,
-                        phone = me.telefono.orEmpty(),
-                        identityVerified = me.identidadVerificada
-                    )
+                    applyMeProfile(result.data, fallbackName = fullName.trim())
                     onResult(true, "Perfil actualizado")
                 }
                 is ApiResult.Failure -> {
                     onResult(false, result.error.message)
                 }
+            }
+        }
+    }
+
+    fun syncProfile() {
+        scope.launch {
+            fetchAndApplyProfile()
+        }
+    }
+
+    fun syncIdentityVerification() {
+        scope.launch {
+            refreshIdentityVerification()
+        }
+    }
+
+    fun syncDriverStatus() {
+        scope.launch {
+            refreshDriverStatus()
+        }
+    }
+
+    fun uploadProfilePhoto(
+        context: Context,
+        uri: Uri,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (uploadBusy) return
+        scope.launch {
+            uploadBusy = true
+            try {
+                val payloadResult = withContext(Dispatchers.IO) {
+                    PresignedFileUploader.readUri(context, uri, MAX_PUBLIC_PHOTO_BYTES)
+                }
+                val file = payloadResult.getOrElse { err ->
+                    onResult(false, err.message ?: "No se pudo leer la imagen seleccionada.")
+                    return@launch
+                }
+                val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
+                if (normalizedMime !in PUBLIC_ALLOWED_MIMES) {
+                    onResult(false, "Formato no soportado. Usa JPG, PNG o WebP.")
+                    return@launch
+                }
+                val presignResult = repository.requestProfilePhotoUpload(
+                    mimeType = normalizedMime,
+                    contentLength = file.sizeBytes
+                )
+                val presigned = when (presignResult) {
+                    is ApiResult.Success -> presignResult.data
+                    is ApiResult.Failure -> {
+                        onResult(false, presignResult.error.message)
+                        return@launch
+                    }
+                }
+                val uploadResult = PresignedFileUploader.upload(
+                    url = presigned.url,
+                    bytes = file.bytes,
+                    mimeType = normalizedMime,
+                    extraHeaders = presigned.headers
+                )
+                if (uploadResult.isFailure) {
+                    onResult(
+                        false,
+                        uploadResult.exceptionOrNull()?.message ?: "No se pudo subir la foto de perfil."
+                    )
+                    return@launch
+                }
+                presigned.publicUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                    profilePhotoUrl = url
+                }
+                fetchAndApplyProfile()
+                onResult(true, "Foto de perfil actualizada")
+            } finally {
+                uploadBusy = false
+            }
+        }
+    }
+
+    fun submitIdentityVerification(
+        context: Context,
+        dniNumber: String,
+        fileUri: Uri,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (uploadBusy) return
+        val cleanDni = dniNumber.filter(Char::isDigit)
+        if (cleanDni.length != 8) {
+            onResult(false, "Ingresa un número de DNI válido de 8 dígitos.")
+            return
+        }
+        scope.launch {
+            uploadBusy = true
+            try {
+                val payloadResult = withContext(Dispatchers.IO) {
+                    PresignedFileUploader.readUri(context, fileUri, MAX_PRIVATE_DOC_BYTES)
+                }
+                val file = payloadResult.getOrElse { err ->
+                    onResult(false, err.message ?: "No se pudo leer el archivo seleccionado.")
+                    return@launch
+                }
+                val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
+                if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
+                    onResult(false, "Formato no soportado. Usa JPG, PNG, WebP o PDF.")
+                    return@launch
+                }
+                val submitResult = repository.submitIdentityVerification(
+                    dniNumber = cleanDni,
+                    docs = listOf(
+                        IdentityDocumentRequestDto(
+                            tipoDocumento = "dni",
+                            mimeType = normalizedMime,
+                            contentLength = file.sizeBytes
+                        )
+                    )
+                )
+                val application = when (submitResult) {
+                    is ApiResult.Success -> submitResult.data
+                    is ApiResult.Failure -> {
+                        onResult(false, submitResult.error.message)
+                        return@launch
+                    }
+                }
+                for (presigned in application.documentos) {
+                    val putResult = PresignedFileUploader.upload(
+                        url = presigned.url,
+                        bytes = file.bytes,
+                        mimeType = normalizedMime,
+                        extraHeaders = presigned.headers
+                    )
+                    if (putResult.isFailure) {
+                        onResult(
+                            false,
+                            putResult.exceptionOrNull()?.message ?: "No se pudo subir el documento DNI."
+                        )
+                        return@launch
+                    }
+                }
+                refreshIdentityVerification()
+                fetchAndApplyProfile()
+                onResult(true, "Documento DNI enviado para verificación")
+            } finally {
+                uploadBusy = false
+            }
+        }
+    }
+
+    fun applyDriver(
+        context: Context,
+        plate: String,
+        brand: String,
+        model: String,
+        year: Int?,
+        color: String?,
+        capacity: Int,
+        licenseUri: Uri,
+        soatUri: Uri,
+        propertyCardUri: Uri,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (uploadBusy) return
+        val cleanPlate = plate.trim().uppercase()
+        val cleanBrand = brand.trim()
+        val cleanModel = model.trim()
+        if (cleanPlate.isBlank() || cleanBrand.isBlank() || cleanModel.isBlank() || capacity !in 1..20) {
+            onResult(false, "Completa placa, marca, modelo y capacidad válidos.")
+            return
+        }
+        scope.launch {
+            uploadBusy = true
+            try {
+                val docInputs = listOf(
+                    "licencia" to licenseUri,
+                    "soat" to soatUri,
+                    "tarjeta_propiedad" to propertyCardUri
+                )
+                val loadedDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                for ((tipo, docUri) in docInputs) {
+                    val payloadResult = withContext(Dispatchers.IO) {
+                        PresignedFileUploader.readUri(context, docUri, MAX_PRIVATE_DOC_BYTES)
+                    }
+                    val file = payloadResult.getOrElse { err ->
+                        onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
+                        return@launch
+                    }
+                    val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
+                    if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
+                        onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
+                        return@launch
+                    }
+                    loadedDocs.add(Triple(tipo, file, normalizedMime))
+                }
+                val request = DriverApplyRequestDto(
+                    vehiculo = DriverVehicleRequestDto(
+                        placa = cleanPlate,
+                        marca = cleanBrand,
+                        modelo = cleanModel,
+                        anio = year,
+                        color = color?.trim()?.takeIf { it.isNotEmpty() },
+                        capacidadPasajeros = capacity
+                    ),
+                    documentos = loadedDocs.map { (tipo, file, mime) ->
+                        IdentityDocumentRequestDto(
+                            tipoDocumento = tipo,
+                            mimeType = mime,
+                            contentLength = file.sizeBytes
+                        )
+                    }
+                )
+                val applyResult = repository.applyDriver(request)
+                val application = when (applyResult) {
+                    is ApiResult.Success -> applyResult.data
+                    is ApiResult.Failure -> {
+                        onResult(false, applyResult.error.message)
+                        return@launch
+                    }
+                }
+                if (application.documentos.size < loadedDocs.size) {
+                    onResult(false, "El servidor no devolvió todas las URLs de carga.")
+                    return@launch
+                }
+                loadedDocs.forEachIndexed { index, (tipo, file, mime) ->
+                    val presigned = application.documentos[index]
+                    val putResult = PresignedFileUploader.upload(
+                        url = presigned.url,
+                        bytes = file.bytes,
+                        mimeType = mime,
+                        extraHeaders = presigned.headers
+                    )
+                    if (putResult.isFailure) {
+                        onResult(
+                            false,
+                            "No se pudo subir $tipo: ${putResult.exceptionOrNull()?.message ?: "error de carga"}"
+                        )
+                        return@launch
+                    }
+                }
+                refreshDriverStatus()
+                fetchAndApplyProfile()
+                onResult(true, "Solicitud de conductor y documentos enviados")
+            } finally {
+                uploadBusy = false
             }
         }
     }
@@ -366,6 +621,7 @@ class AuthSessionController(
             state.updateAuthBusy(true)
             repository.logout()
             webSocketClient.disconnect()
+            clearLocalState()
             state.clearAuthSession()
             onFinished()
         }
@@ -374,8 +630,61 @@ class AuthSessionController(
     fun handleSessionExpired(onExpired: () -> Unit) {
         scope.launch {
             webSocketClient.disconnect()
+            clearLocalState()
             state.clearAuthSession()
             onExpired()
+        }
+    }
+
+    private fun clearLocalState() {
+        profilePhotoUrl = null
+        identityStatus = null
+        driverStatus = null
+        uploadBusy = false
+    }
+
+    private fun applyMeProfile(me: MeProfileDto, fallbackName: String = "") {
+        val fullName = listOf(me.nombres, me.apellidos)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { fallbackName }
+        profilePhotoUrl = me.fotoPerfil?.takeIf { it.isNotBlank() }
+        val hasEnrichedFields = me.roles.isNotEmpty() ||
+            me.driverApproved ||
+            me.calificacionPasajero != null ||
+            me.calificacionConductor != null ||
+            me.totalViajesPasajero != null ||
+            me.totalViajesConductor != null
+        if (hasEnrichedFields) {
+            val totalTrips = (me.totalViajesPasajero ?: 0) + (me.totalViajesConductor ?: 0)
+            state.applyLoginSession(
+                userId = me.id,
+                fullName = fullName,
+                email = me.correo,
+                phone = me.telefono.orEmpty(),
+                identityVerified = me.identidadVerificada,
+                driverApproved = me.driverApproved,
+                passengerRating = me.calificacionPasajero ?: 5.0,
+                driverRating = me.calificacionConductor ?: 5.0,
+                totalTrips = totalTrips,
+                roles = me.roles.ifEmpty { state.userRoles }
+            )
+        } else {
+            state.applyRemoteProfile(
+                userId = me.id,
+                fullName = fullName,
+                email = me.correo,
+                phone = me.telefono.orEmpty(),
+                identityVerified = me.identidadVerificada
+            )
+        }
+    }
+
+    private suspend fun fetchAndApplyProfile() {
+        if (!repository.hasStoredSession()) return
+        when (val result = repository.getMe()) {
+            is ApiResult.Success -> applyMeProfile(result.data)
+            is ApiResult.Failure -> Unit
         }
     }
 
@@ -383,6 +692,32 @@ class AuthSessionController(
         if (!repository.hasStoredSession()) return
         when (val result = repository.fetchEmergencyContacts()) {
             is ApiResult.Success -> state.replaceEmergencyContacts(result.data)
+            is ApiResult.Failure -> Unit
+        }
+    }
+
+    private suspend fun refreshIdentityVerification() {
+        if (!repository.hasStoredSession()) return
+        when (val result = repository.getIdentityVerification()) {
+            is ApiResult.Success -> {
+                identityStatus = result.data
+                if (result.data.estado == "aprobado" && !state.identityVerified) {
+                    fetchAndApplyProfile()
+                }
+            }
+            is ApiResult.Failure -> Unit
+        }
+    }
+
+    private suspend fun refreshDriverStatus() {
+        if (!repository.hasStoredSession()) return
+        when (val result = repository.getDriverStatus()) {
+            is ApiResult.Success -> {
+                driverStatus = result.data
+                if (result.data.estado == "aprobado" && !state.driverApproved) {
+                    fetchAndApplyProfile()
+                }
+            }
             is ApiResult.Failure -> Unit
         }
     }

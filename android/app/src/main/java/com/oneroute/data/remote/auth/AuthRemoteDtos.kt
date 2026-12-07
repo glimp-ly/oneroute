@@ -101,7 +101,13 @@ data class MeProfileDto(
     @SerializedName("foto_perfil") val fotoPerfil: String? = null,
     @SerializedName("correo_verificado") val correoVerificado: Boolean = false,
     @SerializedName("telefono_verificado") val telefonoVerificado: Boolean = false,
-    @SerializedName("identidad_verificada") val identidadVerificada: Boolean = false
+    @SerializedName("identidad_verificada") val identidadVerificada: Boolean = false,
+    @SerializedName("roles") val roles: List<String> = emptyList(),
+    @SerializedName("driver_approved") val driverApproved: Boolean = false,
+    @SerializedName("calificacion_pasajero") val calificacionPasajero: Double? = null,
+    @SerializedName("calificacion_conductor") val calificacionConductor: Double? = null,
+    @SerializedName("total_viajes_pasajero") val totalViajesPasajero: Int? = null,
+    @SerializedName("total_viajes_conductor") val totalViajesConductor: Int? = null
 )
 
 data class UploadMetadataDto(
@@ -205,3 +211,35 @@ data class DriverStatusResponseDto(
     @SerializedName("vehiculos") val vehiculos: JsonElement? = null,
     @SerializedName("documentos") val documentos: List<DocStatusDto> = emptyList()
 )
+
+data class RemoteVehicleDto(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("placa") val placa: String = "",
+    @SerializedName("marca") val marca: String = "",
+    @SerializedName("modelo") val modelo: String = "",
+    @SerializedName("anio") val anio: Int? = null,
+    @SerializedName("color") val color: String? = null,
+    @SerializedName("capacidad_pasajeros") val capacidadPasajeros: Int = 4,
+    @SerializedName("estado") val estado: String = ""
+)
+
+fun DriverStatusResponseDto.parsedVehicles(): List<RemoteVehicleDto> {
+    val element = vehiculos ?: return emptyList()
+    if (!element.isJsonArray) return emptyList()
+    return element.asJsonArray.mapNotNull { item ->
+        if (!item.isJsonObject) return@mapNotNull null
+        val obj = item.asJsonObject
+        RemoteVehicleDto(
+            id = obj.get("id")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+            placa = obj.get("placa")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+            marca = obj.get("marca")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+            modelo = obj.get("modelo")?.takeIf { !it.isJsonNull }?.asString.orEmpty(),
+            anio = runCatching { obj.get("anio")?.takeIf { !it.isJsonNull }?.asInt }.getOrNull(),
+            color = obj.get("color")?.takeIf { !it.isJsonNull }?.asString,
+            capacidadPasajeros = runCatching {
+                obj.get("capacidad_pasajeros")?.takeIf { !it.isJsonNull }?.asInt
+            }.getOrNull() ?: 4,
+            estado = obj.get("estado")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+        )
+    }
+}

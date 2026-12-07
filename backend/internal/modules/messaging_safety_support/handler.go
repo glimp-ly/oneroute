@@ -2,8 +2,10 @@ package messagingsafetysupport
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -18,6 +20,55 @@ type Handler struct {
 
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+func writeServiceUnavailable(w http.ResponseWriter, msg string) {
+	if msg == "" {
+		msg = "Servicio temporalmente no disponible."
+	}
+	payload, err := json.Marshal(httpx.Envelope{
+		Success: false,
+		Data:    nil,
+		Meta:    nil,
+		Error: &httpx.ErrorBody{
+			Code:    "SERVICE_UNAVAILABLE",
+			Message: msg,
+		},
+	})
+	if err != nil {
+		httpx.WriteError(w, httpx.Internal(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write(payload)
+}
+
+func (h *Handler) PresignUpload(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
+		return
+	}
+
+	var req PresignUploadReq
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+
+	res, err := h.service.PresignUpload(r.Context(), claims.UserID, req)
+	if err != nil {
+		var appErr *httpx.AppError
+		if errors.As(err, &appErr) && appErr.Status == http.StatusServiceUnavailable {
+			writeServiceUnavailable(w, appErr.Message)
+			return
+		}
+		httpx.WriteError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, res, nil)
 }
 
 func (h *Handler) GetChats(w http.ResponseWriter, r *http.Request) {
@@ -77,8 +128,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SendChatMessageReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -106,8 +157,8 @@ func (h *Handler) ReportChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req ReportChatMessageReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -146,10 +197,14 @@ func (h *Handler) MarkNotificationsRead(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var notifID *uuid.UUID
-	if idRaw := r.URL.Query().Get("id"); idRaw != "" {
-		if parsed, err := uuid.Parse(idRaw); err == nil {
-			notifID = &parsed
+	if r.URL.Query().Has("id") {
+		idRaw := strings.TrimSpace(r.URL.Query().Get("id"))
+		parsed, err := uuid.Parse(idRaw)
+		if err != nil {
+			httpx.WriteError(w, httpx.BadRequest("invalid notification id"))
+			return
 		}
+		notifID = &parsed
 	}
 
 	if err := h.service.MarkNotificationsRead(r.Context(), claims.UserID, notifID); err != nil {
@@ -184,8 +239,8 @@ func (h *Handler) UpdateNotificationPreferences(w http.ResponseWriter, r *http.R
 	}
 
 	var req UpdatePreferencesReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -206,8 +261,8 @@ func (h *Handler) TriggerSOS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CreateSOSReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -228,8 +283,8 @@ func (h *Handler) CreateIncident(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CreateIncidentReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -250,8 +305,8 @@ func (h *Handler) CreateReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CreateReportReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -295,8 +350,8 @@ func (h *Handler) PresentDefense(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req PresentDefenseReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -323,8 +378,8 @@ func (h *Handler) SubmitAppeal(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req SubmitAppealReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -360,8 +415,8 @@ func (h *Handler) CreateTicket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req CreateTicketReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 
@@ -412,8 +467,8 @@ func (h *Handler) AddTicketMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req AddTicketMessageReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpx.WriteError(w, httpx.BadRequest("invalid payload"))
+	if err := httpx.DecodeJSON(r, &req, httpx.WithDisallowUnknownFields(true)); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 

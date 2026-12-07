@@ -1,12 +1,9 @@
 package com.oneroute.feature.trips
 
+import android.Manifest
 import android.widget.Toast
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,11 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,10 +38,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,9 +66,6 @@ import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
-import com.oneroute.data.model.ScheduledTrip
-import com.oneroute.data.model.TripRole
-import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -79,20 +75,82 @@ import com.oneroute.core.theme.PrimaryContainer
 import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.model.ScheduledTrip
+import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.messaging.LocalMessagingController
+import com.oneroute.data.remote.tracking.DeviceLocationHelper
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.data.repository.MockRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val trackingController = LocalTrackingController.current
-
-    DisposableEffect(tripId, trackingController) {
-        if (state.isAuthenticated) trackingController?.subscribeTrip(tripId)
-        onDispose { trackingController?.unsubscribeTrip(tripId) }
-    }
+    val messagingController = LocalMessagingController.current
+    val coroutineScope = rememberCoroutineScope()
 
     val trip = state.scheduledTrip(tripId)
-    val driver = trip?.driver ?: MockRepository.carlos
+        ?: state.scheduledTrips.firstOrNull { it.reservationId == tripId }
+    val targetTripId = trip?.id ?: tripId
+    val isDriver = (trip?.role == TripRole.DRIVER) || state.driverModeEnabled
+
+    DisposableEffect(targetTripId, trackingController, state.isAuthenticated) {
+        if (state.isAuthenticated) trackingController?.subscribeTrip(targetTripId)
+        onDispose { trackingController?.unsubscribeTrip(targetTripId) }
+    }
+
+    var hasLocationPermission by remember {
+        mutableStateOf(DeviceLocationHelper.hasLocationPermission(context))
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        hasLocationPermission = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    }
+
+    LaunchedEffect(state.isAuthenticated, hasLocationPermission) {
+        if (state.isAuthenticated && !hasLocationPermission) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    var lastGpsStatus by remember { mutableStateOf<String?>(null) }
+
+    // Bucle real de telemetria GPS cada 8 segundos para el conductor autenticado.
+    LaunchedEffect(targetTripId, isDriver, state.isAuthenticated, hasLocationPermission, trackingController) {
+        if (isDriver && state.isAuthenticated && trackingController != null) {
+            while (true) {
+                if (DeviceLocationHelper.hasLocationPermission(context)) {
+                    val loc = DeviceLocationHelper.getLastLocation(context)
+                    if (loc != null) {
+                        trackingController.sendGps(
+                            tripId = targetTripId,
+                            lat = loc.first,
+                            lng = loc.second,
+                            onError = { msg -> lastGpsStatus = msg }
+                        )
+                        lastGpsStatus = "GPS enviado: %.5f, %.5f".format(loc.first, loc.second)
+                    } else {
+                        lastGpsStatus = "Esperando ubicacion GPS del dispositivo"
+                    }
+                } else {
+                    lastGpsStatus = "Otorga permiso de ubicacion para transmitir GPS"
+                }
+                delay(8_000L)
+            }
+        }
+    }
+
+    val driver = trip?.driver ?: if (state.isAuthenticated) null else MockRepository.carlos
     var muted by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
     var showSos by remember { mutableStateOf(false) }
@@ -100,11 +158,30 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     var showEarlyFinish by remember { mutableStateOf(false) }
 
     val effectiveTrip = trip ?: ScheduledTrip(
-        id = tripId, role = TripRole.PASSENGER, dateTag = "HOY", seatInfo = "1 asiento",
-        status = "En curso", departure = "18:30", arrival = "19:12",
-        origin = "Miraflores", originDetail = "Óvalo", destination = "San Isidro", destinationDetail = "Centro Empresarial",
-        durationMin = 42, price = 24, driver = driver
+        id = targetTripId,
+        role = if (isDriver) TripRole.DRIVER else TripRole.PASSENGER,
+        dateTag = "HOY",
+        seatInfo = "1 asiento",
+        status = "En curso",
+        departure = "--:--",
+        arrival = "--:--",
+        origin = "Miraflores",
+        originDetail = "Miraflores",
+        destination = "San Isidro",
+        destinationDetail = "San Isidro",
+        durationMin = 42,
+        price = 24,
+        driver = driver
     )
+
+    val gpsSnapshot = state.gpsSnapshot(targetTripId)
+    val liveProgress = gpsSnapshot?.fraccionAvance?.toFloat()?.coerceIn(0f, 1f) ?: 0f
+    val progressPct = (liveProgress * 100).roundToInt().coerceIn(0, 100)
+    val totalDurationMin = effectiveTrip.durationMin.coerceAtLeast(1)
+    val remainingMin = (totalDurationMin * (1f - liveProgress)).roundToInt().coerceAtLeast(0)
+    val boardingCode = trip?.boardingCode?.takeIf { it.isNotBlank() }
+        ?: trip?.tripCode?.takeIf { it.isNotBlank() }
+        ?: "Sin codigo"
 
     if (showTracking) {
         TrackingLinkDialog(trip = effectiveTrip, state = state, onDismiss = { showTracking = false })
@@ -122,22 +199,14 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
         )
     }
 
-    val transition = rememberInfiniteTransition(label = "navProgress")
-    val liveProgress by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "navFloat"
-    )
-
     if (showQr) {
         AlertDialog(
             onDismissRequest = { showQr = false },
             title = { Text("Pase de Abordaje QR") },
             text = {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StylizedQrCode(code = trip?.boardingCode ?: "8492", modifier = Modifier.size(180.dp).clip(RoundedCornerShape(16.dp)))
-                    Text("Muestra este código o PIN 8492 al conductor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    StylizedQrCode(code = boardingCode, modifier = Modifier.size(180.dp).clip(RoundedCornerShape(16.dp)))
+                    Text("Muestra este codigo ($boardingCode) al conductor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
             },
             confirmButton = { TextButton(onClick = { showQr = false }) { Text("Cerrar") } }
@@ -145,14 +214,17 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     }
 
     if (showSos) {
-        val contactsText = state.emergencyContacts.joinToString("\n") { "• ${it.name}: ${it.phone}" }
+        val contactsText = state.emergencyContacts.joinToString("\n") { "- ${it.name}: ${it.phone}" }
             .ifBlank { "Sin contactos configurados." }
         AlertDialog(
             onDismissRequest = { showSos = false },
             title = { Text("Emergencia SOS 105 / 106") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Se enviará tu ubicación GPS en tiempo real al centro de seguridad y a tus contactos:\n$contactsText", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Se enviara tu ubicacion GPS en tiempo real al centro de seguridad y a tus contactos:\n$contactsText",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     TextButton(onClick = {
                         showSos = false
                         nav.navigate(Route.EmergencyContacts)
@@ -162,7 +234,25 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
             confirmButton = {
                 TextButton(onClick = {
                     showSos = false
-                    Toast.makeText(context, "Alerta SOS enviada • Llamando a emergencias", Toast.LENGTH_LONG).show()
+                    coroutineScope.launch {
+                        val loc = DeviceLocationHelper.getLastLocation(context)
+                        val fallback = LimaCoordinates.resolve(effectiveTrip.origin)
+                        val lat = loc?.first ?: gpsSnapshot?.lat ?: fallback.lat
+                        val lng = loc?.second ?: gpsSnapshot?.lng ?: fallback.lng
+                        if (messagingController != null) {
+                            messagingController.triggerSos(
+                                viajeId = targetTripId,
+                                lat = lat,
+                                lng = lng,
+                                description = "Alerta SOS desde Navegacion En Vivo (${effectiveTrip.origin} -> ${effectiveTrip.destination})",
+                                reservaId = trip?.reservationId?.takeIf { it.isNotBlank() }
+                            ) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            Toast.makeText(context, "Alerta SOS activada", Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }) { Text("Confirmar SOS", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { showSos = false }) { Text("Cancelar") } }
@@ -172,7 +262,7 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "Navegación En Vivo",
+                title = "Navegacion En Vivo",
                 showBrandLogo = true,
                 onBack = { nav.back() },
                 avatarInitials = state.currentUser.initials,
@@ -196,19 +286,43 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 )
 
                 Surface(
+                    onClick = {
+                        if (state.isAuthenticated && !hasLocationPermission) {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
                     color = CardSurface,
                     shape = RoundedCornerShape(22.dp),
                     shadowElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth().padding(14.dp).align(Alignment.TopCenter)
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconBubble(Icons.Rounded.TurnRight, size = 46, container = PrimaryBlue, tint = Color.White)
+                        IconBubble(Icons.Rounded.GpsFixed, size = 46, container = PrimaryBlue, tint = Color.White)
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("En 200 m", style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
-                                Text("carril derecho", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(
+                                    "Hacia ${effectiveTrip.destination}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = PrimaryBlue
+                                )
+                                Text(
+                                    if (gpsSnapshot != null) "$progressPct%" else if (isDriver) "GPS" else "En vivo",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
                             }
-                            Text("Gira a la derecha en Av. Javier Prado Oeste", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            Text(
+                                gpsSnapshot?.let { "Lat %.5f, Lng %.5f".format(it.lat, it.lng) }
+                                    ?: lastGpsStatus
+                                    ?: "Origen: ${effectiveTrip.origin}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary
+                            )
                         }
                         IconButton(onClick = { muted = !muted }) {
                             Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Audio", tint = TextSecondary)
@@ -255,23 +369,36 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("18 min • 8.4 km", style = MaterialTheme.typography.headlineSmall, color = PrimaryBlue)
-                            Text("Llegada estimada: ${trip?.arrival ?: "19:12"} hrs", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text(
+                                if (gpsSnapshot != null) "$remainingMin min est. • $progressPct%" else "${effectiveTrip.origin} -> ${effectiveTrip.destination}",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = PrimaryBlue
+                            )
+                            Text("Llegada estimada: ${effectiveTrip.arrival} hrs", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
-                        StatusPill("EN CAMINO", container = PrimaryContainer, content = PrimaryBlueDark)
+                        StatusPill(
+                            if (gpsSnapshot != null) "GPS ACTIVO" else "EN CAMINO",
+                            container = PrimaryContainer,
+                            content = PrimaryBlueDark
+                        )
                     }
+
+                    val counterpartName = driver?.name ?: if (isDriver) state.currentUser.name else "Conductor asignado"
+                    val counterpartInitials = driver?.initials ?: state.currentUser.initials
+                    val counterpartSub = driver?.let { "${it.vehicle} ${it.color} • ${it.plate}" }
+                        ?: "${state.vehicle.model} ${state.vehicle.colorName} • ${state.vehicle.plate}"
 
                     Surface(color = SoftContainer, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AvatarBadge(driver.initials, size = 44, verified = driver.verified)
+                            AvatarBadge(counterpartInitials, size = 44, verified = driver?.verified ?: state.driverApproved)
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(driver.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    RatingLabel(driver.rating)
+                                    Text(counterpartName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    driver?.let { RatingLabel(it.rating) }
                                 }
-                                Text("${driver.vehicle} ${driver.color} • ${driver.plate}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(counterpartSub, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
-                            CallButton(onClick = { Toast.makeText(context, "Llamando a ${driver.name}", Toast.LENGTH_SHORT).show() })
+                            CallButton(onClick = { Toast.makeText(context, "Contactando a $counterpartName", Toast.LENGTH_SHORT).show() })
                         }
                     }
 
@@ -282,13 +409,13 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                     Icon(Icons.Rounded.Shield, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
                                     Text("ABORDAJE SEGURO", style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
                                 }
-                                Text("Muestra al conductor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(if (isDriver) "Codigo del viaje" else "Muestra al conductor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Surface(color = CardSurface, shape = CircleShape, modifier = Modifier.weight(1f)) {
                                     Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.Center) {
-                                        Text("PIN: ", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                                        Text("8492", style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
+                                        Text("Codigo: ", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                        Text(boardingCode, style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
                                     }
                                 }
                                 Button(

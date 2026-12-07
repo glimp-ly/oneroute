@@ -52,6 +52,15 @@ func sanitizeKey(key string) (string, error) {
 }
 
 func buildPublicURL(publicURL, bucket, key string) string {
+	return buildObjectPublicURL(publicURL, bucket, key, true)
+}
+
+func buildObjectPublicURL(publicURL, bucket, key string, includeBucket bool) string {
 	base := strings.TrimRight(strings.TrimSpace(publicURL), "/")
-	return base + "/" + bucket + "/" + key
+	cleanBucket := strings.Trim(strings.TrimSpace(bucket), "/")
+	cleanKey := strings.TrimLeft(strings.TrimSpace(key), "/")
+	if !includeBucket || cleanBucket == "" || strings.HasSuffix(base, "/"+cleanBucket) {
+		return base + "/" + cleanKey
+	}
+	return base + "/" + cleanBucket + "/" + cleanKey
 }

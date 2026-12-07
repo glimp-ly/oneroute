@@ -20,11 +20,39 @@ func (r *Repository) updateProfile(ctx context.Context, user uuid.UUID, p profil
 	return err
 }
 
+const profileQuerySQL = `
+		SELECT to_jsonb(p) FROM (
+			SELECT
+				u.id,
+				u.nombres,
+				u.apellidos,
+				u.correo,
+				u.telefono,
+				u.fecha_nacimiento,
+				u.foto_perfil,
+				u.correo_verificado,
+				u.telefono_verificado,
+				u.identidad_verificada,
+				COALESCE(pc.estado = 'aprobado', false) AS driver_approved,
+				u.calificacion_pasajero_promedio AS calificacion_pasajero,
+				COALESCE(pc.calificacion_promedio, 0) AS calificacion_conductor,
+				u.total_viajes_pasajero,
+				COALESCE(pc.total_viajes, 0) AS total_viajes_conductor,
+				ARRAY(
+					SELECT r.codigo
+					FROM rol r
+					JOIN usuario_rol ur ON ur.rol_id = r.id
+					WHERE ur.usuario_id = u.id AND ur.activo AND r.activo
+					ORDER BY r.codigo
+				) AS roles
+			FROM usuario u
+			LEFT JOIN perfil_conductor pc ON pc.usuario_id = u.id
+			WHERE u.id = $1
+		) p`
+
 func (r *Repository) profile(ctx context.Context, id uuid.UUID) (json.RawMessage, error) {
 	var data json.RawMessage
-	err := r.pool.QueryRow(ctx, `
-		SELECT to_jsonb(p) FROM(SELECT id,nombres,apellidos,correo,telefono,fecha_nacimiento,foto_perfil,correo_verificado,telefono_verificado,identidad_verificada FROM usuario
-		WHERE id=$1)p`, id).Scan(&data)
+	err := r.pool.QueryRow(ctx, profileQuerySQL, id).Scan(&data)
 	return data, err
 }
 

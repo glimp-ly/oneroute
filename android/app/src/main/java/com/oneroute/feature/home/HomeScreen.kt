@@ -64,6 +64,8 @@ import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
 import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.auth.parsedVehicles
 import com.oneroute.data.remote.bookings.LocalBookingsController
 import java.time.LocalDate
 import java.time.ZoneId
@@ -84,7 +86,9 @@ import com.oneroute.core.theme.WarningContainer
 
 @Composable
 fun HomeScreen(state: AppState, nav: AppNavigator) {
+    val authController = LocalAuthController.current
     val bookingsController = LocalBookingsController.current
+    val primaryRemoteVehicle = authController?.driverStatus?.parsedVehicles()?.firstOrNull()
     var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
     var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
     val schedules = listOf("Hoy, 18:30", "Hoy, 19:00", "Mañana, 07:30")
@@ -147,7 +151,12 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                         color = TextSecondary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusPill("Miraflores, Lima", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
+                        val locationPillLabel = if (state.isAuthenticated) {
+                            state.searchOriginQuery.ifBlank { "Perú" }
+                        } else {
+                            "Miraflores, Lima"
+                        }
+                        StatusPill(locationPillLabel, container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
                         StatusPill(
                             if (state.driverModeEnabled) "Modo Conductor" else "Modo Pasajero",
                             container = SoftContainer,
@@ -165,8 +174,25 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                                 IconBubble(Icons.Rounded.DirectionsCar, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
                                 Column(Modifier.weight(1f)) {
                                     Text("Panel de Conductor", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    val driverVehicleLabel = if (state.isAuthenticated) {
+                                        if (primaryRemoteVehicle != null) {
+                                            val modelText = listOfNotNull(
+                                                primaryRemoteVehicle.marca.takeIf { it.isNotBlank() },
+                                                primaryRemoteVehicle.modelo.takeIf { it.isNotBlank() },
+                                                primaryRemoteVehicle.anio?.toString()
+                                            ).joinToString(" ")
+                                            val plateText = primaryRemoteVehicle.placa.takeIf { it.isNotBlank() }
+                                            listOfNotNull(modelText.takeIf { it.isNotBlank() }, plateText)
+                                                .joinToString(" • ")
+                                                .ifBlank { "Vehículo registrado" }
+                                        } else {
+                                            "Registra tu vehículo para publicar"
+                                        }
+                                    } else {
+                                        "${state.vehicle.model} ${state.vehicle.year} • ${state.vehicle.plate}"
+                                    }
                                     Text(
-                                        "${state.vehicle.model} ${state.vehicle.year} • ${state.vehicle.plate}",
+                                        driverVehicleLabel,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -328,10 +354,22 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("TU IMPACTO ECOLÓGICO", style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
-                                StatusPill("Nivel 2", container = CardSurface, content = TextPrimary)
+                                StatusPill(
+                                    if (state.isAuthenticated) "${state.currentUser.sharedTrips} viajes" else "Nivel 2",
+                                    container = CardSurface,
+                                    content = TextPrimary
+                                )
                             }
                             Text(
-                                "Has ahorrado 14.2 kg de CO₂ este mes compartiendo auto con tu comunidad.",
+                                if (state.isAuthenticated) {
+                                    if (state.currentUser.sharedTrips > 0) {
+                                        "Llevas ${state.currentUser.sharedTrips} viaje(s) compartido(s) reduciendo emisiones con tu comunidad."
+                                    } else {
+                                        "Comparte tu primer viaje para empezar a reducir emisiones con tu comunidad."
+                                    }
+                                } else {
+                                    "Has ahorrado 14.2 kg de CO₂ este mes compartiendo auto con tu comunidad."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

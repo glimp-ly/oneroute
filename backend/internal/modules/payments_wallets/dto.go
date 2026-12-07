@@ -97,10 +97,11 @@ type RechargeDTO struct {
 
 // WithdrawalRequest carries the payload for POST /wallets/withdrawals.
 type WithdrawalRequest struct {
-	Monto             float64 `json:"monto"`
-	MetodoRetiro      string  `json:"metodo_retiro"`
-	EntidadFinanciera string  `json:"entidad_financiera,omitempty"`
-	CuentaEnmascarada string  `json:"cuenta_enmascarada,omitempty"`
+	Monto             float64    `json:"monto"`
+	MetodoRetiro      string     `json:"metodo_retiro"`
+	EntidadFinanciera string     `json:"entidad_financiera,omitempty"`
+	CuentaEnmascarada string     `json:"cuenta_enmascarada,omitempty"`
+	ClientEventID     *uuid.UUID `json:"client_event_id,omitempty"`
 }
 
 // WithdrawalDTO describes a withdrawal request from the earnings wallet.

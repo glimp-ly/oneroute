@@ -126,19 +126,27 @@ class AppState {
         totalTrips: Int,
         roles: List<String>
     ) {
+        val wasAuthenticated = isAuthenticated
         val rating = if (driverApproved && driverRating > 0.0) driverRating else passengerRating
         currentUser = currentUser.copy(
             name = fullName.ifBlank { currentUser.name },
             email = email.ifBlank { currentUser.email },
             phone = phone.ifBlank { currentUser.phone },
-            rating = if (rating > 0.0) rating else currentUser.rating,
+            rating = if (rating > 0.0) rating else 5.0,
+            reviewCount = 0,
+            memberSince = "Miembro activo",
             sharedTrips = totalTrips.coerceAtLeast(0),
+            punctuality = 100,
+            co2SavedKg = 0,
             level = when {
                 driverApproved -> "Conductor verificado"
                 identityVerified -> "Pasajero verificado"
                 else -> "Cuenta registrada"
             }
         )
+        if (!wasAuthenticated) {
+            clearMockSeededCollections()
+        }
         remoteUserId = userId.takeIf { it.isNotBlank() }
         userRoles = roles.ifEmpty { listOf("pasajero") }
         this.identityVerified = identityVerified
@@ -154,16 +162,53 @@ class AppState {
         phone: String,
         identityVerified: Boolean
     ) {
+        val wasAuthenticated = isAuthenticated
         currentUser = currentUser.copy(
             name = fullName.ifBlank { currentUser.name },
             email = email.ifBlank { currentUser.email },
             phone = phone.ifBlank { currentUser.phone },
-            level = if (identityVerified) "Identidad verificada" else currentUser.level
+            reviewCount = 0,
+            memberSince = "Miembro activo",
+            punctuality = 100,
+            co2SavedKg = 0,
+            level = if (identityVerified) "Identidad verificada" else if (wasAuthenticated) currentUser.level else "Cuenta registrada"
         )
+        if (!wasAuthenticated) {
+            clearMockSeededCollections()
+        }
         remoteUserId = userId.takeIf { it.isNotBlank() }
         this.identityVerified = identityVerified
         isAuthenticated = true
         authError = null
+    }
+
+    fun applyRemoteWallets(
+        passenger: Double,
+        earnings: Double,
+        commissions: Double,
+        transactions: List<WalletTransaction>
+    ) {
+        passengerWalletBalance = passenger
+        earningsWalletBalance = earnings
+        commissionWalletBalance = commissions
+        walletTransactions = transactions
+    }
+
+    private fun clearMockSeededCollections() {
+        availableTrips = emptyList()
+        scheduledTrips = emptyList()
+        historyTrips = emptyList()
+        rideRequests = emptyList()
+        conversations = emptyList()
+        notifications = emptyList()
+        receivedReportCases = emptyList()
+        supportMessages = emptyList()
+        documents = emptyList()
+        emergencyContacts = emptyList()
+        walletTransactions = emptyList()
+        passengerWalletBalance = 0.0
+        earningsWalletBalance = 0.0
+        commissionWalletBalance = 0.0
     }
 
     fun replaceEmergencyContacts(contacts: List<EmergencyContact>) {
@@ -180,14 +225,7 @@ class AppState {
         authError = null
         bookingsBusy = false
         bookingsError = null
-        availableTrips = emptyList()
-        scheduledTrips = emptyList()
-        rideRequests = emptyList()
-        historyTrips = emptyList()
-        conversations = emptyList()
-        notifications = emptyList()
-        receivedReportCases = emptyList()
-        emergencyContacts = emptyList()
+        clearMockSeededCollections()
         remoteAttemptsByTrip = emptyMap()
         remoteGpsByTrip = emptyMap()
         remoteTripStatusByTrip = emptyMap()
@@ -301,7 +339,8 @@ class AppState {
         currentUser = currentUser.copy(name = name)
     }
 
-    fun scheduledTrip(id: String): ScheduledTrip? = scheduledTrips.firstOrNull { it.id == id }
+    fun scheduledTrip(id: String): ScheduledTrip? =
+        scheduledTrips.firstOrNull { it.id == id || (id.isNotBlank() && it.reservationId == id) }
 
     fun availableTrip(id: String): AvailableTrip? = availableTrips.firstOrNull { it.id == id }
 

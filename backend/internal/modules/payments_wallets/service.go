@@ -156,9 +156,12 @@ func (s *Service) Withdraw(ctx context.Context, userID uuid.UUID, req Withdrawal
 	req.Monto = amount
 	req.MetodoRetiro = method
 
-	dto, err := s.repo.PrepareWithdrawal(ctx, userID, req)
+	dto, existed, err := s.repo.prepareWithdrawal(ctx, userID, req)
 	if err != nil {
 		return nil, err
+	}
+	if existed {
+		return dto, nil
 	}
 
 	result, disbursementErr := s.gateway.DisburseWithdrawal(ctx, providers.WithdrawalRequest{

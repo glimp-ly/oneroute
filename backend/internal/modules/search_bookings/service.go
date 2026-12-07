@@ -885,6 +885,11 @@ func (s *Service) ListMyBookings(ctx context.Context, pasajeroID uuid.UUID) (*My
 	}, nil
 }
 
+// isReservaHoldExpired indica si una reserva en estado esperando_pasajero tiene su retencion vencida.
+func isReservaHoldExpired(estado string, holdExpiraAt *time.Time, now time.Time) bool {
+	return estado == "esperando_pasajero" && holdExpiraAt != nil && !holdExpiraAt.After(now)
+}
+
 // ModifyPickup permite el unico cambio de punto de recogida dentro del desvio maximo.
 func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.UUID, req ModifyPointRequest) (*ModifyReservationResponse, error) {
 	if s.pool == nil {
@@ -895,10 +900,11 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 	}
 
 	var (
-		resp     ModifyReservationResponse
-		viajeID  uuid.UUID
-		driverID uuid.UUID
-		codigo   string
+		resp        ModifyReservationResponse
+		viajeID     uuid.UUID
+		driverID    uuid.UUID
+		codigo      string
+		holdExpired bool
 	)
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		lockedViajeID, err := s.repo.GetReservaViajeID(ctx, tx, reservaID)
@@ -918,6 +924,16 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 		}
 		if res.Estado != "confirmada" && res.Estado != "esperando_pasajero" {
 			return httpx.Conflict("RESERVATION_NOT_MODIFIABLE", "La reserva ya no admite cambios de punto.")
+		}
+		if isReservaHoldExpired(res.Estado, res.HoldExpiraAt, time.Now().UTC()) {
+			if err := s.repo.UpdateReservaEstado(ctx, tx, res.ID, "expirada"); err != nil {
+				return err
+			}
+			if err := s.repo.InsertReservaEvento(ctx, tx, res.ID, &pasajeroID, "hold_expirado", "esperando_pasajero", "expirada", "La retencion expiro antes de modificar el punto de recogida", nil); err != nil {
+				return err
+			}
+			holdExpired = true
+			return nil
 		}
 		usedCount, err := s.repo.CountApprovedModification(ctx, tx, res.ID, "recogida")
 		if err != nil {
@@ -1039,6 +1055,9 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 	if txErr != nil {
 		return nil, txErr
 	}
+	if holdExpired {
+		return nil, httpx.HoldExpired("")
+	}
 
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "recogida_modificada", "recogida", "Punto de recogida modificado", fmt.Sprintf("El pasajero modifico el punto de recogida de la reserva %s.", codigo))
 	return &resp, nil
@@ -1054,10 +1073,11 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 	}
 
 	var (
-		resp     ModifyReservationResponse
-		viajeID  uuid.UUID
-		driverID uuid.UUID
-		codigo   string
+		resp        ModifyReservationResponse
+		viajeID     uuid.UUID
+		driverID    uuid.UUID
+		codigo      string
+		holdExpired bool
 	)
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		lockedViajeID, err := s.repo.GetReservaViajeID(ctx, tx, reservaID)
@@ -1077,6 +1097,16 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 		}
 		if res.Estado != "confirmada" && res.Estado != "esperando_pasajero" {
 			return httpx.Conflict("RESERVATION_NOT_MODIFIABLE", "La reserva ya no admite cambios de destino.")
+		}
+		if isReservaHoldExpired(res.Estado, res.HoldExpiraAt, time.Now().UTC()) {
+			if err := s.repo.UpdateReservaEstado(ctx, tx, res.ID, "expirada"); err != nil {
+				return err
+			}
+			if err := s.repo.InsertReservaEvento(ctx, tx, res.ID, &pasajeroID, "hold_expirado", "esperando_pasajero", "expirada", "La retencion expiro antes de modificar el destino", nil); err != nil {
+				return err
+			}
+			holdExpired = true
+			return nil
 		}
 		usedCount, err := s.repo.CountApprovedModification(ctx, tx, res.ID, "destino")
 		if err != nil {
@@ -1209,6 +1239,9 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 	if txErr != nil {
 		return nil, txErr
 	}
+	if holdExpired {
+		return nil, httpx.HoldExpired("")
+	}
 
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "destino_modificado", "destino", "Destino modificado", fmt.Sprintf("El pasajero modifico el destino de la reserva %s.", codigo))
 	return &resp, nil
@@ -1224,10 +1257,11 @@ func (s *Service) ModifySeats(ctx context.Context, pasajeroID, reservaID uuid.UU
 	}
 
 	var (
-		resp     ModifyReservationResponse
-		viajeID  uuid.UUID
-		driverID uuid.UUID
-		codigo   string
+		resp        ModifyReservationResponse
+		viajeID     uuid.UUID
+		driverID    uuid.UUID
+		codigo      string
+		holdExpired bool
 	)
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		lockedViajeID, err := s.repo.GetReservaViajeID(ctx, tx, reservaID)
@@ -1247,6 +1281,16 @@ func (s *Service) ModifySeats(ctx context.Context, pasajeroID, reservaID uuid.UU
 		}
 		if res.Estado != "confirmada" && res.Estado != "esperando_pasajero" {
 			return httpx.Conflict("RESERVATION_NOT_MODIFIABLE", "La reserva ya no admite cambios de asientos.")
+		}
+		if isReservaHoldExpired(res.Estado, res.HoldExpiraAt, time.Now().UTC()) {
+			if err := s.repo.UpdateReservaEstado(ctx, tx, res.ID, "expirada"); err != nil {
+				return err
+			}
+			if err := s.repo.InsertReservaEvento(ctx, tx, res.ID, &pasajeroID, "hold_expirado", "esperando_pasajero", "expirada", "La retencion expiro antes de modificar asientos", nil); err != nil {
+				return err
+			}
+			holdExpired = true
+			return nil
 		}
 		if req.Asientos == res.AsientosReservados {
 			return httpx.BadRequest("La cantidad de asientos solicitada es igual a la actual.")
@@ -1326,6 +1370,9 @@ func (s *Service) ModifySeats(ctx context.Context, pasajeroID, reservaID uuid.UU
 	})
 	if txErr != nil {
 		return nil, txErr
+	}
+	if holdExpired {
+		return nil, httpx.HoldExpired("")
 	}
 
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "asientos_modificados", "asientos", "Asientos modificados", fmt.Sprintf("El pasajero modifico los asientos de la reserva %s a %d.", codigo, req.Asientos))

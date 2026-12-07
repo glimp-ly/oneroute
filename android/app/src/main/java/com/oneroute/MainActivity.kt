@@ -28,7 +28,8 @@ class MainActivity : ComponentActivity() {
                     bookingsController = viewModel.bookingsController,
                     routesController = viewModel.routesController,
                     messagingController = viewModel.messagingController,
-                    trackingController = viewModel.trackingController
+                    trackingController = viewModel.trackingController,
+                    paymentsController = viewModel.paymentsController
                 )
             }
         }

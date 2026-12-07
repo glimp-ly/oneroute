@@ -6,9 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -16,10 +14,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NearMe
@@ -69,20 +66,49 @@ import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.data.repository.MockRepository
+import kotlin.math.roundToInt
 
 @Composable
 fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
-    val historyItem = state.historyTrips.firstOrNull { it.id == "ht-done-$tripId" || it.id == tripId }
+    val historyItem = state.historyTrips.firstOrNull {
+        it.id == "ht-done-$tripId" || it.id == tripId || it.reservationId == tripId
+    }
     val scheduledItem = state.scheduledTrip(tripId)
+        ?: state.scheduledTrips.firstOrNull { it.reservationId == tripId }
     val reservationId = historyItem?.reservationId?.ifBlank { null }
         ?: scheduledItem?.reservationId?.ifBlank { null }
         ?: tripId
-    val driver = scheduledItem?.driver ?: MockRepository.carlos
-    val origin = historyItem?.origin ?: scheduledItem?.origin ?: "Miraflores"
-    val destination = historyItem?.destination ?: scheduledItem?.destination ?: "San Isidro"
-    val price = historyItem?.amount ?: scheduledItem?.price ?: 24
-    val vehicleLabel = "${driver.vehicle} • ${driver.color}"
+
+    val fallbackDriver = if (state.isAuthenticated) null else MockRepository.carlos
+    val driver = scheduledItem?.driver ?: fallbackDriver
+    val counterpartName = driver?.name ?: historyItem?.counterpart?.takeIf { it.isNotBlank() } ?: "Conductor OneRoute"
+    val counterpartInitials = driver?.initials
+        ?: counterpartName.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifBlank { "OR" }
+    val counterpartRating = driver?.rating ?: historyItem?.counterpartRating
+    val counterpartTripsCount = driver?.totalTrips
+    val vehicleLabel = driver?.let { "${it.vehicle} • ${it.color}" }
+        ?: historyItem?.counterpartInfo?.takeIf { it.isNotBlank() }
+        ?: "Vehiculo compartido"
+    val vehiclePlate = driver?.plate?.takeIf { it.isNotBlank() } ?: "Verificado"
+
+    val origin = historyItem?.origin ?: scheduledItem?.origin ?: "Origen"
+    val originDetail = historyItem?.originDetail ?: scheduledItem?.originDetail ?: origin
+    val destination = historyItem?.destination ?: scheduledItem?.destination ?: "Destino"
+    val destinationDetail = historyItem?.destinationDetail ?: scheduledItem?.destinationDetail ?: destination
+    val departure = scheduledItem?.departure ?: "--:--"
+    val arrival = scheduledItem?.arrival ?: "--:--"
+    val dateLabel = historyItem?.dateLabel?.takeIf { it.isNotBlank() }
+        ?: scheduledItem?.dateTag?.takeIf { it.isNotBlank() }
+        ?: "Completado"
+
+    val price = historyItem?.amount ?: scheduledItem?.price ?: 0
+    val durationMin = (scheduledItem?.durationMin ?: 30).coerceAtLeast(1)
+    val estDistanceKm = (durationMin / 3.0).coerceAtLeast(1.0)
+    val estCo2Kg = estDistanceKm * 0.12
+    val estTaxiRef = (price * 2.2).roundToInt().coerceAtLeast(price)
+    val estSavingsPen = (estTaxiRef - price).coerceAtLeast(0)
+    val paymentLabel = scheduledItem?.paymentCard?.takeIf { it.isNotBlank() } ?: "Billetera / Pago en PEN"
 
     Scaffold(
         topBar = {
@@ -103,8 +129,8 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             IconBubble(Icons.Rounded.Check, size = 44, container = PrimaryBlue, tint = Color.White)
                         }
                     }
-                    Text("¡Has llegado a tu destino!", style = MaterialTheme.typography.headlineMedium, color = TextPrimary, textAlign = TextAlign.Center)
-                    Text("Viaje completado con éxito • Hoy, 19:18 hrs", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("Has llegado a tu destino", style = MaterialTheme.typography.headlineMedium, color = TextPrimary, textAlign = TextAlign.Center)
+                    Text("Viaje completado • $dateLabel", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     StatusPill("$origin a $destination", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
                 }
             }
@@ -114,7 +140,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     Text("Impacto del viaje compartido", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(Icons.AutoMirrored.Rounded.TrendingUp, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                        Text("M3 Analytics", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
+                        Text("Resumen", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
                     }
                 }
             }
@@ -122,12 +148,12 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricCard(Icons.Rounded.Savings, "S/ 45.00", "Ahorro vs. Taxi", "-68%", Modifier.weight(1f))
-                        MetricCard(Icons.Rounded.Eco, "3.4 kg", "CO₂ evitado hoy", "Huella", Modifier.weight(1f), eco = true)
+                        MetricCard(Icons.Rounded.Savings, "S/ $estSavingsPen.00", "Ahorro est. vs. Taxi", "PEN", Modifier.weight(1f))
+                        MetricCard(Icons.Rounded.Eco, "%.1f kg".format(estCo2Kg), "CO2 evitado est.", "Huella", Modifier.weight(1f), eco = true)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MetricCard(Icons.Rounded.Speed, "14.8 km", "Distancia total", null, Modifier.weight(1f))
-                        MetricCard(Icons.Rounded.Schedule, "42 min", "Tiempo a bordo", null, Modifier.weight(1f))
+                        MetricCard(Icons.Rounded.Speed, "%.1f km".format(estDistanceKm), "Distancia est.", null, Modifier.weight(1f))
+                        MetricCard(Icons.Rounded.Schedule, "$durationMin min", "Tiempo a bordo", null, Modifier.weight(1f))
                     }
                 }
             }
@@ -137,7 +163,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         IconBubble(Icons.Rounded.Park, size = 40, container = CanvasBackground, tint = PrimaryBlue)
                         Text(
-                            "Tu viaje compartido equivale a salvar 1 árbol joven urbano. ¡Gracias por reducir el tráfico en Lima!",
+                            "Gracias por compartir tu viaje en OneRoute y contribuir a reducir la congestion vehicular.",
                             style = MaterialTheme.typography.bodySmall,
                             color = PrimaryBlueDark
                         )
@@ -149,19 +175,24 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 AppCard(corner = 24) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AvatarBadge(driver.initials, size = 48, verified = driver.verified)
+                            AvatarBadge(counterpartInitials, size = 48, verified = driver?.verified == true)
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(driver.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                    driver.badge?.let { StatusPill(it, container = SoftContainer, content = PrimaryBlueDark) }
+                                    Text(counterpartName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    driver?.badge?.let { StatusPill(it, container = SoftContainer, content = PrimaryBlueDark) }
                                 }
-                                RatingLabel(driver.rating, suffix = "• ${driver.totalTrips} viajes completados")
+                                if (counterpartRating != null) {
+                                    val suffix = counterpartTripsCount?.let { "• $it viajes completados" } ?: ""
+                                    RatingLabel(counterpartRating, suffix = suffix)
+                                }
                             }
                             IconButton(
                                 onClick = {
-                                    val conv = state.conversations.firstOrNull { it.name.contains(driver.name.substringBefore(' ')) }
+                                    val conv = state.conversations.firstOrNull {
+                                        it.id == reservationId || it.name.contains(counterpartName.substringBefore(' '))
+                                    }
                                     if (conv != null) nav.navigate(Route.RideChat(conv.id))
-                                    else Toast.makeText(context, "Abriendo chat", Toast.LENGTH_SHORT).show()
+                                    else Toast.makeText(context, "Conversacion disponible en Mensajes", Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.size(38.dp).background(SoftContainer, CircleShape)
                             ) {
@@ -175,17 +206,17 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                     Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                                     Text(vehicleLabel, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
-                                StatusPill(driver.plate, container = PrimaryContainer, content = PrimaryBlueDark)
+                                StatusPill(vehiclePlate, container = PrimaryContainer, content = PrimaryBlueDark)
                             }
                         }
 
                         RouteTimeline(
-                            departure = scheduledItem?.departure ?: "18:35 hrs",
-                            origin = "$origin (Parque Kennedy)",
-                            originDetail = "Av. José Larco esq. Av. Diagonal",
-                            arrival = scheduledItem?.arrival ?: "19:17 hrs",
-                            destination = "$destination (Centro Empresarial)",
-                            destinationDetail = "Av. Camino Real 456"
+                            departure = departure,
+                            origin = origin,
+                            originDetail = originDetail,
+                            arrival = arrival,
+                            destination = destination,
+                            destinationDetail = destinationDetail
                         )
                     }
                 }
@@ -194,28 +225,28 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
             item {
                 AppCard(corner = 24) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("TOTAL COBRADO", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        Text("TOTAL REGISTRADO", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("S/ $price.00 PEN", style = MaterialTheme.typography.headlineSmall, color = PrimaryBlue)
-                            StatusPill("Cobro exitoso", container = SuccessContainer, content = SuccessGreen, icon = Icons.Rounded.Check)
+                            StatusPill(
+                                historyItem?.statusLabel ?: "Completado",
+                                container = SuccessContainer,
+                                content = SuccessGreen,
+                                icon = Icons.Rounded.Check
+                            )
                         }
                         Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = TextSecondary)
+                                    Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = TextSecondary)
                                     Column {
-                                        Text("Tarjeta de Débito", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                        Text("Mastercard •• 8912", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        Text("Metodo de pago", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                        Text(paymentLabel, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     }
                                 }
-                                Text("Auto-debit", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                                Text("PEN", style = MaterialTheme.typography.bodySmall, color = TextMuted)
                             }
                         }
-                        TonalPillButton(
-                            text = "Descargar comprobante electrónico (PDF)",
-                            icon = Icons.Rounded.Download,
-                            onClick = { Toast.makeText(context, "Descargando comprobante electrónico...", Toast.LENGTH_SHORT).show() }
-                        )
                     }
                 }
             }
@@ -223,9 +254,9 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryPillButton(
-                        text = "Calificar a ${driver.name}",
+                        text = "Calificar a $counterpartName",
                         icon = Icons.Rounded.Star,
-                        onClick = { nav.navigate(Route.RateUser(reservationId, driver.name, "$vehicleLabel • ${driver.plate}")) }
+                        onClick = { nav.navigate(Route.RateUser(reservationId, counterpartName, "$vehicleLabel • $vehiclePlate")) }
                     )
                     TonalPillButton(
                         text = "Reportar usuario / incidente",

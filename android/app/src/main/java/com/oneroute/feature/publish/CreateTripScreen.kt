@@ -62,6 +62,7 @@ import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.maps.RoutePreviewResult
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
@@ -125,8 +126,16 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         var routeInfo by remember { mutableStateOf<RoutePreviewResult?>(null) }
-        val originPoint = LimaCoordinates.resolve(draft.origin)
-        val destPoint = LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
+        val originPoint = if (draft.hasRouteCoordinates) {
+            MapLatLng(draft.originLat!!, draft.originLng!!)
+        } else {
+            LimaCoordinates.resolve(draft.origin)
+        }
+        val destPoint = if (draft.hasRouteCoordinates) {
+            MapLatLng(draft.destinationLat!!, draft.destinationLng!!)
+        } else {
+            LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
+        }
         ScreenList(padding, modifier = Modifier.imePadding()) {
             item {
                 StylizedMapCanvas(

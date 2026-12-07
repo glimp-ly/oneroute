@@ -120,7 +120,16 @@ func TestAccountLifecycleIntegration(t *testing.T) {
 		}
 	})
 	password := uuid.NewString()
-	must("POST", "/auth/register", "", registration{Correo: email, Nombres: "Prueba", Apellidos: "Integracion", Password: password, Consentimientos: []consent{{"privacidad", "1", true}}})
+	must("POST", "/auth/register", "", registration{
+		Correo:    email,
+		Nombres:   "Prueba",
+		Apellidos: "Integracion",
+		Password:  password,
+		Consentimientos: []consent{
+			{Tipo: "terminos_condiciones", Version: "1.0", Aceptado: true},
+			{Tipo: "politica_privacidad", Version: "1.0", Aceptado: true},
+		},
+	})
 	if wallet.calls != 1 || len(otp.code) != 6 {
 		t.Fatal("Fallo la provision de billetera u OTP.")
 	}

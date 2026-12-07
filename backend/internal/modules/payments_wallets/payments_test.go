@@ -2,10 +2,15 @@ package paymentswallets
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func floatPointer(value float64) *float64 {
@@ -222,5 +227,264 @@ func TestPaymentErrorsUseContractCodes(t *testing.T) {
 	}
 	if code := promotionInvalid("invalida").ErrorCode(); code != "PROMOTION_INVALID" {
 		t.Fatalf("codigo esperado PROMOTION_INVALID, se obtuvo %q", code)
+	}
+}
+
+func TestCalculateRideAccountingWithPlatformPromotion(t *testing.T) {
+	cases := []struct {
+		name              string
+		gross             float64
+		wallet            float64
+		digital           float64
+		cash              float64
+		platformPromo     float64
+		rate              float64
+		wantCommission    float64
+		wantFromNonCash   float64
+		wantFromCommWal   float64
+		wantEarningsNet   float64
+		wantDriverNetGain float64
+	}{
+		{
+			name:              "digital con promocion financiada por plataforma paga completo al conductor",
+			gross:             100,
+			digital:           80,
+			platformPromo:     20,
+			rate:              10,
+			wantCommission:    10,
+			wantFromNonCash:   10,
+			wantFromCommWal:   0,
+			wantEarningsNet:   90,
+			wantDriverNetGain: 90,
+		},
+		{
+			name:              "promocion del 100 por ciento igualmente acredita neto al conductor",
+			gross:             20,
+			platformPromo:     20,
+			rate:              10,
+			wantCommission:    2,
+			wantFromNonCash:   2,
+			wantFromCommWal:   0,
+			wantEarningsNet:   18,
+			wantDriverNetGain: 18,
+		},
+		{
+			name:              "efectivo con promocion de plataforma equilibra neto del conductor",
+			gross:             100,
+			cash:              80,
+			platformPromo:     20,
+			rate:              10,
+			wantCommission:    10,
+			wantFromNonCash:   2,
+			wantFromCommWal:   8,
+			wantEarningsNet:   18,
+			wantDriverNetGain: 90,
+		},
+		{
+			name:              "efectivo con promocion pequena mantiene neto del conductor",
+			gross:             100,
+			cash:              95,
+			platformPromo:     5,
+			rate:              10,
+			wantCommission:    10,
+			wantFromNonCash:   0.5,
+			wantFromCommWal:   9.5,
+			wantEarningsNet:   4.5,
+			wantDriverNetGain: 90,
+		},
+		{
+			name:              "efectivo puro sin promocion descuenta toda la comision de billetera comisiones",
+			gross:             100,
+			cash:              100,
+			rate:              10,
+			wantCommission:    10,
+			wantFromNonCash:   0,
+			wantFromCommWal:   10,
+			wantEarningsNet:   0,
+			wantDriverNetGain: 90,
+		},
+		{
+			name:              "mixto billetera y digital sin promocion",
+			gross:             50,
+			wallet:            20,
+			digital:           30,
+			rate:              10,
+			wantCommission:    5,
+			wantFromNonCash:   5,
+			wantFromCommWal:   0,
+			wantEarningsNet:   45,
+			wantDriverNetGain: 45,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := calculateRideAccounting(tc.gross, tc.wallet, tc.digital, tc.cash, tc.platformPromo, tc.rate)
+			if got.Commission != tc.wantCommission {
+				t.Fatalf("Commission = %v, want %v", got.Commission, tc.wantCommission)
+			}
+			if got.CommissionFromNonCash != tc.wantFromNonCash {
+				t.Fatalf("CommissionFromNonCash = %v, want %v", got.CommissionFromNonCash, tc.wantFromNonCash)
+			}
+			if got.CommissionFromCommissionsWallet != tc.wantFromCommWal {
+				t.Fatalf("CommissionFromCommissionsWallet = %v, want %v", got.CommissionFromCommissionsWallet, tc.wantFromCommWal)
+			}
+			if got.EarningsNet != tc.wantEarningsNet {
+				t.Fatalf("EarningsNet = %v, want %v", got.EarningsNet, tc.wantEarningsNet)
+			}
+			if roundMoney(got.CommissionFromNonCash+got.CommissionFromCommissionsWallet) != got.Commission {
+				t.Fatalf("invariant broken: %v + %v != %v", got.CommissionFromNonCash, got.CommissionFromCommissionsWallet, got.Commission)
+			}
+			driverNet := roundMoney(tc.cash + got.EarningsNet - got.CommissionFromCommissionsWallet)
+			if driverNet != tc.wantDriverNetGain {
+				t.Fatalf("driver net gain = %v, want %v", driverNet, tc.wantDriverNetGain)
+			}
+		})
+	}
+}
+
+type stubRow struct {
+	scanFn func(dest ...any) error
+}
+
+func (r stubRow) Scan(dest ...any) error {
+	return r.scanFn(dest...)
+}
+
+type stubQuerier struct {
+	queryRowSQL  string
+	queryRowArgs []any
+	row          pgx.Row
+	execSQL      string
+	execArgs     []any
+}
+
+func (q *stubQuerier) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	q.queryRowSQL = sql
+	q.queryRowArgs = args
+	return q.row
+}
+
+func (q *stubQuerier) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	q.execSQL = sql
+	q.execArgs = args
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func TestInsertDelayedCreditUsesProgramadoStatus(t *testing.T) {
+	monedaID := uuid.New()
+	q := &stubQuerier{
+		row: stubRow{scanFn: func(dest ...any) error {
+			*(dest[0].(*uuid.UUID)) = monedaID
+			return nil
+		}},
+	}
+
+	reservaID := uuid.New()
+	modID := uuid.New()
+	pagoID := uuid.New()
+	availableAt := time.Now().UTC().Add(24 * time.Hour)
+
+	if err := insertDelayedCredit(context.Background(), q, reservaID, modID, pagoID, 25.5, availableAt, "Reduccion de asientos"); err != nil {
+		t.Fatalf("insertDelayedCredit devolvio error: %v", err)
+	}
+	if !strings.Contains(q.execSQL, "INSERT INTO reembolso") {
+		t.Fatalf("SQL inesperado: %s", q.execSQL)
+	}
+	if len(q.execArgs) < 6 {
+		t.Fatalf("argumentos insuficientes: %v", q.execArgs)
+	}
+	if estado, ok := q.execArgs[5].(string); !ok || estado != "programado" {
+		t.Fatalf("estado esperado 'programado', se obtuvo %#v", q.execArgs[5])
+	}
+}
+
+func TestReadMinCommissionBalanceConfigKeyPrecedence(t *testing.T) {
+	t.Run("prioriza comision.saldo_minimo_publicar_pen", func(t *testing.T) {
+		q := &stubQuerier{
+			row: stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*[]byte)) = []byte(`12.50`)
+				return nil
+			}},
+		}
+		got, err := readMinCommissionBalance(context.Background(), q)
+		if err != nil {
+			t.Fatalf("readMinCommissionBalance devolvio error: %v", err)
+		}
+		if got != 12.50 {
+			t.Fatalf("minRequired = %v, esperado 12.50", got)
+		}
+		if len(q.queryRowArgs) != 2 || q.queryRowArgs[0] != "comision.saldo_minimo_publicar_pen" || q.queryRowArgs[1] != "billetera.saldo_minimo_comisiones_pen" {
+			t.Fatalf("claves de configuracion inesperadas: %#v", q.queryRowArgs)
+		}
+	})
+
+	t.Run("sin filas retorna cero", func(t *testing.T) {
+		q := &stubQuerier{
+			row: stubRow{scanFn: func(dest ...any) error {
+				return pgx.ErrNoRows
+			}},
+		}
+		got, err := readMinCommissionBalance(context.Background(), q)
+		if err != nil {
+			t.Fatalf("readMinCommissionBalance devolvio error: %v", err)
+		}
+		if got != 0 {
+			t.Fatalf("minRequired = %v, esperado 0", got)
+		}
+	})
+}
+
+func TestFindInitialPaymentSQLIgnoresUnprocessedPendingStub(t *testing.T) {
+	if !strings.Contains(findInitialPaymentSQL, "estado IN ('pagado', 'reembolsado', 'parcialmente_reembolsado')") {
+		t.Fatalf("findInitialPaymentSQL debe considerar pagos ya liquidados: %s", findInitialPaymentSQL)
+	}
+	if !strings.Contains(findInitialPaymentSQL, "estado = 'pendiente' AND monto_efectivo > 0") {
+		t.Fatalf("findInitialPaymentSQL solo debe considerar pendiente si es efectivo liquidado: %s", findInitialPaymentSQL)
+	}
+}
+
+func TestEffectiveSimulatedOutcomeGuardInProduction(t *testing.T) {
+	t.Run("ignorado en produccion", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		if got := effectiveSimulatedOutcome("failed"); got != "" {
+			t.Fatalf("se esperaba cadena vacia en produccion, se obtuvo %q", got)
+		}
+	})
+
+	t.Run("habilitado fuera de produccion", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		if got := effectiveSimulatedOutcome("failed"); got != "failed" {
+			t.Fatalf("se esperaba 'failed' en desarrollo, se obtuvo %q", got)
+		}
+	})
+}
+
+func TestParseIdempotencyHeaderAndWithdrawalIDDeterminism(t *testing.T) {
+	id := uuid.New()
+	req := httptest.NewRequest(http.MethodPost, "/wallets/withdrawals", nil)
+	req.Header.Set("Idempotency-Key", id.String())
+	parsed := parseIdempotencyHeader(req)
+	if parsed == nil || *parsed != id {
+		t.Fatalf("parseIdempotencyHeader = %v, esperado %v", parsed, id)
+	}
+
+	reqBad := httptest.NewRequest(http.MethodPost, "/wallets/withdrawals", nil)
+	reqBad.Header.Set("Idempotency-Key", "not-a-uuid")
+	if got := parseIdempotencyHeader(reqBad); got != nil {
+		t.Fatalf("UUID invalido debia devolver nil, se obtuvo %v", got)
+	}
+
+	reqNil := httptest.NewRequest(http.MethodPost, "/wallets/withdrawals", nil)
+	reqNil.Header.Set("Idempotency-Key", uuid.Nil.String())
+	if got := parseIdempotencyHeader(reqNil); got != nil {
+		t.Fatalf("UUID nulo debia devolver nil, se obtuvo %v", got)
+	}
+
+	w1 := withdrawalIDForClientEvent(id)
+	w2 := withdrawalIDForClientEvent(id)
+	w3 := withdrawalIDForClientEvent(uuid.New())
+	if w1 != w2 || w1 == w3 || w1 == uuid.Nil {
+		t.Fatalf("determinismo de withdrawalIDForClientEvent fallo: w1=%v w2=%v w3=%v", w1, w2, w3)
 	}
 }

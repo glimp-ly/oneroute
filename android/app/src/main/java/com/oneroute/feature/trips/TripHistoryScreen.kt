@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,16 +62,13 @@ import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.DangerContainer
 import com.oneroute.core.theme.DangerRed
-import com.oneroute.core.theme.EcoContainer
 import com.oneroute.core.theme.EcoTeal
-import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
@@ -83,11 +80,21 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.model.HistoryStatus
 import com.oneroute.data.model.HistoryTrip
+import com.oneroute.data.remote.bookings.LocalBookingsController
+import kotlin.math.roundToInt
 
 @Composable
 fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val bookingsController = LocalBookingsController.current
     val isDriver = state.driverModeEnabled
+
+    LaunchedEffect(bookingsController, state.isAuthenticated) {
+        if (state.isAuthenticated) {
+            bookingsController?.syncMyBookings()
+        }
+    }
+
     val filters = if (isDriver) {
         listOf("Como Conductor", "Cancelados")
     } else {
@@ -111,6 +118,16 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
         }
     }
     val grouped = filtered.groupBy { it.month }
+
+    val completedTrips = state.historyTrips.filter {
+        if (isDriver) it.status == HistoryStatus.AS_DRIVER else it.status == HistoryStatus.COMPLETED
+    }
+    val totalTripsCount = completedTrips.size
+    val totalAmountPen = completedTrips.sumOf { it.amount }
+    val estimatedCo2Kg = totalTripsCount * 1.8
+    val treesEquiv = if (totalTripsCount > 0) (estimatedCo2Kg / 8.0).roundToInt().coerceAtLeast(1) else 0
+    val latestMonthTitle = state.historyTrips.firstOrNull()?.month?.takeIf { it.isNotBlank() }?.let { "Resumen • $it" }
+        ?: "Resumen de Viajes"
 
     refundDialogText?.let { note ->
         AlertDialog(
@@ -148,17 +165,31 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 IconBubble(Icons.AutoMirrored.Rounded.TrendingUp, size = 32, container = SoftContainer, tint = PrimaryBlue)
-                                Text("Resumen de Octubre", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(latestMonthTitle, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             }
-                            StatusPill("Nivel Eco Pro", container = PrimaryContainer, content = PrimaryBlueDark)
+                            StatusPill(
+                                if (totalTripsCount >= 5) "Nivel Eco Pro" else "Comunidad Activa",
+                                container = PrimaryContainer,
+                                content = PrimaryBlueDark
+                            )
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KpiBox(Icons.Rounded.AccountBalanceWallet, "S/ 585", "PEN ahorrados", Modifier.weight(1f))
-                            KpiBox(Icons.Rounded.Route, "8", "Viajes hechos", Modifier.weight(1f))
-                            KpiBox(Icons.Rounded.Eco, "24.5", "kg CO₂ menos", Modifier.weight(1f), eco = true)
+                            KpiBox(
+                                Icons.Rounded.AccountBalanceWallet,
+                                "S/ $totalAmountPen",
+                                if (isDriver) "PEN generados" else "PEN en viajes",
+                                Modifier.weight(1f)
+                            )
+                            KpiBox(Icons.Rounded.Route, "$totalTripsCount", "Viajes hechos", Modifier.weight(1f))
+                            KpiBox(Icons.Rounded.Eco, "%.1f".format(estimatedCo2Kg), "kg CO2 menos", Modifier.weight(1f), eco = true)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("• Equivale a plantar 3 árboles urbanos", style = MaterialTheme.typography.bodySmall, color = PrimaryBlue)
+                            Text(
+                                if (totalTripsCount > 0) "Equivale a plantar $treesEquiv arbol(es) urbano(s)"
+                                else "Completa viajes compartidos para calcular tu impacto ambiental",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PrimaryBlue
+                            )
                             Icon(Icons.Rounded.Park, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -170,7 +201,7 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
                     AppCard(container = SoftContainer) {
                         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconBubble(Icons.Rounded.History, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
-                            Text("Sin viajes en esta categoría", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("Sin viajes en esta categoria", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         }
                     }
                 }
@@ -185,7 +216,7 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
                     items(list, key = { it.id }) { trip ->
                         HistoryTripCard(
                             trip = trip,
-                            onReceipt = { Toast.makeText(context, "Descargando recibo...", Toast.LENGTH_SHORT).show() },
+                            onReceipt = { nav.navigate(Route.TripSummary(trip.reservationId.ifBlank { trip.id })) },
                             onRebook = { nav.selectTab(MainTab.BUSCAR) },
                             onRate = { nav.navigate(Route.RateUser(trip.reservationId.ifBlank { trip.id }, trip.counterpart, trip.counterpartInfo)) },
                             onRefund = { refundDialogText = trip.refundNote },
@@ -199,15 +230,11 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
                 AppCard(container = SoftContainer, corner = 22) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconBubble(Icons.Rounded.History, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
-                        Text("Has llegado al final", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("Fin del historial", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                         Text(
-                            "Tus viajes anteriores a Septiembre 2024 están resguardados en tu archivo fiscal de facturación.",
+                            "Todos tus viajes registrados y comprobantes electronicos en soles (PEN) se muestran en esta seccion.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
-                        )
-                        TonalPillButton(
-                            text = "Descargar reporte anual (PDF)",
-                            onClick = { Toast.makeText(context, "Generando reporte anual PDF...", Toast.LENGTH_SHORT).show() }
                         )
                     }
                 }
@@ -313,7 +340,7 @@ private fun HistoryTripCard(
                     Surface(color = WarningContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Star, contentDescription = null, tint = StarYellow, modifier = Modifier.size(18.dp))
-                            Text("Calificar a ${trip.counterpart} (+10 pts comunidad)", style = MaterialTheme.typography.labelMedium, color = TextPrimary, modifier = Modifier.weight(1f))
+                            Text("Calificar a ${trip.counterpart}", style = MaterialTheme.typography.labelMedium, color = TextPrimary, modifier = Modifier.weight(1f))
                             Button(onClick = onRate, shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)) {
                                 Text("Calificar", style = MaterialTheme.typography.labelMedium)
                             }
@@ -325,7 +352,7 @@ private fun HistoryTripCard(
                     OutlinedButton(onClick = onReceipt, shape = CircleShape, modifier = Modifier.weight(1f)) {
                         Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (trip.status == HistoryStatus.AS_DRIVER) "Desglose" else "Ver recibo", style = MaterialTheme.typography.labelMedium)
+                        Text(if (trip.status == HistoryStatus.AS_DRIVER) "Resumen" else "Ver detalle", style = MaterialTheme.typography.labelMedium)
                     }
                     Button(
                         onClick = if (trip.status == HistoryStatus.AS_DRIVER) onRepublish else onRebook,

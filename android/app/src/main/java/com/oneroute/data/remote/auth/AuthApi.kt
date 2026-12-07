@@ -46,6 +46,9 @@ interface AuthApi {
     @PATCH("me")
     suspend fun patchMe(@Body body: ProfilePatchRequestDto): Response<ApiResponse<JsonElement>>
 
+    @PATCH("me")
+    suspend fun patchMePhoto(@Body body: ProfilePatchRequestDto): Response<ApiResponse<PresignedUploadResultDto>>
+
     @POST("me/device")
     suspend fun registerDevice(@Body body: DeviceDto): Response<ApiResponse<JsonElement>>
 

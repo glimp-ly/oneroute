@@ -187,6 +187,13 @@ func (h *Handler) handleDeclareNoShow(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out, nil)
 }
 
+func mockPaymentHeader(r *http.Request) string {
+	if r == nil || isProductionEnv() {
+		return ""
+	}
+	return r.Header.Get("X-Mock-Payment-Result")
+}
+
 // handleBoardPassenger atiende POST /reservations/{id}/board.
 func (h *Handler) handleBoardPassenger(w http.ResponseWriter, r *http.Request) {
 	reservaID, err := parsePathID(r, "id")
@@ -199,7 +206,7 @@ func (h *Handler) handleBoardPassenger(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, err)
 		return
 	}
-	ctx := WithMockPaymentOutcome(r.Context(), r.Header.Get("X-Mock-Payment-Result"))
+	ctx := WithMockPaymentOutcome(r.Context(), mockPaymentHeader(r))
 	out, err := h.svc.BoardPassenger(ctx, userID, reservaID)
 	if err != nil {
 		httpx.WriteError(w, err)
@@ -347,7 +354,7 @@ func (h *Handler) handleRateReservation(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, err)
 		return
 	}
-	ctx := WithMockPaymentOutcome(r.Context(), r.Header.Get("X-Mock-Payment-Result"))
+	ctx := WithMockPaymentOutcome(r.Context(), mockPaymentHeader(r))
 	out, err := h.svc.RateReservation(ctx, userID, reservaID, req)
 	if err != nil {
 		httpx.WriteError(w, err)

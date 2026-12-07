@@ -22,7 +22,7 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 
 		// Crear y listar rutas propias exige conductor aprobado.
 		if mw != nil {
-			routes.With(mw.RequireApprovedDriver).Post("/", h.handleCreateRoute)
+			routes.With(mw.RequireApprovedDriver, mw.CheckActiveRestrictions("conductor")).Post("/", h.handleCreateRoute)
 			routes.With(mw.RequireApprovedDriver).Get("/mine", h.handleListMyRoutes)
 		} else {
 			routes.Post("/", h.handleCreateRoute)
@@ -32,13 +32,13 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 
 	// Rutas planas sobre /api/v1 para coexistir con search_bookings y active_trip_gps sin colision de subrouters.
 	if mw != nil {
-		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/trips", h.handleCreateTrip)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver, mw.CheckActiveRestrictions("conductor")).Post("/trips", h.handleCreateTrip)
 		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Get("/trips/mine/driver", h.handleListDriverTrips)
-		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Patch("/trips/{id}/accepting", h.handleToggleAccepting)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver, mw.CheckActiveRestrictions("conductor")).Patch("/trips/{id}/accepting", h.handleToggleAccepting)
 		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Get("/trips/{id}/requests", h.handleListRequests)
 		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/trips/{id}/cancel", h.handleCancelTrip)
 
-		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/requests/{id}/accept", h.handleAcceptRequest)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver, mw.CheckActiveRestrictions("conductor")).Post("/requests/{id}/accept", h.handleAcceptRequest)
 		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/requests/{id}/reject", h.handleRejectRequest)
 	} else {
 		r.Post("/trips", h.handleCreateTrip)

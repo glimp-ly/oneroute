@@ -85,8 +85,9 @@ func NewRouter(deps AppDependencies) http.Handler {
 	r.With(httpx.Timeout(defaultRESTTimeout)).Get("/healthz", healthHandler(deps, timezone))
 
 	r.Route("/api/v1", func(api chi.Router) {
-		// The GPS WebSocket handler is assigned once the active_trip_gps service is built below.
+		// The GPS and chat WebSocket handlers are assigned once their services are built below.
 		var gpsHandler realtime.ClientMessageHandler
+		var chatHandler realtime.ClientMessageHandler
 		if deps.Hub != nil && deps.AuthMiddleware != nil {
 			// WebSocket connections are long-lived, so they intentionally omit httpx.Timeout.
 			api.Get("/ws", deps.Hub.ServeWS(
@@ -95,6 +96,9 @@ func NewRouter(deps AppDependencies) http.Handler {
 				func(ctx context.Context, userID uuid.UUID, msg realtime.ClientMessage) {
 					if gpsHandler != nil {
 						gpsHandler(ctx, userID, msg)
+					}
+					if chatHandler != nil {
+						chatHandler(ctx, userID, msg)
 					}
 				},
 			))
@@ -135,6 +139,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 			if deps.Pool != nil && deps.AuthMiddleware != nil {
 				msgRepo := messagingsafetysupport.NewRepository(deps.Pool)
 				msgSvc := messagingsafetysupport.NewService(msgRepo, authRepo, deps.Hub, deps.PushProvider, logger)
+				if store, ok := deps.Storage.(storage.PresignedStorage); ok {
+					msgSvc.SetStorage(store)
+				}
+				chatHandler = msgSvc.HandleWSMessage
 				notificationPort = msgSvc
 				messagingsafetysupport.RegisterRoutes(rest, messagingsafetysupport.NewHandler(msgSvc), deps.AuthMiddleware)
 			}

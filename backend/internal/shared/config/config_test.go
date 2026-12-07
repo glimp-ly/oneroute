@@ -73,7 +73,7 @@ func TestLoadFromEnvExample(t *testing.T) {
 	if cfg.JWT.RefreshTTL != 30*24*time.Hour {
 		t.Errorf("JWT.RefreshTTL = %v, want 720h", cfg.JWT.RefreshTTL)
 	}
-	if cfg.Storage.Provider != "s3" || !cfg.Storage.UsePathStyle || cfg.Storage.Region != "us-east-1" {
+	if cfg.Storage.Provider != "s3" || !cfg.Storage.UsePathStyle || cfg.Storage.Region != "auto" || cfg.Storage.PublicURL != "https://pub-xxxx.r2.dev" {
 		t.Errorf("unexpected Storage fields: %+v", cfg.Storage)
 	}
 	if cfg.Storage.BucketPublic != "public-media" || cfg.Storage.BucketPrivate != "private-docs" {

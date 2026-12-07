@@ -47,8 +47,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.maps.OneRouteMapView
@@ -160,7 +162,8 @@ fun AvatarBadge(
     size: Int = 44,
     verified: Boolean = false,
     container: Color = PrimaryContainer,
-    content: Color = PrimaryBlueDark
+    content: Color = PrimaryBlueDark,
+    photoUrl: String? = null
 ) {
     Box(modifier = modifier.size(size.dp)) {
         Box(
@@ -176,6 +179,16 @@ fun AvatarBadge(
                 fontWeight = FontWeight.Bold,
                 style = if (size >= 56) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge
             )
+            if (!photoUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = photoUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            }
         }
         if (verified) {
             Icon(

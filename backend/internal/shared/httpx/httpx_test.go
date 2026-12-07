@@ -167,6 +167,101 @@ func TestAppErrorConstructorsAndWriteError(t *testing.T) {
 			t.Errorf("expected INTERNAL_ERROR in body, got %s", body)
 		}
 	})
+
+	t.Run("503 AppError preserves explicit code and message without leaking cause", func(t *testing.T) {
+		cases503 := []struct {
+			name        string
+			err         *httpx.AppError
+			wantCode    string
+			wantMessage string
+		}{
+			{
+				name: "ROUTING_UNAVAILABLE preserves code and message",
+				err: &httpx.AppError{
+					Status:  http.StatusServiceUnavailable,
+					Code:    "ROUTING_UNAVAILABLE",
+					Message: "El servicio de enrutamiento no esta disponible.",
+					Details: map[string]string{"internal_host": "10.0.0.5"},
+					Cause:   errors.New("osrm internal ip 10.0.0.5 timeout"),
+				},
+				wantCode:    "ROUTING_UNAVAILABLE",
+				wantMessage: "El servicio de enrutamiento no esta disponible.",
+			},
+			{
+				name: "SERVICE_UNAVAILABLE preserves code and message",
+				err: &httpx.AppError{
+					Status:  http.StatusServiceUnavailable,
+					Code:    "SERVICE_UNAVAILABLE",
+					Message: "El servicio de almacenamiento no esta disponible.",
+					Cause:   errors.New("r2 credentials invalid"),
+				},
+				wantCode:    "SERVICE_UNAVAILABLE",
+				wantMessage: "El servicio de almacenamiento no esta disponible.",
+			},
+			{
+				name: "503 with empty code and message uses safe defaults",
+				err: &httpx.AppError{
+					Status: http.StatusServiceUnavailable,
+				},
+				wantCode:    "SERVICE_UNAVAILABLE",
+				wantMessage: "Servicio temporalmente no disponible.",
+			},
+		}
+
+		for _, tc := range cases503 {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				httpx.WriteError(rec, tc.err)
+
+				if rec.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status = %d, want 503", rec.Code)
+				}
+				rawBody := rec.Body.String()
+				if strings.Contains(rawBody, "10.0.0.5") || strings.Contains(rawBody, "r2 credentials") {
+					t.Fatalf("503 response leaked internal cause/details: %s", rawBody)
+				}
+
+				var env struct {
+					Success bool             `json:"success"`
+					Error   *httpx.ErrorBody `json:"error"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+					t.Fatalf("unmarshal 503 envelope: %v", err)
+				}
+				if env.Success || env.Error == nil {
+					t.Fatalf("expected error envelope, got %+v", env)
+				}
+				if env.Error.Code != tc.wantCode {
+					t.Errorf("code = %q, want %q", env.Error.Code, tc.wantCode)
+				}
+				if env.Error.Message != tc.wantMessage {
+					t.Errorf("message = %q, want %q", env.Error.Message, tc.wantMessage)
+				}
+				if env.Error.Details != nil {
+					t.Errorf("expected nil details on 503 response, got %+v", env.Error.Details)
+				}
+			})
+		}
+	})
+
+	t.Run("500 AppError with custom message is still masked", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		httpx.WriteError(rec, &httpx.AppError{
+			Status:  http.StatusInternalServerError,
+			Code:    "DB_CRASH",
+			Message: "sql: secret connection string",
+		})
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", rec.Code)
+		}
+		rawBody := rec.Body.String()
+		if strings.Contains(rawBody, "secret connection string") || strings.Contains(rawBody, "DB_CRASH") {
+			t.Fatalf("500 response leaked custom code/message: %s", rawBody)
+		}
+		if !strings.Contains(rawBody, "INTERNAL_ERROR") {
+			t.Errorf("expected INTERNAL_ERROR in body, got %s", rawBody)
+		}
+	})
 }
 
 func TestDecodeJSON(t *testing.T) {

@@ -243,7 +243,8 @@ func Internal(err error) *AppError {
 }
 
 // WriteError maps err (including *AppError, HTTPStatusCoder, and db.MapPgError)
-// into the standard JSON error envelope. Internal 5xx errors never leak internals.
+// into the standard JSON error envelope. Internal 5xx errors never leak internals,
+// while explicit 503 AppError codes and messages are preserved for callers.
 func WriteError(w http.ResponseWriter, err error) {
 	if err == nil {
 		return
@@ -251,6 +252,27 @@ func WriteError(w http.ResponseWriter, err error) {
 
 	var appErr *AppError
 	if errors.As(err, &appErr) {
+		if appErr.HTTPStatus() == http.StatusServiceUnavailable {
+			code := appErr.ErrorCode()
+			if code == "" {
+				code = "SERVICE_UNAVAILABLE"
+			}
+			msg := appErr.Message
+			if msg == "" {
+				msg = "Servicio temporalmente no disponible."
+			}
+			writeEnvelope(w, http.StatusServiceUnavailable, Envelope{
+				Success: false,
+				Data:    nil,
+				Meta:    nil,
+				Error: &ErrorBody{
+					Code:    code,
+					Message: msg,
+					Details: nil,
+				},
+			})
+			return
+		}
 		writeStatusCoder(w, appErr.HTTPStatus(), appErr.ErrorCode(), appErr.Error(), appErr.Details)
 		return
 	}

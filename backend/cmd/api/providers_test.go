@@ -42,6 +42,7 @@ func TestBuildProviders(t *testing.T) {
 	})
 	for _, env := range []string{"staging", "production"} {
 		t.Run(env+" disables development mocks", func(t *testing.T) {
+			t.Setenv("ALLOW_STAGING_MOCK_PROVIDERS", "")
 			cfg := testProviderConfig(env)
 			selected, err := buildProviders(&cfg, nil, nil)
 			if err != nil {
@@ -68,6 +69,51 @@ func TestBuildProviders(t *testing.T) {
 			}
 		})
 	}
+	t.Run("staging with ALLOW_STAGING_MOCK_PROVIDERS=true enables mocks", func(t *testing.T) {
+		t.Setenv("ALLOW_STAGING_MOCK_PROVIDERS", "true")
+		cfg := testProviderConfig("staging")
+		selected, err := buildProviders(&cfg, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := selected.otp.(*providers.MailpitConsoleOTPProvider); !ok {
+			t.Fatalf("tipo de OTP en staging con mocks habilitados: %T", selected.otp)
+		}
+		if selected.identity == nil || selected.payment == nil || selected.push == nil {
+			t.Fatal("faltan adaptadores mock en staging con ALLOW_STAGING_MOCK_PROVIDERS=true")
+		}
+	})
+	t.Run("staging with ALLOW_STAGING_MOCK_PROVIDERS=true keeps real SMTP when selected", func(t *testing.T) {
+		t.Setenv("ALLOW_STAGING_MOCK_PROVIDERS", "true")
+		cfg := testProviderConfig("staging")
+		cfg.Providers.OTPProvider = "smtp"
+		cfg.Providers.SMTPHost = "smtp.example.test"
+		cfg.Providers.SMTPPort = 587
+		cfg.Providers.SMTPFrom = "oneroute@example.test"
+		cfg.Providers.SMTPUser = "test-user"
+		cfg.Providers.SMTPPassword = "test-pass"
+		selected, err := buildProviders(&cfg, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := selected.otp.(*smtpOTPProvider); !ok {
+			t.Fatalf("tipo de OTP en staging SMTP: %T", selected.otp)
+		}
+		if selected.identity == nil || selected.payment == nil || selected.push == nil {
+			t.Fatal("faltan adaptadores mock de identidad/pagos/push en staging")
+		}
+	})
+	t.Run("production never enables mocks even with ALLOW_STAGING_MOCK_PROVIDERS=true", func(t *testing.T) {
+		t.Setenv("ALLOW_STAGING_MOCK_PROVIDERS", "true")
+		cfg := testProviderConfig("production")
+		selected, err := buildProviders(&cfg, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if selected.otp != nil || selected.identity != nil || selected.payment != nil || selected.push != nil {
+			t.Fatal("produccion nunca debe habilitar adaptadores mock")
+		}
+	})
 	for _, tt := range []struct {
 		key string
 		set func(*config.ProvidersConfig)
@@ -124,7 +170,7 @@ func TestProductionRegisterReceivesConfiguredOTP(t *testing.T) {
 			router := NewRouter(AppDependencies{
 				Config: &cfg, OTPProvider: selected.otp, Pool: pool, AuthMiddleware: auth.NewMiddleware(nil, pool),
 			})
-			body := `{"correo":"oneroute@example.test","password":"Password123","nombres":"Ana","apellidos":"Flores","consentimientos":[{"tipo":"terminos_condiciones","version_documento":"1.0","aceptado":true}]}`
+			body := `{"correo":"oneroute@example.test","password":"Password123","nombres":"Ana","apellidos":"Flores","consentimientos":[{"tipo":"terminos_condiciones","version_documento":"1.0","aceptado":true},{"tipo":"politica_privacidad","version_documento":"1.0","aceptado":true}]}`
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			res := httptest.NewRecorder()

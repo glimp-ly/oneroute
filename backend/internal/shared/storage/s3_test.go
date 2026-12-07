@@ -247,18 +247,120 @@ func TestS3Storage_GeneratePresignedDownloadURL(t *testing.T) {
 }
 
 func TestS3Storage_BuildPublicURL(t *testing.T) {
-	store := newTestS3Storage(t)
+	t.Run("path-style endpoint when PublicURL equals Endpoint includes bucket", func(t *testing.T) {
+		store := newTestS3Storage(t)
 
-	got, err := store.BuildPublicURL("/profiles/avatar.webp")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	want := "https://br-test.storage.us-east-1.aws.neon.tech/public-media/profiles/avatar.webp"
-	if got != want {
-		t.Errorf("BuildPublicURL = %q, want %q", got, want)
-	}
+		got, err := store.BuildPublicURL("/profiles/avatar.webp")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := "https://br-test.storage.us-east-1.aws.neon.tech/public-media/profiles/avatar.webp"
+		if got != want {
+			t.Errorf("BuildPublicURL = %q, want %q", got, want)
+		}
 
-	if _, err := store.BuildPublicURL("../escape.png"); !errors.Is(err, storage.ErrInvalidKey) {
-		t.Fatalf("err = %v, want ErrInvalidKey", err)
-	}
+		if _, err := store.BuildPublicURL("../escape.png"); !errors.Is(err, storage.ErrInvalidKey) {
+			t.Fatalf("err = %v, want ErrInvalidKey", err)
+		}
+	})
+
+	t.Run("path-style endpoint when PublicURL is empty falls back to Endpoint with bucket", func(t *testing.T) {
+		store, err := storage.NewS3Storage(context.Background(), storage.S3Config{
+			Endpoint:        "https://br-test.storage.us-east-1.aws.neon.tech",
+			PublicURL:       "",
+			Region:          "us-east-1",
+			AccessKeyID:     "test-access-key",
+			SecretAccessKey: "test-secret-key",
+			PublicBucket:    "public-media",
+			PrivateBucket:   "private-docs",
+			UsePathStyle:    true,
+		})
+		if err != nil {
+			t.Fatalf("NewS3Storage failed: %v", err)
+		}
+
+		got, err := store.BuildPublicURL("profiles/avatar.webp")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := "https://br-test.storage.us-east-1.aws.neon.tech/public-media/profiles/avatar.webp"
+		if got != want {
+			t.Errorf("BuildPublicURL = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("Cloudflare R2 bucket-scoped PublicURL omits bucket in BuildPublicURL and presigned upload", func(t *testing.T) {
+		store, err := storage.NewS3Storage(context.Background(), storage.S3Config{
+			Endpoint:        "https://account123.r2.cloudflarestorage.com",
+			PublicURL:       "https://pub-123.r2.dev",
+			Region:          "auto",
+			AccessKeyID:     "r2-access-key",
+			SecretAccessKey: "r2-secret-key",
+			PublicBucket:    "public-media",
+			PrivateBucket:   "private-docs",
+			UsePathStyle:    true,
+		})
+		if err != nil {
+			t.Fatalf("NewS3Storage failed: %v", err)
+		}
+
+		got, err := store.BuildPublicURL("/profiles/avatar.webp")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := "https://pub-123.r2.dev/profiles/avatar.webp"
+		if got != want {
+			t.Errorf("BuildPublicURL = %q, want %q", got, want)
+		}
+
+		res, err := store.GeneratePresignedUploadURL(context.Background(), storage.PresignedUploadRequest{
+			Target:        storage.BucketTargetPublic,
+			Prefix:        "profiles",
+			ContentType:   "image/webp",
+			ContentLength: 2048,
+			TTL:           5 * time.Minute,
+		})
+		if err != nil {
+			t.Fatalf("GeneratePresignedUploadURL failed: %v", err)
+		}
+		wantPub := "https://pub-123.r2.dev/" + res.ObjectKey
+		if res.PublicURL != wantPub {
+			t.Errorf("PublicURL = %q, want %q", res.PublicURL, wantPub)
+		}
+		parsed, err := url.Parse(res.URL)
+		if err != nil {
+			t.Fatalf("invalid presigned URL: %v", err)
+		}
+		if parsed.Host != "account123.r2.cloudflarestorage.com" {
+			t.Errorf("presigned host = %q, want account123.r2.cloudflarestorage.com", parsed.Host)
+		}
+		if !strings.Contains(parsed.Path, "/public-media/"+res.ObjectKey) {
+			t.Errorf("expected path-style bucket/key in presigned PUT path, got %q", parsed.Path)
+		}
+	})
+
+	t.Run("custom PublicURL already ending with bucket does not duplicate bucket", func(t *testing.T) {
+		store, err := storage.NewS3Storage(context.Background(), storage.S3Config{
+			Endpoint:        "https://account123.r2.cloudflarestorage.com",
+			PublicURL:       "https://cdn.oneroute.pe/public-media/",
+			Region:          "auto",
+			AccessKeyID:     "r2-access-key",
+			SecretAccessKey: "r2-secret-key",
+			PublicBucket:    "public-media",
+			PrivateBucket:   "private-docs",
+			UsePathStyle:    true,
+		})
+		if err != nil {
+			t.Fatalf("NewS3Storage failed: %v", err)
+		}
+
+		got, err := store.BuildPublicURL("profiles/avatar.webp")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := "https://cdn.oneroute.pe/public-media/profiles/avatar.webp"
+		if got != want {
+			t.Errorf("BuildPublicURL = %q, want %q", got, want)
+		}
+	})
 }

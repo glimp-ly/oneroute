@@ -1,16 +1,20 @@
 package authidentity
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 )
 
 var _ contracts.IdentityPort = (*Repository)(nil)
@@ -74,5 +78,141 @@ func TestDriverDocuments(t *testing.T) {
 				t.Fatal("validacion de documentos incorrecta")
 			}
 		})
+	}
+}
+
+func TestRegisterConsentsValidation(t *testing.T) {
+	terms := consent{Tipo: "terminos_condiciones", Version: "1.0", Aceptado: true}
+	privacy := consent{Tipo: "politica_privacidad", Version: "1.0", Aceptado: true}
+	marketing := consent{Tipo: "comunicaciones_comerciales", Version: "1.0", Aceptado: false}
+
+	for _, tc := range []struct {
+		name     string
+		consents []consent
+		wantOK   bool
+	}{
+		{"both required accepted", []consent{terms, privacy}, true},
+		{"both required plus optional marketing declined", []consent{terms, privacy, marketing}, true},
+		{"missing privacy", []consent{terms}, false},
+		{"missing terms", []consent{privacy}, false},
+		{"terms not accepted", []consent{{Tipo: "terminos_condiciones", Version: "1.0", Aceptado: false}, privacy}, false},
+		{"privacy not accepted", []consent{terms, {Tipo: "politica_privacidad", Version: "1.0", Aceptado: false}}, false},
+		{"duplicate consent", []consent{terms, privacy, terms}, false},
+		{"invalid version", []consent{terms, {Tipo: "politica_privacidad", Version: "0.9", Aceptado: true}}, false},
+		{"unknown type", []consent{terms, privacy, {Tipo: "otro", Version: "1.0", Aceptado: true}}, false},
+		{"empty consents", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateRegistrationConsents(tc.consents)
+			if (err == nil) != tc.wantOK {
+				t.Fatalf("validateRegistrationConsents(%+v) = %v, wantOK=%v", tc.consents, err, tc.wantOK)
+			}
+		})
+	}
+
+	r := testRouter()
+	t.Run("HTTP register rejects missing privacy consent with 400", func(t *testing.T) {
+		body := `{"nombres":"Ana","apellidos":"Flores","correo":"ana@example.test","password":"Password123","consentimientos":[{"tipo":"terminos_condiciones","version_documento":"1.0","aceptado":true}]}`
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", w.Code)
+		}
+	})
+
+	t.Run("HTTP register rejects unaccepted terms with 400", func(t *testing.T) {
+		body := `{"nombres":"Ana","apellidos":"Flores","correo":"ana@example.test","password":"Password123","consentimientos":[{"tipo":"terminos_condiciones","version_documento":"1.0","aceptado":false},{"tipo":"politica_privacidad","version_documento":"1.0","aceptado":true}]}`
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", w.Code)
+		}
+	})
+
+	t.Run("HTTP register passes consent validation when both required consents accepted", func(t *testing.T) {
+		body := `{"nombres":"Ana","apellidos":"Flores","correo":"ana@example.test","password":"Password123","consentimientos":[{"tipo":"terminos_condiciones","version_documento":"1.0","aceptado":true},{"tipo":"politica_privacidad","version_documento":"1.0","aceptado":true}]}`
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body)))
+		// Without wallet/otp dependencies injected in testRouter, passing validation reaches 503.
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503 after passing consent validation", w.Code)
+		}
+	})
+}
+
+type spyDownloadStorage struct {
+	storage.PresignedStorage
+	keys      []string
+	filenames []string
+}
+
+func (s *spyDownloadStorage) GeneratePresignedDownloadURL(_ context.Context, key, downloadFilename string, _ time.Duration) (string, error) {
+	s.keys = append(s.keys, key)
+	s.filenames = append(s.filenames, downloadFilename)
+	return "https://signed.example.invalid/" + downloadFilename, nil
+}
+
+func TestSignDownloadsPreservesObjectKeyExtension(t *testing.T) {
+	spy := &spyDownloadStorage{}
+	svc := NewService(nil, nil, Dependencies{Storage: spy})
+	id1 := uuid.New()
+	id2 := uuid.New()
+	id3 := uuid.New()
+
+	docs := []docStatus{
+		{ID: id1, Tipo: "dni", Estado: "vigente", URL: "user-1/abc123.PNG"},
+		{ID: id2, Tipo: "soat", Estado: "aprobado", URL: "user-1/def456.pdf"},
+		{ID: id3, Tipo: "licencia", Estado: "pendiente", URL: "user-1/noext"},
+	}
+
+	if err := svc.signDownloads(context.Background(), docs); err != nil {
+		t.Fatalf("signDownloads failed: %v", err)
+	}
+
+	wantFilenames := []string{id1.String() + ".png", id2.String() + ".pdf", id3.String()}
+	for i, want := range wantFilenames {
+		if spy.filenames[i] != want {
+			t.Errorf("doc[%d] downloadFilename = %q, want %q", i, spy.filenames[i], want)
+		}
+		if docs[i].URL != "https://signed.example.invalid/"+want {
+			t.Errorf("doc[%d] signed URL = %q", i, docs[i].URL)
+		}
+	}
+}
+
+func TestPrivateDocStatusForVerificationDecision(t *testing.T) {
+	if got := privateDocStatusForVerificationDecision("aprobado"); got != "vigente" {
+		t.Fatalf("aprobado -> %q, want vigente", got)
+	}
+	if got := privateDocStatusForVerificationDecision("rechazado"); got != "rechazado" {
+		t.Fatalf("rechazado -> %q, want rechazado", got)
+	}
+	for _, frag := range []string{"UPDATE documento_privado", "verificacion_identidad_id=$1", "usuario_id=$2"} {
+		if !strings.Contains(updatePrivateDocsDecisionSQL, frag) {
+			t.Errorf("updatePrivateDocsDecisionSQL missing %q", frag)
+		}
+	}
+}
+
+func TestProfileQueryIncludesEnrichedFields(t *testing.T) {
+	required := []string{
+		"u.id", "u.nombres", "u.apellidos", "u.correo", "u.telefono",
+		"u.fecha_nacimiento", "u.foto_perfil", "u.correo_verificado",
+		"u.telefono_verificado", "u.identidad_verificada",
+		"AS driver_approved", "AS calificacion_pasajero", "AS calificacion_conductor",
+		"u.total_viajes_pasajero", "AS total_viajes_conductor", "AS roles",
+	}
+	for _, field := range required {
+		if !strings.Contains(profileQuerySQL, field) {
+			t.Errorf("profileQuerySQL missing %q", field)
+		}
+	}
+}
+
+func TestDriverStatusDocsQueryFiltersLatestApplication(t *testing.T) {
+	for _, frag := range []string{"FROM solicitud_conductor", "ORDER BY s.presentado_at DESC", "d.solicitud_conductor_id"} {
+		if !strings.Contains(driverStatusDocsSQL, frag) {
+			t.Errorf("driverStatusDocsSQL missing %q", frag)
+		}
 	}
 }

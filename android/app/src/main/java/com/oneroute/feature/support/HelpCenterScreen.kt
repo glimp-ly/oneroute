@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentDissatisfied
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -45,9 +47,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,12 +64,13 @@ import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
-import com.oneroute.core.components.AvatarBadge
 import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SectionHeader
+import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
+import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -80,15 +85,40 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.remote.messaging.LocalMessagingController
+import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import com.oneroute.data.repository.MockRepository
+import kotlinx.coroutines.launch
 
+private val ticketCategories = listOf("pagos", "viajes", "seguridad", "cuenta", "otro")
+private val ticketPriorities = listOf("normal", "alta")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val messagingController = LocalMessagingController.current
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(messagingController, state.isAuthenticated) {
+        if (state.isAuthenticated) {
+            messagingController?.syncTickets()
+        }
+    }
+
+    val tickets = messagingController?.supportTickets.orEmpty()
+    val isBusy = messagingController?.busy == true
+
     var query by rememberSaveable { mutableStateOf("") }
     var expandedFaqId by rememberSaveable { mutableStateOf<String?>(null) }
     var helpfulState by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var showSosDialog by remember { mutableStateOf(false) }
+    var showNewTicketDialog by remember { mutableStateOf(false) }
+
+    var newTicketCategory by remember { mutableStateOf(ticketCategories.first()) }
+    var newTicketPriority by remember { mutableStateOf(ticketPriorities.first()) }
+    var newTicketSubject by remember { mutableStateOf("") }
+    var newTicketDesc by remember { mutableStateOf("") }
 
     val topics = MockRepository.faqTopics.filter {
         query.isBlank() || it.title.contains(query, true) || it.subtitle.contains(query, true)
@@ -97,18 +127,123 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
         query.isBlank() || it.question.contains(query, true) || it.category.contains(query, true)
     }
 
+    fun openSupportOrCreate() {
+        val latest = tickets.firstOrNull()
+        when {
+            latest != null -> nav.navigate(Route.SupportTicketChat(latest.id))
+            state.isAuthenticated -> showNewTicketDialog = true
+            else -> nav.navigate(Route.SupportTicketChat("demo-ticket"))
+        }
+    }
+
     if (showSosDialog) {
         AlertDialog(
             onDismissRequest = { showSosDialog = false },
-            title = { Text("Línea Crítica SOS 105") },
-            text = { Text("Esta línea atiende emergencias reales durante un trayecto activo con prioridad inmediata.") },
+            title = { Text("Linea Critica SOS 105") },
+            text = { Text("Esta linea atiende emergencias reales durante un trayecto activo con prioridad inmediata y envia tu ubicacion GPS a central y contactos de confianza.") },
             confirmButton = {
                 TextButton(onClick = {
                     showSosDialog = false
-                    Toast.makeText(context, "Conectando con línea crítica SOS...", Toast.LENGTH_SHORT).show()
-                }) { Text("Llamar 105", color = DangerRed) }
+                    coroutineScope.launch {
+                        val loc = DeviceLocationHelper.getLastLocation(context)
+                        val activeTrip = state.scheduledTrips.firstOrNull()
+                        val fallback = activeTrip?.let { LimaCoordinates.resolve(it.origin) } ?: LimaCoordinates.defaultOrigin
+                        val lat = loc?.first ?: fallback.lat
+                        val lng = loc?.second ?: fallback.lng
+                        if (messagingController != null && activeTrip != null) {
+                            messagingController.triggerSos(
+                                viajeId = activeTrip.id,
+                                lat = lat,
+                                lng = lng,
+                                description = "Alerta SOS activada desde Centro de Ayuda",
+                                reservaId = activeTrip.reservationId.takeIf { it.isNotBlank() }
+                            ) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        } else if (state.isAuthenticated) {
+                            Toast.makeText(context, "No tienes un viaje activo vinculado. En emergencia llama al 105.", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(context, "Alerta SOS activada", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text("Activar SOS 105", color = DangerRed) }
             },
             dismissButton = { TextButton(onClick = { showSosDialog = false }) { Text("Cancelar") } }
+        )
+    }
+
+    if (showNewTicketDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showNewTicketDialog = false },
+            title = { Text("Nuevo Ticket de Soporte") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Categoria:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ticketCategories.forEach { cat ->
+                            SelectChip(
+                                text = cat.replaceFirstChar { it.uppercase() },
+                                selected = newTicketCategory == cat,
+                                onClick = { newTicketCategory = cat }
+                            )
+                        }
+                    }
+                    Text("Prioridad:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ticketPriorities.forEach { prio ->
+                            SelectChip(
+                                text = prio.replaceFirstChar { it.uppercase() },
+                                selected = newTicketPriority == prio,
+                                onClick = { newTicketPriority = prio }
+                            )
+                        }
+                    }
+                    AppTextField(
+                        value = newTicketSubject,
+                        onValueChange = { newTicketSubject = it },
+                        label = "Asunto"
+                    )
+                    AppTextField(
+                        value = newTicketDesc,
+                        onValueChange = { newTicketDesc = it },
+                        label = "Describe tu consulta",
+                        singleLine = false,
+                        minLines = 3
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        if (messagingController != null && state.isAuthenticated) {
+                            val activeTrip = state.scheduledTrips.firstOrNull()
+                            messagingController.createSupportTicket(
+                                categoria = newTicketCategory,
+                                asunto = newTicketSubject,
+                                descripcion = newTicketDesc,
+                                prioridad = newTicketPriority,
+                                viajeId = activeTrip?.id,
+                                reservaId = activeTrip?.reservationId?.takeIf { it.isNotBlank() }
+                            ) { created, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                if (created != null) {
+                                    newTicketSubject = ""
+                                    newTicketDesc = ""
+                                    showNewTicketDialog = false
+                                    nav.navigate(Route.SupportTicketChat(created.id))
+                                }
+                            }
+                        } else {
+                            showNewTicketDialog = false
+                            nav.navigate(Route.SupportTicketChat("demo-ticket"))
+                        }
+                    }
+                ) { Text(if (isBusy) "Creando..." else "Crear ticket") }
+            },
+            dismissButton = {
+                TextButton(enabled = !isBusy, onClick = { showNewTicketDialog = false }) { Text("Cancelar") }
+            }
         )
     }
 
@@ -125,7 +260,10 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { nav.navigate(Route.SupportTicketChat("TK-9042")) },
+                onClick = {
+                    if (state.isAuthenticated) showNewTicketDialog = true
+                    else nav.navigate(Route.SupportTicketChat("demo-ticket"))
+                },
                 containerColor = PrimaryBlue,
                 contentColor = Color.White,
                 shape = CircleShape,
@@ -140,7 +278,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                 AppTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = "¿En qué te ayudamos hoy?",
+                    label = "En que te ayudamos hoy?",
                     leadingIcon = Icons.Rounded.Search,
                     trailing = { Icon(Icons.Rounded.Mic, contentDescription = null, tint = TextSecondary) }
                 )
@@ -154,52 +292,101 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                         }
                         Column(Modifier.weight(1f)) {
                             Text("Todos los servicios operando normal", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text("Tiempo promedio de respuesta: ~3 minutos", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Atencion de tickets en linea", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = PrimaryBlue)
                     }
                 }
             }
 
-            item {
-                AppCard(onClick = { nav.navigate(Route.SupportTicketChat("TK-9042")) }, container = SoftContainer, corner = 22) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusPill("Ticket #TK-9042", container = PrimaryBlue, content = Color.White)
-                            Text("Comprobante electrónico", style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.weight(1f))
-                            Text("• En revisión", style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
-                        }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AvatarBadge("MG", size = 34, verified = true)
-                            Text("Mariana G. está atendiendo tu...", style = MaterialTheme.typography.titleSmall, color = TextPrimary, modifier = Modifier.weight(1f))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Ver chat", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
-                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+            if (state.isAuthenticated) {
+                item {
+                    SectionHeader("Mis Tickets de Soporte", badge = tickets.size.toString())
+                }
+                if (tickets.isEmpty()) {
+                    item {
+                        AppCard(onClick = { showNewTicketDialog = true }, container = SoftContainer, corner = 22) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                IconBubble(Icons.Rounded.SupportAgent, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
+                                Column(Modifier.weight(1f)) {
+                                    Text("Sin tickets abiertos", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("Toca aqui para abrir un nuevo ticket de soporte.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                             }
+                        }
+                    }
+                } else {
+                    items(tickets, key = { it.id }) { ticket ->
+                        val codeLabel = ticket.codigo.ifBlank { ticket.id.takeLast(6).uppercase() }
+                        val statusLabel = ticket.estado.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        AppCard(onClick = { nav.navigate(Route.SupportTicketChat(ticket.id)) }, container = SoftContainer, corner = 22) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StatusPill("Ticket #$codeLabel", container = PrimaryBlue, content = Color.White)
+                                    Text(
+                                        ticket.categoria.replaceFirstChar { it.uppercase() },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(statusLabel, style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
+                                }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    IconBubble(Icons.Rounded.SupportAgent, size = 34, container = PrimaryContainer, tint = PrimaryBlueDark)
+                                    Text(
+                                        ticket.asunto.ifBlank { ticket.descripcion },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Ver chat", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    AppCard(onClick = { nav.navigate(Route.SupportTicketChat("demo-ticket")) }, container = SoftContainer, corner = 22) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            IconBubble(Icons.Rounded.SupportAgent, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
+                            Column(Modifier.weight(1f)) {
+                                Text("Soporte al Usuario", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text("Inicia sesion para consultar o abrir tickets.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
 
             item {
-                SectionHeader("Atención Inmediata")
+                SectionHeader("Atencion Inmediata")
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ImmediateCard(
                         icon = Icons.AutoMirrored.Rounded.Chat,
                         badge = "24/7",
-                        title = "Chat en Vivo",
-                        subtitle = "Asesor en línea",
+                        title = "Chat Soporte",
+                        subtitle = "Ticket en linea",
                         container = SoftContainer,
                         iconBg = PrimaryBlue,
                         iconTint = Color.White,
-                        onClick = { nav.navigate(Route.SupportTicketChat("TK-9042")) },
+                        onClick = { openSupportOrCreate() },
                         modifier = Modifier.weight(1f)
                     )
                     ImmediateCard(
                         icon = Icons.Rounded.Warning,
                         badge = "SOS",
-                        title = "Línea Crítica",
+                        title = "Linea Critica",
                         subtitle = "Prioridad 105",
                         container = DangerContainer,
                         iconBg = DangerRed,
@@ -227,8 +414,8 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("COMUNIDAD PROTEGIDA", style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
-                            Text("Seguro de Viaje AXA Incluido", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Text("Cobertura médica y contra pérdidas activa en cada trayecto reservado.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Seguridad en Cada Trayecto", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("Seguimiento en vivo, contactos de emergencia y reportes verificables en cada viaje.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         IconBubble(Icons.Rounded.Shield, size = 56, container = PrimaryContainer, tint = PrimaryBlueDark)
                     }
@@ -236,7 +423,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
             }
 
             item {
-                SectionHeader("Explorar por Temas", action = "35 guías oficiales")
+                SectionHeader("Explorar por Temas", action = "Guias oficiales")
             }
 
             items(topics, key = { it.title }) { topic ->
@@ -252,7 +439,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                         IconBubble(icon, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                         Column(Modifier.weight(1f)) {
                             Text(topic.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text("${topic.subtitle} • ${topic.articleCount} artículos", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("${topic.subtitle} • ${topic.articleCount} articulos", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = TextMuted)
                     }
@@ -285,12 +472,12 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                         }
                         if (expanded) {
                             Text(
-                                "Si cancelas con más de 60 minutos de anticipación recibes 100% de reembolso automático. Toca abajo para ver toda la guía.",
+                                "Si cancelas con mas de 60 minutos de anticipacion recibes 100% de reembolso automatico. Toca abajo para ver toda la guia.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
                             Text(
-                                "Leer artículo completo →",
+                                "Leer articulo completo ->",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = PrimaryBlue,
                                 modifier = Modifier.clickable { nav.navigate(Route.FaqArticleDetail(faq.id)) }
@@ -304,11 +491,11 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                 AppCard(container = SoftContainer, corner = 22) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         IconBubble(Icons.Rounded.ThumbUp, size = 44, container = PrimaryContainer, tint = PrimaryBlueDark)
-                        Text("¿Encontraste lo que buscabas?", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Text("Tus valoraciones nos ayudan a mejorar las guías para todos", style = MaterialTheme.typography.bodySmall, color = TextSecondary, textAlign = TextAlign.Center)
+                        Text("Encontraste lo que buscabas?", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Tus valoraciones nos ayudan a mejorar las guias para todos", style = MaterialTheme.typography.bodySmall, color = TextSecondary, textAlign = TextAlign.Center)
                         if (helpfulState != null) {
                             StatusPill(
-                                if (helpfulState == true) "¡Gracias por tu opinión!" else "Abriendo soporte para ayudarte...",
+                                if (helpfulState == true) "Gracias por tu opinion" else "Abriendo soporte para ayudarte...",
                                 container = PrimaryContainer,
                                 content = PrimaryBlueDark
                             )
@@ -317,13 +504,13 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                                 Surface(onClick = { helpfulState = true }, color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
                                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Rounded.SentimentSatisfied, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
-                                        Text("  Sí, gracias", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                        Text("  Si, gracias", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                                     }
                                 }
                                 Surface(
                                     onClick = {
                                         helpfulState = false
-                                        nav.navigate(Route.SupportTicketChat("TK-9042"))
+                                        openSupportOrCreate()
                                     },
                                     color = CardSurface,
                                     shape = RoundedCornerShape(16.dp),

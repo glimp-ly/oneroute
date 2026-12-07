@@ -65,6 +65,7 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.remote.auth.LocalAuthController
 
 /**
  * Contenido del menú lateral (hamburguesa) accesible desde el logo circular superior izquierdo.
@@ -77,6 +78,7 @@ fun AppMenuDrawerContent(
 ) {
     val user = state.currentUser
     val current = nav.current
+    val authController = LocalAuthController.current
     var logoutDialog by remember { mutableStateOf(false) }
 
     if (logoutDialog) {
@@ -88,8 +90,15 @@ fun AppMenuDrawerContent(
                 TextButton(
                     onClick = {
                         logoutDialog = false
-                        onClose()
-                        nav.resetTo(Route.Login)
+                        if (authController != null) {
+                            authController.logout {
+                                onClose()
+                                nav.resetTo(Route.Login)
+                            }
+                        } else {
+                            onClose()
+                            nav.resetTo(Route.Login)
+                        }
                     }
                 ) {
                     Text("Cerrar sesión", color = DangerRed)
