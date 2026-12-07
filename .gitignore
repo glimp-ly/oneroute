@@ -48,6 +48,12 @@ keys.txt
 osrm-data/
 backend/osrm-data/
 
+# Estado local de Graphify. Conserva los tres resultados compartidos.
+/graphify-out/*
+!/graphify-out/GRAPH_REPORT.md
+!/graphify-out/graph.html
+!/graphify-out/graph.json
+
 # Archivos temporales y sistema operativo
 *.tmp
 *.log
