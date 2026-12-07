@@ -94,6 +94,8 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
     var dniNumber by rememberSaveable { mutableStateOf("") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var backUri by remember { mutableStateOf<Uri?>(null) }
+    var backFileName by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.isAuthenticated, authController) {
         if (state.isAuthenticated && authController != null) {
@@ -108,6 +110,14 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
         if (uri != null) {
             selectedUri = uri
             selectedFileName = resolveDisplayName(context, uri)
+        }
+    }
+    val backDocumentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            backUri = uri
+            backFileName = resolveDisplayName(context, uri)
         }
     }
 
@@ -263,11 +273,19 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
                                 }
                             }
                             TonalPillButton(
-                                text = if (selectedUri == null) "Seleccionar imagen o PDF" else "Cambiar archivo",
+                                text = if (selectedUri == null) "Seleccionar frente del DNI (imagen o PDF)" else "Frente: ${selectedFileName ?: "archivo"}",
                                 icon = Icons.Rounded.AttachFile,
                                 enabled = !uploadBusy,
                                 onClick = {
                                     documentPicker.launch(arrayOf("image/*", "application/pdf"))
+                                }
+                            )
+                            TonalPillButton(
+                                text = if (backUri == null) "Seleccionar reverso del DNI (opcional)" else "Reverso: ${backFileName ?: "archivo"}",
+                                icon = Icons.Rounded.AttachFile,
+                                enabled = !uploadBusy,
+                                onClick = {
+                                    backDocumentPicker.launch(arrayOf("image/*", "application/pdf"))
                                 }
                             )
                             PrimaryPillButton(
@@ -279,12 +297,15 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
                                     authController.submitIdentityVerification(
                                         context = context,
                                         dniNumber = dniNumber,
-                                        fileUri = uri
+                                        fileUri = uri,
+                                        backFileUri = backUri
                                     ) { ok, msg ->
                                         Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                         if (ok) {
                                             selectedUri = null
                                             selectedFileName = null
+                                            backUri = null
+                                            backFileName = null
                                         }
                                     }
                                 }
@@ -377,11 +398,11 @@ internal fun RemoteDocumentCard(doc: DocStatusDto, onOpenUrl: (String) -> Unit) 
         "rechazado" -> Triple(DangerContainer, DangerRed, Icons.Rounded.NotificationsActive)
         else -> Triple(PrimaryContainer, PrimaryBlueDark, Icons.Rounded.VerifiedUser)
     }
-    val docIcon = when (doc.tipo.lowercase()) {
-        "dni" -> Icons.Rounded.Badge
-        "licencia" -> Icons.Rounded.VerifiedUser
-        "soat" -> Icons.Rounded.Shield
-        "tarjeta_propiedad" -> Icons.Rounded.DirectionsCar
+    val docIcon = when {
+        doc.tipo.lowercase().startsWith("dni") -> Icons.Rounded.Badge
+        doc.tipo.lowercase() == "licencia" -> Icons.Rounded.VerifiedUser
+        doc.tipo.lowercase() == "soat" -> Icons.Rounded.Shield
+        doc.tipo.lowercase() == "tarjeta_propiedad" -> Icons.Rounded.DirectionsCar
         else -> Icons.Rounded.Folder
     }
 
@@ -413,6 +434,8 @@ internal fun RemoteDocumentCard(doc: DocStatusDto, onOpenUrl: (String) -> Unit) 
 
 internal fun formatDocumentTypeTitle(tipo: String): String = when (tipo.lowercase()) {
     "dni" -> "Documento Nacional de Identidad (DNI)"
+    "dni_frente" -> "DNI - Anverso (Frente)"
+    "dni_reverso" -> "DNI - Reverso (Atrás)"
     "licencia" -> "Licencia de Conducir"
     "soat" -> "Seguro Obligatorio (SOAT)"
     "tarjeta_propiedad" -> "Tarjeta de Propiedad Vehicular"

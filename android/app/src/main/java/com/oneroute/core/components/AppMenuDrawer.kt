@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.History
@@ -110,21 +111,25 @@ fun AppMenuDrawerContent(
         )
     }
 
-    val isDriverMode = state.driverModeEnabled
+    val isApprovedDriver = state.canUseDriverMode
+    val isDriverMode = state.driverModeEnabled && isApprovedDriver
+    val driverAppEstado = authController?.driverStatus?.estado.orEmpty()
     val onToggleRole: (Boolean) -> Unit = { enabled ->
-        state.toggleDriverMode(enabled)
-        val invalidForNewRole = if (enabled) {
-            current == Route.Search
-        } else {
-            current == Route.CreateTrip ||
-                current == Route.MapPointPicker ||
-                current == Route.PublishPreview ||
-                current is Route.PublishConfirmation ||
-                current == Route.VehicleRegistration
-        }
-        if (invalidForNewRole) {
-            onClose()
-            nav.selectTab(MainTab.INICIO)
+        if (isApprovedDriver) {
+            state.toggleDriverMode(enabled)
+            val invalidForNewRole = if (enabled) {
+                current == Route.Search
+            } else {
+                current == Route.CreateTrip ||
+                    current == Route.MapPointPicker ||
+                    current == Route.PublishPreview ||
+                    current is Route.PublishConfirmation ||
+                    current == Route.VehicleRegistration
+            }
+            if (invalidForNewRole) {
+                onClose()
+                nav.selectTab(MainTab.INICIO)
+            }
         }
     }
 
@@ -254,9 +259,20 @@ fun AppMenuDrawerContent(
                     selected = current == Route.DocumentVerification,
                     onClick = { onClose(); nav.navigate(Route.DocumentVerification) }
                 )
-                if (isDriverMode) {
+                if (isApprovedDriver && isDriverMode) {
                     DrawerMenuItem(
                         label = "Mi vehículo",
+                        icon = Icons.Rounded.DirectionsCar,
+                        selected = current == Route.VehicleRegistration,
+                        onClick = { onClose(); nav.navigate(Route.VehicleRegistration) }
+                    )
+                } else if (!isApprovedDriver) {
+                    DrawerMenuItem(
+                        label = when (driverAppEstado) {
+                            "pendiente", "en_revision" -> "Postulación en revisión"
+                            "rechazado" -> "Postulación rechazada"
+                            else -> "Postular como conductor"
+                        },
                         icon = Icons.Rounded.DirectionsCar,
                         selected = current == Route.VehicleRegistration,
                         onClick = { onClose(); nav.navigate(Route.VehicleRegistration) }
@@ -295,45 +311,96 @@ fun AppMenuDrawerContent(
             }
 
             HorizontalDivider(color = OutlineSoft)
-            Surface(
-                color = if (isDriverMode) PrimaryContainer else SoftContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Row(
+            if (isApprovedDriver) {
+                Surface(
+                    color = if (isDriverMode) PrimaryContainer else SoftContainer,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isDriverMode) Icons.Rounded.DirectionsCar else Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = PrimaryBlueDark
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = if (isDriverMode) "Modo conductor" else "Modo pasajero",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isDriverMode) Icons.Rounded.DirectionsCar else Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = PrimaryBlueDark
                         )
-                        Text(
-                            text = if (isDriverMode) "Cambiar a modo pasajero" else "Cambiar a modo conductor",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (isDriverMode) "Modo conductor" else "Modo pasajero",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (isDriverMode) "Cambiar a modo pasajero" else "Cambiar a modo conductor",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = isDriverMode,
+                            onCheckedChange = onToggleRole,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = PrimaryBlue
+                            )
                         )
                     }
-                    Switch(
-                        checked = isDriverMode,
-                        onCheckedChange = onToggleRole,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = PrimaryBlue
-                        )
+                }
+            } else {
+                val (ctaTitle, ctaSubtitle, ctaContainer) = when (driverAppEstado) {
+                    "pendiente", "en_revision" -> Triple(
+                        "Solicitud en revisión",
+                        "Un revisor validará tus documentos",
+                        PrimaryContainer
                     )
+                    "rechazado" -> Triple(
+                        "Solicitud observada",
+                        "Revisa y corrige tus documentos",
+                        SoftContainer
+                    )
+                    else -> Triple(
+                        "¿Quieres ser conductor?",
+                        "Envía tu DNI y documentos del auto",
+                        SoftContainer
+                    )
+                }
+                Surface(
+                    onClick = { onClose(); nav.navigate(Route.VehicleRegistration) },
+                    color = ctaContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsCar,
+                            contentDescription = null,
+                            tint = PrimaryBlueDark
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(ctaTitle, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text(ctaSubtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = PrimaryBlueDark
+                        )
+                    }
                 }
             }
         }

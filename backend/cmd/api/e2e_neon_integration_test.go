@@ -163,11 +163,11 @@ func TestEndToEndNeonModulesConnected(t *testing.T) {
 		}
 	}
 
-	// 5. POST /api/v1/auth/login with seeded driver conductor@rutacompartida.pe
+	// 5. POST /api/v1/auth/login with seeded driver conductor@oneroute.pe
 	var driverToken string
 	{
 		body := map[string]any{
-			"correo":   "conductor@rutacompartida.pe",
+			"correo":   "conductor@oneroute.pe",
 			"password": "Password123!",
 		}
 		code, env := doJSONRequest(t, httpClient, http.MethodPost, srv.URL+"/api/v1/auth/login", "", body)

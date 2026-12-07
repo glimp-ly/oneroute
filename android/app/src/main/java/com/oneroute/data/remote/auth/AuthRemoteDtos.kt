@@ -208,6 +208,7 @@ data class DriverApplyRequestDto(
 data class DriverStatusResponseDto(
     @SerializedName("id") val id: String = "",
     @SerializedName("estado") val estado: String = "",
+    @SerializedName("observaciones") val observaciones: String? = null,
     @SerializedName("vehiculos") val vehiculos: JsonElement? = null,
     @SerializedName("documentos") val documentos: List<DocStatusDto> = emptyList()
 )

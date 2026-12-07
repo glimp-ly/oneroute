@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
@@ -57,7 +58,6 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
-import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.DangerContainer
 import com.oneroute.core.theme.DangerRed
@@ -79,6 +79,7 @@ import com.oneroute.data.remote.auth.parsedVehicles
 fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val authController = LocalAuthController.current
+    val identityStatus = authController?.identityStatus
     val driverStatus = authController?.driverStatus
     val uploadBusy = authController?.uploadBusy == true
 
@@ -98,6 +99,18 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
     val activeVehicle = primaryVehicle?.takeIf {
         state.isAuthenticated && driverEstado in setOf("aprobado", "pendiente", "en_revision")
     }
+
+    val dniEstado = when {
+        state.identityVerified || identityStatus?.estado == "aprobado" -> "aprobado"
+        else -> identityStatus?.estado.orEmpty()
+    }
+    val dniAlreadySubmitted = state.identityVerified || dniEstado in setOf("aprobado", "pendiente", "en_revision")
+
+    var dniNumber by rememberSaveable { mutableStateOf("") }
+    var dniFrontUri by remember { mutableStateOf<Uri?>(null) }
+    var dniFrontName by rememberSaveable { mutableStateOf<String?>(null) }
+    var dniBackUri by remember { mutableStateOf<Uri?>(null) }
+    var dniBackName by rememberSaveable { mutableStateOf<String?>(null) }
 
     var plate by rememberSaveable { mutableStateOf("") }
     var brand by rememberSaveable { mutableStateOf("") }
@@ -124,6 +137,18 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
         }
     }
 
+    val dniFrontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            dniFrontUri = uri
+            dniFrontName = resolveDisplayName(context, uri)
+        }
+    }
+    val dniBackPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            dniBackUri = uri
+            dniBackName = resolveDisplayName(context, uri)
+        }
+    }
     val licensePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             licenseUri = uri
@@ -161,14 +186,16 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
             brand.trim().takeIf { it.isNotBlank() },
             model.trim().takeIf { it.isNotBlank() },
             yearText.trim().takeIf { it.length == 4 }
-        ).joinToString(" • ").ifBlank { "Registro de vehículo" }
+        ).joinToString(" • ").ifBlank { "Postulación de conductor" }
     }
 
     val parsedYear = yearText.trim().toIntOrNull()?.takeIf { it in 1980..2035 }
     val yearValid = yearText.isBlank() || parsedYear != null
+    val dniValidForSubmit = dniAlreadySubmitted ||
+        (dniNumber.filter(Char::isDigit).length == 8 && dniFrontUri != null && dniBackUri != null)
     val canSubmit = state.isAuthenticated &&
-        state.identityVerified &&
         authController != null &&
+        dniValidForSubmit &&
         plate.trim().length >= 5 &&
         brand.trim().isNotEmpty() &&
         model.trim().isNotEmpty() &&
@@ -178,10 +205,12 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
         propertyCardUri != null &&
         !uploadBusy
 
+    val screenTitle = if (state.driverApproved) "Mi Vehículo" else "Postular como Conductor"
+
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "Registro de Vehículo",
+                title = screenTitle,
                 showBrandLogo = true,
                 onBack = { nav.back() },
                 onClose = { nav.back() },
@@ -204,6 +233,43 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
 
             if (activeVehicle != null) {
                 item {
+                    val isApproved = driverEstado == "aprobado"
+                    AppCard(
+                        container = if (isApproved) SuccessContainer else WarningContainer,
+                        corner = 20
+                    ) {
+                        Row(
+                            Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            IconBubble(
+                                icon = if (isApproved) Icons.Rounded.CheckCircle else Icons.Rounded.Schedule,
+                                size = 40,
+                                container = CanvasBackground,
+                                tint = if (isApproved) SuccessGreen else WarningAmber
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isApproved) "Conductor habilitado" else "Solicitud enviada a revisión",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = if (isApproved) {
+                                        "Tu expediente fue aprobado. Ya puedes activar el Modo Conductor desde el menú lateral."
+                                    } else {
+                                        "Un revisor evaluará tu DNI, placa, licencia, SOAT y tarjeta de propiedad en el panel antes de habilitar las opciones de conductor."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
                     SectionHeader(
                         title = "Vehículo Registrado",
                         badge = statusLabel
@@ -225,12 +291,12 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                     }
                 }
 
-                val docs = driverStatus?.documentos.orEmpty()
-                if (docs.isNotEmpty()) {
+                val expedienteDocs = (identityStatus?.documentos.orEmpty() + driverStatus?.documentos.orEmpty())
+                if (expedienteDocs.isNotEmpty()) {
                     item {
-                        SectionHeader("Documentos de Conductor")
+                        SectionHeader("Documentos de tu Postulación")
                     }
-                    items(docs, key = { it.id.ifBlank { "${it.tipo}-${it.url}" } }) { doc ->
+                    items(expedienteDocs, key = { it.id.ifBlank { "${it.tipo}-${it.url}" } }) { doc ->
                         RemoteDocumentCard(doc = doc) { url ->
                             openPresignedDocument(context, url)
                         }
@@ -244,35 +310,29 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                             icon = Icons.Rounded.Refresh,
                             enabled = !uploadBusy,
                             onClick = {
+                                authController.syncIdentityVerification()
                                 authController.syncDriverStatus()
+                                authController.syncProfile()
                                 Toast.makeText(context, "Actualizando estado de conductor...", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
                 }
             } else {
-                if (state.isAuthenticated && !state.identityVerified) {
-                    item {
-                        AppCard(container = WarningContainer, corner = 20) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    IconBubble(Icons.Rounded.VerifiedUser, size = 38, container = CanvasBackground, tint = WarningAmber)
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Identidad DNI requerida", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                        Text(
-                                            "Antes de registrar tu vehículo y postular como conductor, debes completar la verificación de tu DNI.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                TonalPillButton(
-                                    text = "Ir a verificación de DNI",
-                                    icon = Icons.Rounded.Badge,
-                                    onClick = { nav.navigate(Route.DocumentVerification) }
+                item {
+                    AppCard(container = SoftContainer, corner = 20) {
+                        Row(
+                            Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            IconBubble(Icons.Rounded.VerifiedUser, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
+                            Column(Modifier.weight(1f)) {
+                                Text("Requisitos para ser conductor", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(
+                                    "Inicias siempre como pasajero. Para activar las opciones de conductor debes enviar tu DNI (frente y reverso), datos del vehículo, licencia, SOAT y tarjeta de propiedad para visto bueno del revisor.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
                                 )
                             }
                         }
@@ -291,12 +351,65 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Solicitud anterior rechazada", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                     Text(
-                                        "Corrige los datos de tu vehículo y vuelve a adjuntar licencia, SOAT y tarjeta de propiedad.",
+                                        text = driverStatus?.observaciones?.takeIf { it.isNotBlank() }
+                                            ?: "Corrige los datos de tu vehículo y vuelve a adjuntar licencia, SOAT y tarjeta de propiedad.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                item {
+                    SectionHeader(
+                        title = "1. Identidad del Conductor (DNI)",
+                        badge = if (dniAlreadySubmitted) formatDocumentStatusLabel(dniEstado, "Registrado") else "Requerido"
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (dniAlreadySubmitted) {
+                        AppCard(container = SoftContainer, corner = 18) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                IconBubble(Icons.Rounded.Badge, size = 38, container = PrimaryContainer, tint = PrimaryBlueDark)
+                                Column(Modifier.weight(1f)) {
+                                    Text("DNI registrado (${formatDocumentStatusLabel(dniEstado, "Registrado")})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(
+                                        "Tu documento de identidad ya figura en el expediente y será evaluado junto a tu vehículo.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AppTextField(
+                                value = dniNumber,
+                                onValueChange = { dniNumber = it.filter(Char::isDigit).take(8) },
+                                label = "Número de DNI (8 dígitos)",
+                                placeholder = "Ej. 72381920",
+                                leadingIcon = Icons.Rounded.Badge,
+                                keyboardType = KeyboardType.Number
+                            )
+                            DriverDocPickerRow(
+                                title = "Foto DNI - Anverso (Frente)",
+                                fileName = dniFrontName,
+                                icon = Icons.Rounded.Badge,
+                                enabled = !uploadBusy,
+                                onPick = { dniFrontPicker.launch(arrayOf("image/*", "application/pdf")) }
+                            )
+                            DriverDocPickerRow(
+                                title = "Foto DNI - Reverso (Atrás)",
+                                fileName = dniBackName,
+                                icon = Icons.Rounded.Badge,
+                                enabled = !uploadBusy,
+                                onPick = { dniBackPicker.launch(arrayOf("image/*", "application/pdf")) }
+                            )
                         }
                     }
                 }
@@ -309,7 +422,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = PrimaryBlue)
-                            Text("Datos del Vehículo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text("2. Datos del Vehículo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         }
                         StatusPill(statusLabel, container = SoftContainer, content = statusBadgeColor)
                     }
@@ -377,11 +490,11 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                 }
 
                 item {
-                    SectionHeader("Documentos Obligatorios")
+                    SectionHeader("3. Documentos Obligatorios de Conductor")
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         DriverDocPickerRow(
-                            title = "Licencia de conducir",
+                            title = "Licencia de conducir vigente",
                             fileName = licenseName,
                             icon = Icons.Rounded.VerifiedUser,
                             enabled = !uploadBusy,
@@ -395,7 +508,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                             onPick = { soatPicker.launch(arrayOf("image/*", "application/pdf")) }
                         )
                         DriverDocPickerRow(
-                            title = "Tarjeta de propiedad",
+                            title = "Tarjeta de propiedad (certifica titularidad)",
                             fileName = propertyCardName,
                             icon = Icons.Rounded.Description,
                             enabled = !uploadBusy,
@@ -406,7 +519,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
 
                 item {
                     PrimaryPillButton(
-                        text = if (uploadBusy) "Enviando solicitud y documentos..." else "Enviar solicitud de conductor",
+                        text = if (uploadBusy) "Subiendo documentos y enviando..." else "Enviar solicitud de conductor",
                         icon = Icons.Rounded.CloudUpload,
                         enabled = canSubmit,
                         onClick = {
@@ -414,8 +527,11 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                             val lic = licenseUri ?: return@PrimaryPillButton
                             val soat = soatUri ?: return@PrimaryPillButton
                             val card = propertyCardUri ?: return@PrimaryPillButton
-                            controller.applyDriver(
+                            controller.submitCompleteDriverApplication(
                                 context = context,
+                                dniNumber = if (dniAlreadySubmitted) null else dniNumber,
+                                dniFrontUri = dniFrontUri,
+                                dniBackUri = dniBackUri,
                                 plate = plate,
                                 brand = brand,
                                 model = model,
@@ -428,6 +544,10 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                             ) { ok, msg ->
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 if (ok) {
+                                    dniFrontUri = null
+                                    dniFrontName = null
+                                    dniBackUri = null
+                                    dniBackName = null
                                     licenseUri = null
                                     licenseName = null
                                     soatUri = null

@@ -234,6 +234,45 @@ class AppStateTest {
         assertFalse(state.driverModeEnabled)
         assertEquals(TripRole.PASSENGER, state.activeTripRole)
     }
+
+    @Test
+    fun toggleDriverMode_blockedForUnapprovedPassenger_andEnabledAfterApproval() {
+        state.applyLoginSession(
+            userId = "u-pass-1",
+            fullName = "Lucia Quispe",
+            email = "lucia@oneroute.pe",
+            phone = "+51999111222",
+            identityVerified = false,
+            driverApproved = false,
+            passengerRating = 5.0,
+            driverRating = 0.0,
+            totalTrips = 0,
+            roles = listOf("pasajero")
+        )
+
+        assertFalse(state.canUseDriverMode)
+        state.toggleDriverMode(true)
+        assertFalse(state.driverModeEnabled)
+        assertEquals(TripRole.PASSENGER, state.activeTripRole)
+
+        state.applyLoginSession(
+            userId = "u-pass-1",
+            fullName = "Lucia Quispe",
+            email = "lucia@oneroute.pe",
+            phone = "+51999111222",
+            identityVerified = true,
+            driverApproved = true,
+            passengerRating = 5.0,
+            driverRating = 5.0,
+            totalTrips = 0,
+            roles = listOf("pasajero", "conductor")
+        )
+
+        assertTrue(state.canUseDriverMode)
+        state.toggleDriverMode(true)
+        assertTrue(state.driverModeEnabled)
+        assertEquals(TripRole.DRIVER, state.activeTripRole)
+    }
 }
 
 class AppNavigatorTest {

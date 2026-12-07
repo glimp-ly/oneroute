@@ -1,8 +1,8 @@
 -- ============================================================
--- RUTACOMPARTIDA
+-- ONE ROUTE
 -- Datos ficticios de desarrollo (seed_dev)
 -- Motor: PostgreSQL 16+ con PostGIS y pgcrypto
--- Prerrequisito: ejecutar después de db_rutaCompartida.sql y seed_bd.sql
+-- Prerrequisito: ejecutar después de db_oneroute.sql y seed_bd.sql
 -- Contraseña de todos los usuarios de prueba: Password123!
 -- ============================================================
 
@@ -20,44 +20,75 @@ INSERT INTO usuario (
 VALUES
     (
         '10000000-0000-0000-0000-000000000001',
-        'Admin', 'Plataforma', 'admin@rutacompartida.pe', '+51900000001',
+        'Admin', 'Plataforma', 'admin@oneroute.pe', '+51900000001',
         crypt('Password123!', gen_salt('bf', 10)),
         (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
         'activo', TRUE, TRUE, TRUE, 5.00, 0
     ),
     (
         '10000000-0000-0000-0000-000000000002',
-        'Mateo', 'Mendoza Valdez', 'conductor@rutacompartida.pe', '+51987654321',
+        'Mateo', 'Mendoza Valdez', 'conductor@oneroute.pe', '+51987654321',
         crypt('Password123!', gen_salt('bf', 10)),
         (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
         'activo', TRUE, TRUE, TRUE, 4.95, 18
     ),
     (
         '10000000-0000-0000-0000-000000000003',
-        'Lucía', 'Paredes Quispe', 'pasajero1@rutacompartida.pe', '+51987111222',
+        'Lucía', 'Paredes Quispe', 'pasajero1@oneroute.pe', '+51987111222',
         crypt('Password123!', gen_salt('bf', 10)),
         (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
         'activo', TRUE, TRUE, TRUE, 4.90, 12
     ),
     (
         '10000000-0000-0000-0000-000000000004',
-        'Diego', 'Valdés Torres', 'pasajero2@rutacompartida.pe', '+51999333444',
+        'Diego', 'Valdés Torres', 'pasajero2@oneroute.pe', '+51999333444',
         crypt('Password123!', gen_salt('bf', 10)),
         (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
         'activo', TRUE, TRUE, TRUE, 4.80, 7
     ),
     (
         '10000000-0000-0000-0000-000000000005',
-        'Sofía', 'Rojas Chávez', 'nuevo@rutacompartida.pe', '+51955444333',
+        'Sofía', 'Rojas Chávez', 'nuevo@oneroute.pe', '+51955444333',
         crypt('Password123!', gen_salt('bf', 10)),
         (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
         'activo', TRUE, FALSE, FALSE, 0.00, 0
+    ),
+    (
+        '10000000-0000-0000-0000-000000000006',
+        'Carlos', 'Salazar Rios', 'revisor1@oneroute.pe', '+51900000002',
+        crypt('Password123!', gen_salt('bf', 10)),
+        (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
+        'activo', TRUE, TRUE, TRUE, 5.00, 0
+    ),
+    (
+        '10000000-0000-0000-0000-000000000007',
+        'Valeria', 'Quispe Leon', 'revisor2@oneroute.pe', '+51900000003',
+        crypt('Password123!', gen_salt('bf', 10)),
+        (SELECT id FROM pais WHERE codigo_iso2 = 'PE'),
+        'activo', TRUE, TRUE, TRUE, 5.00, 0
     )
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO usuario_rol (usuario_id, rol_id)
 SELECT '10000000-0000-0000-0000-000000000001', id FROM rol WHERE codigo IN ('admin', 'soporte', 'moderador')
 ON CONFLICT (usuario_id, rol_id) DO NOTHING;
+
+INSERT INTO usuario_rol (usuario_id, rol_id)
+SELECT u_id, r.id
+FROM (VALUES
+    ('10000000-0000-0000-0000-000000000006'::uuid),
+    ('10000000-0000-0000-0000-000000000007'::uuid)
+) AS u(u_id)
+CROSS JOIN rol r
+WHERE r.codigo IN ('moderador', 'soporte')
+ON CONFLICT (usuario_id, rol_id) DO NOTHING;
+
+INSERT INTO empleado_revisor (usuario_id, disponible, max_pendientes)
+VALUES
+    ('10000000-0000-0000-0000-000000000001', TRUE, 10),
+    ('10000000-0000-0000-0000-000000000006', TRUE, 10),
+    ('10000000-0000-0000-0000-000000000007', TRUE, 10)
+ON CONFLICT (usuario_id) DO NOTHING;
 
 INSERT INTO usuario_rol (usuario_id, rol_id)
 SELECT '10000000-0000-0000-0000-000000000002', id FROM rol WHERE codigo IN ('pasajero', 'conductor')
@@ -418,5 +449,5 @@ ON CONFLICT (id) DO NOTHING;
 COMMIT;
 
 -- ============================================================
--- FIN DEL SEED DE DESARROLLO RUTACOMPARTIDA
+-- FIN DEL SEED DE DESARROLLO ONE ROUTE
 -- ============================================================

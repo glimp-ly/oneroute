@@ -20,7 +20,7 @@ const (
 	otpBcryptCost    = 10
 	defaultSMTPHost  = "127.0.0.1"
 	defaultSMTPPort  = "1025"
-	defaultSMTPFrom  = "no-reply@rutacompartida.local"
+	defaultSMTPFrom  = "no-reply@oneroute.local"
 	smtpDialTimeout  = 5 * time.Second
 )
 

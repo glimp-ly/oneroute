@@ -411,6 +411,7 @@ class AuthSessionController(
         context: Context,
         dniNumber: String,
         fileUri: Uri,
+        backFileUri: Uri? = null,
         onResult: (Boolean, String) -> Unit
     ) {
         if (uploadBusy) return
@@ -422,27 +423,37 @@ class AuthSessionController(
         scope.launch {
             uploadBusy = true
             try {
-                val payloadResult = withContext(Dispatchers.IO) {
-                    PresignedFileUploader.readUri(context, fileUri, MAX_PRIVATE_DOC_BYTES)
+                val docInputs = buildList {
+                    add((if (backFileUri != null) "dni_frente" else "dni") to fileUri)
+                    if (backFileUri != null) {
+                        add("dni_reverso" to backFileUri)
+                    }
                 }
-                val file = payloadResult.getOrElse { err ->
-                    onResult(false, err.message ?: "No se pudo leer el archivo seleccionado.")
-                    return@launch
-                }
-                val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
-                if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
-                    onResult(false, "Formato no soportado. Usa JPG, PNG, WebP o PDF.")
-                    return@launch
+                val loadedDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                for ((tipo, uri) in docInputs) {
+                    val payloadResult = withContext(Dispatchers.IO) {
+                        PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
+                    }
+                    val file = payloadResult.getOrElse { err ->
+                        onResult(false, err.message ?: "No se pudo leer el archivo seleccionado ($tipo).")
+                        return@launch
+                    }
+                    val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
+                    if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
+                        onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
+                        return@launch
+                    }
+                    loadedDocs.add(Triple(tipo, file, normalizedMime))
                 }
                 val submitResult = repository.submitIdentityVerification(
                     dniNumber = cleanDni,
-                    docs = listOf(
+                    docs = loadedDocs.map { (tipo, file, mime) ->
                         IdentityDocumentRequestDto(
-                            tipoDocumento = "dni",
-                            mimeType = normalizedMime,
+                            tipoDocumento = tipo,
+                            mimeType = mime,
                             contentLength = file.sizeBytes
                         )
-                    )
+                    }
                 )
                 val application = when (submitResult) {
                     is ApiResult.Success -> submitResult.data
@@ -451,17 +462,22 @@ class AuthSessionController(
                         return@launch
                     }
                 }
-                for (presigned in application.documentos) {
+                if (application.documentos.size < loadedDocs.size) {
+                    onResult(false, "El servidor no devolvió las URLs de carga de DNI.")
+                    return@launch
+                }
+                loadedDocs.forEachIndexed { index, (tipo, file, mime) ->
+                    val presigned = application.documentos[index]
                     val putResult = PresignedFileUploader.upload(
                         url = presigned.url,
                         bytes = file.bytes,
-                        mimeType = normalizedMime,
+                        mimeType = mime,
                         extraHeaders = presigned.headers
                     )
                     if (putResult.isFailure) {
                         onResult(
                             false,
-                            putResult.exceptionOrNull()?.message ?: "No se pudo subir el documento DNI."
+                            putResult.exceptionOrNull()?.message ?: "No se pudo subir el documento $tipo."
                         )
                         return@launch
                     }
@@ -469,6 +485,176 @@ class AuthSessionController(
                 refreshIdentityVerification()
                 fetchAndApplyProfile()
                 onResult(true, "Documento DNI enviado para verificación")
+            } finally {
+                uploadBusy = false
+            }
+        }
+    }
+
+    fun submitCompleteDriverApplication(
+        context: Context,
+        dniNumber: String?,
+        dniFrontUri: Uri?,
+        dniBackUri: Uri?,
+        plate: String,
+        brand: String,
+        model: String,
+        year: Int?,
+        color: String?,
+        capacity: Int,
+        licenseUri: Uri,
+        soatUri: Uri,
+        propertyCardUri: Uri,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (uploadBusy) return
+        val cleanPlate = plate.trim().uppercase()
+        val cleanBrand = brand.trim()
+        val cleanModel = model.trim()
+        if (cleanPlate.isBlank() || cleanBrand.isBlank() || cleanModel.isBlank() || capacity !in 1..20) {
+            onResult(false, "Completa placa, marca, modelo y capacidad válidos.")
+            return
+        }
+        val currentDniState = identityStatus?.estado.orEmpty()
+        val dniAlreadyPresent = state.identityVerified || currentDniState in setOf("aprobado", "pendiente", "en_revision")
+        val cleanDni = dniNumber?.filter(Char::isDigit).orEmpty()
+        if (!dniAlreadyPresent) {
+            if (cleanDni.length != 8) {
+                onResult(false, "Ingresa un número de DNI válido de 8 dígitos.")
+                return
+            }
+            if (dniFrontUri == null || dniBackUri == null) {
+                onResult(false, "Adjunta ambas fotos de tu DNI (frente y reverso).")
+                return
+            }
+        }
+        scope.launch {
+            uploadBusy = true
+            try {
+                if (!dniAlreadyPresent) {
+                    val dniInputs = listOf(
+                        "dni_frente" to dniFrontUri!!,
+                        "dni_reverso" to dniBackUri!!
+                    )
+                    val loadedDniDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                    for ((tipo, uri) in dniInputs) {
+                        val payloadResult = withContext(Dispatchers.IO) {
+                            PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
+                        }
+                        val file = payloadResult.getOrElse { err ->
+                            onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
+                            return@launch
+                        }
+                        val mime = file.mimeType.substringBefore(';').trim().lowercase()
+                        if (mime !in PRIVATE_ALLOWED_MIMES) {
+                            onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
+                            return@launch
+                        }
+                        loadedDniDocs.add(Triple(tipo, file, mime))
+                    }
+                    val dniSubmit = repository.submitIdentityVerification(
+                        dniNumber = cleanDni,
+                        docs = loadedDniDocs.map { (tipo, file, mime) ->
+                            IdentityDocumentRequestDto(
+                                tipoDocumento = tipo,
+                                mimeType = mime,
+                                contentLength = file.sizeBytes
+                            )
+                        }
+                    )
+                    val dniApp = when (dniSubmit) {
+                        is ApiResult.Success -> dniSubmit.data
+                        is ApiResult.Failure -> {
+                            onResult(false, dniSubmit.error.message)
+                            return@launch
+                        }
+                    }
+                    if (dniApp.documentos.size < loadedDniDocs.size) {
+                        onResult(false, "El servidor no devolvió todas las URLs de carga de DNI.")
+                        return@launch
+                    }
+                    loadedDniDocs.forEachIndexed { idx, (tipo, file, mime) ->
+                        val presigned = dniApp.documentos[idx]
+                        val putRes = PresignedFileUploader.upload(
+                            url = presigned.url,
+                            bytes = file.bytes,
+                            mimeType = mime,
+                            extraHeaders = presigned.headers
+                        )
+                        if (putRes.isFailure) {
+                            onResult(false, "No se pudo subir $tipo: ${putRes.exceptionOrNull()?.message ?: "error"}")
+                            return@launch
+                        }
+                    }
+                }
+
+                val driverInputs = listOf(
+                    "licencia" to licenseUri,
+                    "soat" to soatUri,
+                    "tarjeta_propiedad" to propertyCardUri
+                )
+                val loadedDriverDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                for ((tipo, uri) in driverInputs) {
+                    val payloadResult = withContext(Dispatchers.IO) {
+                        PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
+                    }
+                    val file = payloadResult.getOrElse { err ->
+                        onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
+                        return@launch
+                    }
+                    val mime = file.mimeType.substringBefore(';').trim().lowercase()
+                    if (mime !in PRIVATE_ALLOWED_MIMES) {
+                        onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
+                        return@launch
+                    }
+                    loadedDriverDocs.add(Triple(tipo, file, mime))
+                }
+                val request = DriverApplyRequestDto(
+                    vehiculo = DriverVehicleRequestDto(
+                        placa = cleanPlate,
+                        marca = cleanBrand,
+                        modelo = cleanModel,
+                        anio = year,
+                        color = color?.trim()?.takeIf { it.isNotEmpty() },
+                        capacidadPasajeros = capacity
+                    ),
+                    documentos = loadedDriverDocs.map { (tipo, file, mime) ->
+                        IdentityDocumentRequestDto(
+                            tipoDocumento = tipo,
+                            mimeType = mime,
+                            contentLength = file.sizeBytes
+                        )
+                    }
+                )
+                val applyResult = repository.applyDriver(request)
+                val application = when (applyResult) {
+                    is ApiResult.Success -> applyResult.data
+                    is ApiResult.Failure -> {
+                        onResult(false, applyResult.error.message)
+                        return@launch
+                    }
+                }
+                if (application.documentos.size < loadedDriverDocs.size) {
+                    onResult(false, "El servidor no devolvió todas las URLs de carga de conductor.")
+                    return@launch
+                }
+                loadedDriverDocs.forEachIndexed { idx, (tipo, file, mime) ->
+                    val presigned = application.documentos[idx]
+                    val putRes = PresignedFileUploader.upload(
+                        url = presigned.url,
+                        bytes = file.bytes,
+                        mimeType = mime,
+                        extraHeaders = presigned.headers
+                    )
+                    if (putRes.isFailure) {
+                        onResult(false, "No se pudo subir $tipo: ${putRes.exceptionOrNull()?.message ?: "error"}")
+                        return@launch
+                    }
+                }
+                refreshIdentityVerification()
+                refreshDriverStatus()
+                fetchAndApplyProfile()
+                onResult(true, "Solicitud de conductor enviada al panel de revisión")
             } finally {
                 uploadBusy = false
             }

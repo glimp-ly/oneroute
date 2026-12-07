@@ -172,7 +172,7 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.Providers.SMTPPort = parseIntEnv("SMTP_PORT", 1025, &errs)
 	cfg.Providers.SMTPUser = strings.TrimSpace(os.Getenv("SMTP_USER"))
 	cfg.Providers.SMTPPassword = os.Getenv("SMTP_PASSWORD")
-	cfg.Providers.SMTPFrom = getEnvDefault("SMTP_FROM", "no-reply@rutacompartida.local")
+	cfg.Providers.SMTPFrom = getEnvDefault("SMTP_FROM", "no-reply@oneroute.local")
 	otpTTLMin := parseIntEnv("OTP_TTL_MINUTES", 10, &errs)
 	cfg.Providers.OTPTTL = time.Duration(otpTTLMin) * time.Minute
 	cfg.Providers.PushProvider = strings.ToLower(getEnvDefault("PUSH_PROVIDER", "mock"))

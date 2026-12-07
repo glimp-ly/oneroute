@@ -157,10 +157,18 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
 
         is Route.TripDetail -> TripDetailScreen(route.tripId, state, nav)
 
-        Route.CreateTrip -> CreateTripScreen(state, nav)
-        Route.MapPointPicker -> MapPointPickerScreen(state, nav)
-        Route.PublishPreview -> PublishPreviewScreen(state, nav)
-        is Route.PublishConfirmation -> PublishConfirmationScreen(route.tripCode, state, nav)
+        Route.CreateTrip -> {
+            if (state.canUseDriverMode) CreateTripScreen(state, nav) else VehicleRegistrationScreen(state, nav)
+        }
+        Route.MapPointPicker -> {
+            if (state.canUseDriverMode) MapPointPickerScreen(state, nav) else VehicleRegistrationScreen(state, nav)
+        }
+        Route.PublishPreview -> {
+            if (state.canUseDriverMode) PublishPreviewScreen(state, nav) else VehicleRegistrationScreen(state, nav)
+        }
+        is Route.PublishConfirmation -> {
+            if (state.canUseDriverMode) PublishConfirmationScreen(route.tripCode, state, nav) else VehicleRegistrationScreen(state, nav)
+        }
 
         is Route.MeetingPoint -> MeetingPointScreen(route.tripId, state, nav)
         is Route.ActiveTrip -> ActiveTripScreen(route.tripId, state, nav)

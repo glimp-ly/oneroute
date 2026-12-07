@@ -38,5 +38,10 @@ func RegisterRoutes(r chi.Router, h *Handler, authMw *auth.Middleware) {
 		api.Post("/support/tickets", h.CreateTicket)
 		api.Get("/support/tickets/{id}/messages", h.GetTicketMessages)
 		api.Post("/support/tickets/{id}/messages", h.AddTicketMessage)
+
+		// Reviewer Dashboard - Reports Queue
+		api.With(authMw.RequireRoles("admin", "moderador", "soporte")).Get("/admin/reports", h.AdminListReports)
+		api.With(authMw.RequireRoles("admin", "moderador", "soporte")).Post("/admin/reports/{id}/review", h.AdminReviewReport)
+		api.With(authMw.RequireRoles("admin")).Patch("/admin/reports/{id}/assign", h.AdminAssignReport)
 	})
 }

@@ -73,7 +73,7 @@ fun LoginScreen(state: AppState, nav: AppNavigator) {
     val authController = LocalAuthController.current
     var account by rememberSaveable {
         mutableStateOf(
-            if (BuildConfig.DEBUG) "pasajero1@rutacompartida.pe" else ""
+            if (BuildConfig.DEBUG) "pasajero1@oneroute.pe" else ""
         )
     }
     var password by rememberSaveable {

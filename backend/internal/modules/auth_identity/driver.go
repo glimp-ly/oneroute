@@ -55,8 +55,12 @@ func (s *Service) reviewDriver(ctx context.Context, p driverDecision) (any, erro
 		return nil, httpx.BadRequest("Solicitud invalida.")
 	}
 	actor, _ := auth.UserIDFromContext(ctx)
+	isAdmin, err := s.repo.userHasRole(ctx, s.repo.pool, actor, "admin")
+	if err != nil {
+		return nil, err
+	}
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		user, err := setDriverDecision(ctx, tx, id, actor, p)
+		user, err := setDriverDecision(ctx, tx, id, actor, isAdmin, p)
 		if err != nil {
 			return err
 		}
@@ -71,7 +75,11 @@ func (s *Service) reviewDriver(ctx context.Context, p driverDecision) (any, erro
 		}
 		return nil
 	})
-	return nil, err
+	if err != nil {
+		return nil, err
+	}
+	_, _, _, _ = s.dispatchQueuedWork(ctx)
+	return nil, nil
 }
 
 func (s *Service) driverStatus(ctx context.Context) (any, error) {

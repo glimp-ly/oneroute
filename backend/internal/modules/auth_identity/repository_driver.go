@@ -12,11 +12,16 @@ import (
 )
 
 func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p driverRequest, files []*storage.PresignedUploadResult, id *uuid.UUID) error {
-	var verified bool
-	if err := tx.QueryRow(ctx, "SELECT identidad_verificada FROM usuario WHERE id=$1 FOR UPDATE", user).Scan(&verified); err != nil {
+	var hasDNI bool
+	if err := tx.QueryRow(ctx, `
+		SELECT u.identidad_verificada OR EXISTS(
+			SELECT 1 FROM verificacion_identidad vi
+			WHERE vi.usuario_id=u.id AND vi.estado IN ('pendiente','en_revision','aprobado')
+		)
+		FROM usuario u WHERE u.id=$1 FOR UPDATE`, user).Scan(&hasDNI); err != nil {
 		return err
 	}
-	if !verified {
+	if !hasDNI {
 		return httpx.IdentityNotVerified("")
 	}
 	var profile, car uuid.UUID
@@ -47,10 +52,14 @@ func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p d
 	if err != nil {
 		return err
 	}
+	reviewerID, err := pickAvailableReviewerTx(ctx, tx, []string{"moderador", "admin"}, []uuid.UUID{user})
+	if err != nil {
+		return err
+	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO solicitud_conductor(usuario_id,perfil_conductor_id,vehiculo_id)
-		VALUES($1,$2,$3)
-		RETURNING id`, user, profile, car).Scan(id)
+		INSERT INTO solicitud_conductor(usuario_id,perfil_conductor_id,vehiculo_id,asignado_a,asignado_at)
+		VALUES($1,$2,$3,$4,CASE WHEN $4::uuid IS NOT NULL THEN now() ELSE NULL END)
+		RETURNING id`, user, profile, car, reviewerID).Scan(id)
 	if err != nil {
 		return err
 	}
@@ -65,17 +74,32 @@ func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p d
 	return nil
 }
 
-func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, p driverDecision) (uuid.UUID, error) {
+func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, isAdmin bool, p driverDecision) (uuid.UUID, error) {
 	var user, profile, car uuid.UUID
+	var asignadoA *uuid.UUID
+	var currentEstado string
 	err := tx.QueryRow(ctx, `
-		UPDATE solicitud_conductor
-		SET estado=$2,observaciones=$3,revisado_por=$4,revisado_at=now()
-		WHERE id=$1 AND estado IN ('pendiente','en_revision')
-		RETURNING usuario_id,perfil_conductor_id,vehiculo_id`, id, p.Estado, p.Observaciones, actor).Scan(&user, &profile, &car)
+		SELECT usuario_id,perfil_conductor_id,vehiculo_id,asignado_a,estado
+		FROM solicitud_conductor
+		WHERE id=$1
+		FOR UPDATE`, id).Scan(&user, &profile, &car, &asignadoA, &currentEstado)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, httpx.Conflict("CONFLICT", "Solicitud inexistente o revisada.")
 	}
 	if err != nil {
+		return uuid.Nil, err
+	}
+	if currentEstado != "pendiente" && currentEstado != "en_revision" {
+		return uuid.Nil, httpx.Conflict("CONFLICT", "Solicitud inexistente o revisada.")
+	}
+	if !isAdmin && (asignadoA == nil || *asignadoA != actor) {
+		return uuid.Nil, httpx.Forbidden("Esta solicitud esta asignada a otro revisor.")
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE solicitud_conductor
+		SET estado=$2,observaciones=$3,revisado_por=$4,revisado_at=now(),
+		    asignado_a=COALESCE(asignado_a,$4),asignado_at=COALESCE(asignado_at,now())
+		WHERE id=$1`, id, p.Estado, p.Observaciones, actor); err != nil {
 		return uuid.Nil, err
 	}
 	if _, err = tx.Exec(ctx, `
@@ -92,6 +116,33 @@ func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, p dr
 		SET estado=$2,revisado_at=now(),revisado_por=$3
 		WHERE solicitud_conductor_id=$1`, id, p.Estado, actor); err != nil {
 		return uuid.Nil, err
+	}
+	if p.Estado == "aprobado" {
+		var approvedDNI uuid.UUID
+		err = tx.QueryRow(ctx, `
+			WITH target AS (
+				SELECT vi.id
+				FROM verificacion_identidad vi
+				WHERE vi.usuario_id=$1 AND vi.estado IN ('pendiente','en_revision')
+				ORDER BY vi.created_at DESC, vi.id DESC
+				LIMIT 1
+			)
+			UPDATE verificacion_identidad v
+			SET estado='aprobado',verificado_at=now(),revisado_por=$2,updated_at=now()
+			FROM target
+			WHERE v.id=target.id
+			RETURNING v.id`, user, actor).Scan(&approvedDNI)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, err
+		}
+		if err == nil {
+			if _, err = tx.Exec(ctx, updatePrivateDocsDecisionSQL, approvedDNI, user, "vigente"); err != nil {
+				return uuid.Nil, err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE usuario SET identidad_verificada=true WHERE id=$1`, user); err != nil {
+				return uuid.Nil, err
+			}
+		}
 	}
 	return user, nil
 }
@@ -116,11 +167,15 @@ const driverStatusDocsSQL = `
 func (r *Repository) driverStatus(ctx context.Context, user uuid.UUID) (*driverStatusResult, error) {
 	var status driverStatusResult
 	err := r.pool.QueryRow(ctx, `
-		SELECT p.id,p.estado,COALESCE((SELECT jsonb_agg(to_jsonb(v)
+		SELECT p.id,p.estado,
+		(SELECT s.observaciones FROM solicitud_conductor s
+		 WHERE s.perfil_conductor_id=p.id
+		 ORDER BY s.presentado_at DESC, s.id DESC LIMIT 1),
+		COALESCE((SELECT jsonb_agg(to_jsonb(v)
 		ORDER BY v.id) FROM
 		(SELECT id,placa,marca,modelo,anio,color,capacidad_pasajeros,estado FROM vehiculo
 		WHERE perfil_conductor_id=p.id) v),'[]'::jsonb) FROM perfil_conductor p
-		WHERE p.usuario_id=$1`, user).Scan(&status.ID, &status.Estado, &status.Vehiculos)
+		WHERE p.usuario_id=$1`, user).Scan(&status.ID, &status.Estado, &status.Observaciones, &status.Vehiculos)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

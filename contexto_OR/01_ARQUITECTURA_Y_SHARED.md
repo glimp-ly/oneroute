@@ -33,7 +33,7 @@ oneroute/
     │       ├── active_trip_gps/
     │       ├── payments_wallets/
     │       └── messaging_safety_support/
-    ├── db_rutaCompartida.sql
+    ├── db_oneroute.sql
     ├── seed_bd.sql
     ├── seed_dev.sql
     ├── migrations/                  # Migraciones SQL versionadas con goose
@@ -55,7 +55,7 @@ Cada módulo sigue internamente el mismo patrón de 4 capas:
 >
 > Las consultas `SELECT` de solo lectura sobre tablas de catálogos (`moneda`, `pais`, `configuracion`, `metodo_pago`, etc.) o vistas (`vw_*`) están permitidas para evitar sobrecarga de llamadas.
 
-### Asignación de las 73 tablas de `db_rutaCompartida.sql`
+### Asignación de las 73 tablas de `db_oneroute.sql`
 
 | Módulo propietario (único con escritura) | Tablas asignadas | Total |
 |---|---|---|

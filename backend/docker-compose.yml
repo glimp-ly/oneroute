@@ -7,18 +7,18 @@
 services:
   mailpit:
     image: axllent/mailpit:latest
-    container_name: rutacompartida_mailpit
+    container_name: oneroute_mailpit
     restart: unless-stopped
     ports:
       - "${SMTP_PORT:-1025}:1025"
       - "8025:8025"
     networks:
-      - rutacompartida_net
+      - oneroute_net
 
   # Motor de ruteo OSRM local (opcional para el MVP; activar con --profile osrm-local)
   osrm:
     image: ghcr.io/project-osrm/osrm-backend:latest
-    container_name: rutacompartida_osrm
+    container_name: oneroute_osrm
     profiles:
       - osrm-local
     restart: unless-stopped
@@ -28,8 +28,8 @@ services:
       - ./osrm-data:/data:ro
     command: osrm-routed --algorithm mld /data/peru-latest.osrm
     networks:
-      - rutacompartida_net
+      - oneroute_net
 
 networks:
-  rutacompartida_net:
+  oneroute_net:
     driver: bridge

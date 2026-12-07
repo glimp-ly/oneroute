@@ -1,4 +1,4 @@
-# RutaCompartida / OneRoute — Contexto Técnico Maestro
+# One Route — Contexto Técnico Maestro
 
 Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo `oneroute/` para el equipo de **6 integrantes** y para cualquier agente de IA que participe en el desarrollo del backend en **Go** (`backend/`), la base de datos centralizada en **Neon Serverless PostgreSQL 18 + PostGIS** (`backend/*.sql` y migraciones `goose`) y la aplicación móvil en **Kotlin (`android/`)**.
 
@@ -26,7 +26,7 @@ Este directorio (`contexto_OR/`) es la **fuente única de verdad** del monorepo 
 |---|---|---|
 | **App Móvil** | **Kotlin + Jetpack Compose (Material 3)** | Subproyecto en `android/` (`minSdk 29`, `compileSdk 37`, AGP `9.4.1`, Kotlin `2.2.10`). |
 | **Backend API & Realtime** | **Go 1.23+** (monolito modular) | Subproyecto en `backend/`: router `chi/v5`, driver `pgx/v5` (`pgxpool`), `golang-jwt/jwt/v5`, `gorilla/websocket`, `aws-sdk-go-v2/service/s3`, `goose`. |
-| **Base de Datos** | **Neon Serverless PostgreSQL 18 + PostGIS + pgcrypto** | BD centralizada para todo el equipo en rama `dev` (esquema inicial en `../backend/db_rutaCompartida.sql`: **73 tablas**, 17 índices `GIST`, 23 triggers, 16 funciones, 4 vistas + `../backend/seed_bd.sql` + `../backend/seed_dev.sql`). Migraciones futuras con `goose`. |
+| **Base de Datos** | **Neon Serverless PostgreSQL 18 + PostGIS + pgcrypto** | BD centralizada para todo el equipo en rama `dev` (esquema inicial en `../backend/db_oneroute.sql`: **73 tablas**, 17 índices `GIST`, 23 triggers, 16 funciones, 4 vistas + `../backend/seed_bd.sql` + `../backend/seed_dev.sql`). Migraciones futuras con `goose`. |
 | **Ruteo y Polilíneas** | **OSRM** + PostGIS | OSRM público (`router.project-osrm.org`) para MVP sin fricción, con soporte plug-and-play para OSRM local en Docker (`--profile osrm-local`) y mock offline. |
 | **Almacenamiento** | **Neon Object Storage (S3-compatible)** | Bucket público (`public-media`) y privado con URLs firmadas (`private-docs`), ambos centralizados por rama en Neon. |
 | **Correos / OTP Dev** | **Mailpit opcional + Logs Go** | En `APP_ENV=development` imprime los OTPs en consola (`slog`) y opcionalmente los envía a Mailpit (`docker compose up -d`, UI en `http://localhost:8025`). |

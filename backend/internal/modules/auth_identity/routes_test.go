@@ -32,8 +32,11 @@ func TestProtectedRoutesRequireSession(t *testing.T) {
 	r := testRouter()
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/auth/logout"}, {"GET", "/me"}, {"PATCH", "/me"}, {"POST", "/me/device"},
-		{"POST", "/identity/verification"}, {"GET", "/identity/verification"}, {"POST", "/admin/identity/123/review"},
-		{"POST", "/driver/apply"}, {"GET", "/driver/status"}, {"POST", "/admin/driver/123/review"},
+		{"POST", "/identity/verification"}, {"GET", "/identity/verification"},
+		{"GET", "/admin/summary"}, {"GET", "/admin/availability"}, {"PATCH", "/admin/availability"},
+		{"GET", "/admin/reviewers"}, {"POST", "/admin/reviewers"},
+		{"GET", "/admin/identity/requests"}, {"POST", "/admin/identity/123/review"}, {"PATCH", "/admin/identity/123/assign"},
+		{"POST", "/driver/apply"}, {"GET", "/driver/status"}, {"GET", "/admin/driver/requests"}, {"POST", "/admin/driver/123/review"}, {"PATCH", "/admin/driver/123/assign"},
 		{"GET", "/me/emergency-contacts"}, {"POST", "/me/emergency-contacts"}, {"PATCH", "/me/emergency-contacts"}, {"DELETE", "/me/emergency-contacts"},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {

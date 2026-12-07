@@ -34,17 +34,42 @@ func (s *Service) uploads(ctx context.Context, docs []document) ([]*storage.Pres
 	return results, nil
 }
 
+func isValidPeruvianDNI(raw string) (string, bool) {
+	clean := strings.TrimSpace(raw)
+	if len(clean) != 8 {
+		return "", false
+	}
+	for i := 0; i < len(clean); i++ {
+		if clean[i] < '0' || clean[i] > '9' {
+			return "", false
+		}
+	}
+	return clean, true
+}
+
 func (s *Service) submitDNI(ctx context.Context, p identityRequest) (any, error) {
 	if p.Tipo != "" && p.Tipo != "DNI" {
 		return nil, httpx.BadRequest("Tipo de documento invalido.")
 	}
-	if s.identity == nil {
-		return nil, unavailable()
+	cleanDNI, ok := isValidPeruvianDNI(p.Numero)
+	if !ok {
+		return nil, httpx.BadRequest("Ingresa un numero de DNI valido de 8 digitos.")
 	}
+	p.Numero = cleanDNI
 	user, _ := auth.UserIDFromContext(ctx)
-	result, err := s.identity.Verify(ctx, providers.IdentityVerificationRequest{UserID: user, DocumentType: "DNI", DocumentNumber: p.Numero, CountryCode: "PE"})
-	if err != nil {
-		return nil, err
+	var result *providers.IdentityVerificationResult
+	if s.identity != nil {
+		var err error
+		result, err = s.identity.Verify(ctx, providers.IdentityVerificationRequest{UserID: user, DocumentType: "DNI", DocumentNumber: cleanDNI, CountryCode: "PE"})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		result = &providers.IdentityVerificationResult{
+			Provider:  "manual_review",
+			Reference: "MANUAL-" + uuid.NewString(),
+			Status:    "en_revision",
+		}
 	}
 	files, err := s.uploads(ctx, p.Documentos)
 	if err != nil {
@@ -73,10 +98,18 @@ func (s *Service) reviewDNI(ctx context.Context, p decision) (any, error) {
 		return nil, httpx.BadRequest("Identificador invalido.")
 	}
 	actor, _ := auth.UserIDFromContext(ctx)
+	isAdmin, err := s.repo.userHasRole(ctx, s.repo.pool, actor, "admin")
+	if err != nil {
+		return nil, err
+	}
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		return setVerificationDecision(ctx, tx, id, actor, p)
+		return setVerificationDecision(ctx, tx, id, actor, isAdmin, p)
 	})
-	return nil, err
+	if err != nil {
+		return nil, err
+	}
+	_, _, _, _ = s.dispatchQueuedWork(ctx)
+	return nil, nil
 }
 
 func downloadFilenameForDoc(id uuid.UUID, objectKey string) string {

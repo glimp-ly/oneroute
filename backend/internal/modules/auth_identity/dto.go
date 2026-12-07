@@ -140,10 +140,11 @@ type Device struct {
 }
 
 type driverStatusResult struct {
-	ID         uuid.UUID       `json:"id"`
-	Estado     string          `json:"estado"`
-	Vehiculos  json.RawMessage `json:"vehiculos"`
-	Documentos []docStatus     `json:"documentos"`
+	ID            uuid.UUID       `json:"id"`
+	Estado        string          `json:"estado"`
+	Observaciones *string         `json:"observaciones,omitempty"`
+	Vehiculos     json.RawMessage `json:"vehiculos"`
+	Documentos    []docStatus     `json:"documentos"`
 }
 
 type dniStatusResult struct {

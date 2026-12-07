@@ -1,8 +1,8 @@
 -- ============================================================
--- RUTACOMPARTIDA
+-- ONE ROUTE
 -- Datos iniciales (seed) de catálogos y configuración
 -- Motor: PostgreSQL 16+
--- Prerrequisito: ejecutar primero db_rutaCompartida.sql
+-- Prerrequisito: ejecutar primero db_oneroute.sql
 -- ============================================================
 
 BEGIN;
@@ -95,5 +95,5 @@ ON CONFLICT (clave) DO NOTHING;
 COMMIT;
 
 -- ============================================================
--- FIN DEL SEED RUTACOMPARTIDA
+-- FIN DEL SEED ONE ROUTE
 -- ============================================================

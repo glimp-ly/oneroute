@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>One Route - Panel de Revision</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="login-view" class="auth-shell">
+    <div class="auth-panel">
+      <div class="auth-header">
+        <span class="brand-mark" aria-hidden="true">OR</span>
+        <div>
+          <h1>One Route Revision</h1>
+          <p>Panel operativo de conductores, identidad y reclamos</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="auth-form" autocomplete="on">
+        <label class="field">
+          <span>URL base de API</span>
+          <input id="api-base-input" type="url" placeholder="https://api.byglip.dev (o vacio para mismo origen)">
+          <small>Deja vacio si accedes mediante el proxy Docker / Tunel en este mismo dominio.</small>
+        </label>
+
+        <label class="field">
+          <span>Correo del revisor (admin, moderador o soporte)</span>
+          <input id="login-email" type="email" required placeholder="admin@oneroute.pe">
+        </label>
+
+        <label class="field">
+          <span>Contrasena</span>
+          <input id="login-password" type="password" required placeholder="Ingresa tu contrasena">
+        </label>
+
+        <div id="login-error" class="alert-error" hidden></div>
+
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">
+          Ingresar al panel
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark brand-mark-sm" aria-hidden="true">OR</span>
+        <div>
+          <span class="topbar-title">One Route - Panel de Revision</span>
+          <span class="topbar-subtitle" id="api-target-label">Conectado</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="availability-wrap">
+          <span id="availability-chip" class="availability-pill disponible">Disponible | 0/10</span>
+          <button id="availability-toggle-btn" type="button" class="btn btn-secondary">Pausar cola</button>
+        </div>
+        <span id="reviewer-badge" class="reviewer-chip">Revisor</span>
+        <button id="refresh-btn" type="button" class="btn btn-secondary">Actualizar</button>
+        <button id="logout-btn" type="button" class="btn btn-ghost">Cerrar sesion</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="kpi-grid" aria-label="Resumen de solicitudes">
+        <article class="kpi-card">
+          <span class="kpi-label">Mis conductores</span>
+          <strong class="kpi-value" id="kpi-driver-mine">-</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Mis DNI</span>
+          <strong class="kpi-value" id="kpi-dni-mine">-</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Mis reclamos</span>
+          <strong class="kpi-value" id="kpi-reports-mine">-</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Cola sin asignar</span>
+          <strong class="kpi-value" id="kpi-unassigned-total">-</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Conductores aprobados</span>
+          <strong class="kpi-value" id="kpi-driver-approved">-</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Reclamos resueltos</span>
+          <strong class="kpi-value" id="kpi-reports-resolved">-</strong>
+        </article>
+      </section>
+
+      <section class="toolbar">
+        <div class="tab-group" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="driver" role="tab" aria-selected="true">
+            Solicitudes de conductor
+          </button>
+          <button type="button" class="tab-btn" data-tab="identity" role="tab" aria-selected="false">
+            Verificaciones DNI
+          </button>
+          <button type="button" class="tab-btn" data-tab="reports" role="tab" aria-selected="false">
+            Reclamos y reportes
+          </button>
+          <button type="button" class="tab-btn" data-tab="team" role="tab" aria-selected="false" hidden>
+            Equipo revisor
+          </button>
+        </div>
+
+        <div id="scope-group" class="filter-group">
+          <button type="button" class="scope-btn active" data-scope="mine">Mis asignaciones</button>
+          <button type="button" class="scope-btn" data-scope="unassigned" hidden>En cola</button>
+          <button type="button" class="scope-btn" data-scope="all" hidden>Todas</button>
+        </div>
+
+        <div id="status-filter-group" class="filter-group">
+          <button type="button" class="filter-btn active" data-status="pendiente">Pendientes</button>
+          <button type="button" class="filter-btn" data-status="aprobado">Aprobados / Resueltos</button>
+          <button type="button" class="filter-btn" data-status="rechazado">Rechazados / Archivados</button>
+          <button type="button" class="filter-btn" data-status="todos">Todos</button>
+        </div>
+
+        <div class="search-box">
+          <input id="search-input" type="search" placeholder="Buscar por nombre, correo, placa, DNI o categoria...">
+        </div>
+      </section>
+
+      <div id="global-feedback" class="feedback-bar" hidden></div>
+
+      <section id="split-pane" class="split-pane">
+        <div class="queue-pane">
+          <div class="pane-header">
+            <h2 id="queue-title">Cola de solicitudes</h2>
+            <span id="queue-count" class="count-pill">0</span>
+          </div>
+          <div class="table-wrap">
+            <table class="queue-table">
+              <thead>
+                <tr>
+                  <th>Solicitante / Partes</th>
+                  <th id="col-secondary-header">Detalle</th>
+                  <th>Estado</th>
+                  <th>Asignado / Fecha</th>
+                </tr>
+              </thead>
+              <tbody id="queue-tbody"></tbody>
+            </table>
+          </div>
+          <div id="queue-empty" class="empty-state" hidden>
+            No hay elementos en este filtro.
+          </div>
+        </div>
+
+        <aside class="inspector-pane" id="inspector-pane">
+          <div id="inspector-empty" class="empty-state">
+            Selecciona una solicitud o reclamo de la lista para revisar evidencias y emitir dictamen.
+          </div>
+          <div id="inspector-content" hidden></div>
+        </aside>
+      </section>
+
+      <section id="team-pane" class="team-pane" hidden>
+        <div class="queue-pane">
+          <div class="pane-header">
+            <h2>Empleados revisores registrados</h2>
+            <span id="team-count" class="count-pill">0</span>
+          </div>
+          <div class="table-wrap">
+            <table class="queue-table">
+              <thead>
+                <tr>
+                  <th>Revisor</th>
+                  <th>Roles</th>
+                  <th>Disponibilidad</th>
+                  <th>Carga activa</th>
+                </tr>
+              </thead>
+              <tbody id="team-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="inspector-pane">
+          <h3 class="team-form-title">Registrar empleado con acceso al panel</h3>
+          <p class="muted-text">
+            Al registrar un revisor como disponible, recibe automaticamente casos en cola segun su carga.
+          </p>
+          <form id="create-reviewer-form" class="auth-form">
+            <div class="detail-grid">
+              <label class="field">
+                <span>Nombres</span>
+                <input id="rev-nombres" type="text" required placeholder="Ej. Carla">
+              </label>
+              <label class="field">
+                <span>Apellidos</span>
+                <input id="rev-apellidos" type="text" required placeholder="Ej. Mendoza Perez">
+              </label>
+            </div>
+            <div class="detail-grid">
+              <label class="field">
+                <span>Correo corporativo</span>
+                <input id="rev-correo" type="email" required placeholder="revisor@oneroute.pe">
+              </label>
+              <label class="field">
+                <span>Telefono (opcional)</span>
+                <input id="rev-telefono" type="text" placeholder="+51900000009">
+              </label>
+            </div>
+            <div class="detail-grid">
+              <label class="field">
+                <span>Contrasena inicial (min. 8 caracteres)</span>
+                <input id="rev-password" type="password" required minlength="8" placeholder="Contrasena segura">
+              </label>
+              <label class="field">
+                <span>Capacidad maxima simultanea</span>
+                <input id="rev-max" type="number" min="1" max="100" value="10" required>
+              </label>
+            </div>
+            <div class="field">
+              <span>Permisos en el panel</span>
+              <div class="role-checks">
+                <label class="check-row"><input type="checkbox" name="rev-role" value="moderador" checked> Moderador (conductores, DNI y reclamos)</label>
+                <label class="check-row"><input type="checkbox" name="rev-role" value="soporte" checked> Soporte (reclamos y atencion)</label>
+                <label class="check-row"><input type="checkbox" name="rev-role" value="admin"> Admin (control total, reasignacion y equipo)</label>
+              </div>
+            </div>
+            <button id="create-reviewer-btn" type="submit" class="btn btn-primary">Crear revisor y habilitar cola</button>
+          </form>
+        </aside>
+      </section>
+    </main>
+  </div>
+
+  <div id="doc-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-doc-title">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-doc-title">Documento</h3>
+          <span id="modal-doc-meta" class="muted-text"></span>
+        </div>
+        <div class="modal-actions">
+          <a id="modal-doc-external" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
+            Abrir en pestana nueva
+          </a>
+          <button id="modal-close-btn" type="button" class="btn btn-ghost">Cerrar</button>
+        </div>
+      </div>
+      <div id="modal-doc-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -114,6 +114,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 			}
 			var identityPort contracts.IdentityPort
 			var authRepo *authidentity.Repository
+			var authSvc *authidentity.Service
 			if deps.AuthMiddleware != nil {
 				authRepo = authidentity.NewRepository(deps.Pool)
 				identityPort = authRepo
@@ -132,7 +133,8 @@ func NewRouter(deps AppDependencies) http.Handler {
 				if deps.Config != nil {
 					moduleDeps.OTPTTL = deps.Config.Providers.OTPTTL
 				}
-				authidentity.NewHandler(authidentity.NewService(authRepo, deps.AuthManager, moduleDeps)).RegisterRoutes(rest, deps.AuthMiddleware)
+				authSvc = authidentity.NewService(authRepo, deps.AuthManager, moduleDeps)
+				authidentity.NewHandler(authSvc).RegisterRoutes(rest, deps.AuthMiddleware)
 			}
 
 			var notificationPort contracts.NotificationPort
@@ -141,6 +143,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 				msgSvc := messagingsafetysupport.NewService(msgRepo, authRepo, deps.Hub, deps.PushProvider, logger)
 				if store, ok := deps.Storage.(storage.PresignedStorage); ok {
 					msgSvc.SetStorage(store)
+				}
+				msgSvc.SetReviewerQueue(authRepo)
+				if authSvc != nil {
+					authSvc.SetReportDispatcher(msgSvc)
 				}
 				chatHandler = msgSvc.HandleWSMessage
 				notificationPort = msgSvc

@@ -1,6 +1,6 @@
-# RutaCompartida / OneRoute (Monorepo)
+# One Route (Monorepo)
 
-Repositorio unificado del proyecto **RutaCompartida (OneRoute)**: aplicacion movil de transporte compartido por tramos (**Kotlin + Jetpack Compose M3**), base de datos centralizada (**Neon Serverless PostgreSQL 18 + PostGIS**), almacenamiento de objetos (**Neon Object Storage S3**) y backend modular (**Go**).
+Repositorio oficial unificado de **One Route**: aplicacion movil de transporte compartido por tramos (**Kotlin + Jetpack Compose M3**), backend modular (**Go 1.23+**), base de datos centralizada (**Neon Serverless PostgreSQL 18 + PostGIS**), almacenamiento de objetos (**Cloudflare R2 / S3**) y panel web de revision operativa (`dashboard/`).
 
 ---
 
@@ -8,21 +8,30 @@ Repositorio unificado del proyecto **RutaCompartida (OneRoute)**: aplicacion mov
 
 ```text
 oneroute/
-├── AGENTS.md         # Reglas globales para agentes de IA y flujo del equipo
-├── CLAUDE.md         # Puntero de compatibilidad hacia AGENTS.md y .agents/skills/
-├── .sops.yaml        # Reglas SOPS + age para secretos compartidos de dev (solo dev)
-├── .agents/skills/   # Workflows reutilizables bajo demanda para agentes
-├── android/          # App movil Kotlin + Jetpack Compose (abrir esta subcarpeta en Android Studio)
-│   └── AGENTS.md     # Reglas especificas para pantallas, recursos y builds Android
-├── backend/          # Esquema SQL, seeds, utilidades Docker opcionales y backend modular Go
-│   ├── AGENTS.md     # Reglas especificas para modulos Go, shared/, Neon y PostGIS
-│   ├── db_rutaCompartida.sql
-│   ├── seed_bd.sql
-│   ├── seed_dev.sql
-│   ├── docker-compose.yml
-│   ├── .env.example
-│   └── RutaCompartida_Documentacion_Avance.docx
-├── contexto_OR/      # Documentacion tecnica para el equipo de 6 integrantes y agentes de codigo
+├── AGENTS.md                 # Reglas globales para agentes de IA y flujo del equipo
+├── CLAUDE.md                 # Puntero de compatibilidad hacia AGENTS.md y .agents/skills/
+├── .sops.yaml                # Reglas SOPS + age para secretos compartidos de dev (solo dev)
+├── .agents/skills/           # Workflows reutilizables bajo demanda para agentes
+├── android/                  # App movil Kotlin + Jetpack Compose (abrir esta subcarpeta en Android Studio)
+│   └── AGENTS.md             # Reglas especificas para pantallas, recursos y builds Android
+├── backend/                  # Esquema SQL, migraciones goose, seeds, deploy y backend modular Go
+│   ├── AGENTS.md             # Reglas especificas para modulos Go, shared/, Neon y PostGIS
+│   ├── db_oneroute.sql       # Esquema base de datos PostgreSQL 18 + PostGIS
+│   ├── seed_bd.sql           # Catalogos iniciales obligatorios (PEN, PE, roles, categorias)
+│   ├── seed_dev.sql          # Usuarios, revisores, vehiculos y viajes de prueba en dev
+│   ├── migrations/           # Migraciones SQL versionadas con goose
+│   ├── deploy/compose.yaml   # Stack Docker Compose para EC2 (API Go + Dashboard Nginx)
+│   ├── docker-compose.yml    # Utilidades locales opcionales (Mailpit, OSRM local)
+│   ├── .env.example          # Plantilla de variables de entorno
+│   └── OneRoute_Documentacion_Avance.docx
+├── dashboard/                # Panel web por usuario para revision de conductores, DNI y reclamos
+│   ├── index.html
+│   ├── styles.css
+│   ├── app.js
+│   ├── Dockerfile
+│   ├── nginx.conf
+│   └── README.md
+├── contexto_OR/              # Documentacion tecnica para el equipo de 6 integrantes y agentes
 └── README.md
 ```
 
@@ -30,59 +39,87 @@ oneroute/
 
 ## Inicio rapido
 
-### 1. Base de datos y almacenamiento centralizados en Neon (`dev`) + Backend Go
-Ya no se utiliza PostgreSQL ni MinIO local en Docker: todos los integrantes trabajan contra la rama **`dev`** centralizada de **Neon PostgreSQL 18 + PostGIS** y los buckets S3 de Neon (`public-media` y `private-docs`), con secretos compartidos mediante **SOPS + `age`** (`backend/.env.dev.enc`).
+### 1. Base de datos centralizada en Neon (`dev`) + Cloudflare R2 + Backend Go (`backend/`)
+Todos los integrantes trabajan contra la rama **`dev`** centralizada de **Neon Serverless PostgreSQL 18 + PostGIS** (`oneroute_db`) y almacenamiento compatible con S3 (`public-media` y `private-docs`), con secretos compartidos mediante **SOPS + `age`** (`backend/.env.dev.enc`).
 
 #### Comandos diarios del proyecto (`backend/Makefile`)
-Todos estos comandos están versionados a nivel de proyecto en [backend/Makefile](./backend/Makefile) para todo el equipo. Se ejecutan desde `backend/` (`make <comando>`) o desde la raíz del monorepo (`make -C backend <comando>`):
+Se ejecutan desde `backend/` (`make <comando>`) o desde la raiz (`make -C backend <comando>`):
 
-| Comando | Propósito |
+| Comando | Proposito |
 |---|---|
 | `make run-dev` | Levanta el API Go en `:8080` inyectando `backend/.env.dev.enc` en memoria RAM (sin `.env` en disco). |
 | `make build` | Compila todos los paquetes Go (`go build ./...`). |
 | `make test` | Ejecuta pruebas unitarias con detector de carreras (`go test -v -race ./...`). |
 | `make test-neon` | Valida conectividad a Neon `dev` (`SELECT 1` + buckets `public-media` y `private-docs`). |
-| `make test-integration` | Ejecuta la suite completa de integración contra Neon `dev`. |
-| `make sops-edit` | Edita variables en `backend/.env.dev.enc` re-cifrando automáticamente al guardar. |
+| `make test-integration` | Ejecuta la suite completa de integracion contra Neon `dev`. |
+| `make sops-edit` | Edita variables en `backend/.env.dev.enc` re-cifrando automaticamente al guardar. |
 | `make sops-updatekeys` | Re-cifra `backend/.env.dev.enc` cuando se agregan o retiran llaves `age1...` en `.sops.yaml`. |
 | `make tidy` | Sincroniza `go.mod` y `go.sum`. |
 
-*(Si aún no configuras tu llave `age`, sigue primero la sección 7 de [contexto_OR/02_DOCKER_BD_Y_ENTORNO.md](./contexto_OR/02_DOCKER_BD_Y_ENTORNO.md). En Windows sin GNU `make`, puedes usar Git Bash / WSL o ejecutar `sops exec-env --input-type dotenv .env.dev.enc "go run ./cmd/api"` directamente desde `backend/`.)*
+*(Si aun no configuras tu llave `age`, consulta la seccion 7 de [contexto_OR/02_DOCKER_BD_Y_ENTORNO.md](./contexto_OR/02_DOCKER_BD_Y_ENTORNO.md).)*
 
-**Docker auxiliar opcional** (solo si necesitas capturar OTPs por correo en UI web o levantar OSRM local):
+**Docker auxiliar opcional** (Mailpit para OTPs dev en `http://localhost:8025` o OSRM local):
 ```bash
 cd backend
-docker compose up -d                      # Mailpit SMTP (:1025) + Web UI (http://localhost:8025)
-docker compose --profile osrm-local up -d # OSRM local opcional (:5000)
+docker compose up -d
+docker compose --profile osrm-local up -d
 ```
 
 ### 2. Aplicacion movil Android (`android/`)
-**Importante:** en Android Studio abrir la subcarpeta `oneroute/android/` (no la raiz del monorepo) para que Gradle reconozca el proyecto.
+En Android Studio abre la subcarpeta `oneroute/android/` (no la raiz del monorepo). Todo usuario inicia como **pasajero**; para habilitar el modo conductor debe completar la verificacion de DNI (numero y fotos anverso/reverso) y el registro vehicular (placa, licencia, SOAT y tarjeta de propiedad) sujetos a revision en el panel.
 
 Desde terminal:
 ```bash
 cd android
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleDebug --no-daemon
+```
+
+### 3. Panel web de revision operativa (`dashboard/`)
+El directorio [dashboard/](./dashboard/README.md) implementa el panel para revisores (`admin`, `moderador` y `soporte`):
+- Asignacion automatica por disponibilidad y capacidad (`empleado_revisor`) con colas FIFO para postulaciones de conductor, verificaciones DNI y reclamos (`reporte` / `investigacion`).
+- Vista aislada por usuario (`scope=mine`) para `moderador` y `soporte`, con pausa/reactivacion de disponibilidad en tiempo real.
+- Control administrativo (`admin`) para reasignar casos, inspeccionar la cola global y registrar nuevos empleados revisores.
+
+Ejecucion local sin Docker:
+```bash
+python3 -m http.server 8085 -d dashboard
+```
+
+### 4. Despliegue en EC2 (Rocky Linux) + Docker Compose + Cloudflare Tunnel
+El archivo [backend/deploy/compose.yaml](./backend/deploy/compose.yaml) levanta el servicio `api` (`127.0.0.1:8090:8080`) y `dashboard` (`127.0.0.1:8091:80`, con proxy interno de `/api/` hacia `api:8080`):
+
+- Subdominio API (`api.byglip.dev`) -> `HTTP 127.0.0.1:8090`
+- Subdominio Panel (`admin.byglip.dev`) -> `HTTP 127.0.0.1:8091`
+
+Para actualizar y levantar en la instancia EC2 usando los secretos cifrados:
+```bash
+git pull && sudo sops --input-type dotenv --output-type dotenv exec-env backend/.env.dev.enc 'docker compose -f backend/deploy/compose.yaml up -d --build'
 ```
 
 ---
 
-## Documentacion tecnica y trabajo en paralelo
+## Usuarios de desarrollo (`backend/seed_dev.sql`)
 
-Para alinear automaticamente a cualquier agente de codigo (Antigravity, Claude Code, Codex, etc.) con el flujo del equipo, la raiz y las carpetas `android/` y `backend/` incluyen archivos `AGENTS.md`, `CLAUDE.md` y workflows reutilizables en `.agents/skills/`.
+Todos los usuarios de prueba en `dev` comparten la contrasena **`Password123!`**:
 
-Todo el equipo (6 integrantes: Lider en `backend/internal/shared/` + 1 modulo por persona) y los agentes de codigo deben consultar primero la carpeta `contexto_OR/`:
-
-- [contexto_OR/00_README_CONTEXTO.md](./contexto_OR/00_README_CONTEXTO.md): vision general, stack en Neon, reglas de negocio y asignacion del equipo.
-- [contexto_OR/01_ARQUITECTURA_Y_SHARED.md](./contexto_OR/01_ARQUITECTURA_Y_SHARED.md): arquitectura Go modular, regla anti-conflictos, matriz de propiedad de las 73 tablas y especificacion de `internal/shared/`.
-- [contexto_OR/02_DOCKER_BD_Y_ENTORNO.md](./contexto_OR/02_DOCKER_BD_Y_ENTORNO.md): entorno centralizado en Neon (`dev`), usuarios de prueba (`Password123!`), gestion de secretos (`SOPS` + `age`), Docker auxiliar (Mailpit/OSRM) y pruebas con telefonos fisicos.
-- [contexto_OR/03_MODULOS_Y_DIVISION_EQUIPO.md](./contexto_OR/03_MODULOS_Y_DIVISION_EQUIPO.md): alcance detallado de los 6 modulos (`auth_identity`, `routes_trips`, `search_bookings`, `active_trip_gps`, `payments_wallets`, `messaging_safety_support`).
-- [contexto_OR/04_CONTRATO_API_Y_TIEMPO_REAL.md](./contexto_OR/04_CONTRATO_API_Y_TIEMPO_REAL.md): contrato REST `/api/v1` y eventos WebSocket `/api/v1/ws`.
-- [contexto_OR/05_INTEGRACIONES_MOCK_Y_PRODUCCION.md](./contexto_OR/05_INTEGRACIONES_MOCK_Y_PRODUCCION.md): OSRM, pasarela de pagos mock, verificacion DNI + OTP mock y reemplazo por servicios reales.
-- [contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md](./contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md): flujo Git en paralelo, estandares Go, pruebas de concurrencia contra Neon `dev` y despliegue en la nube.
+| Correo | Roles | Uso en pruebas |
+|---|---|---|
+| `admin@oneroute.pe` | `admin`, `moderador`, `soporte` | Administrador total del panel y gestion de revisores |
+| `revisor1@oneroute.pe` | `moderador`, `soporte` | Revisor operativo disponible en cola |
+| `revisor2@oneroute.pe` | `moderador`, `soporte` | Segundo revisor operativo disponible en cola |
+| `conductor@oneroute.pe` | `pasajero`, `conductor` | Conductor aprobado con vehiculo y billeteras |
+| `pasajero1@oneroute.pe` | `pasajero` | Pasajero con DNI verificado |
+| `pasajero2@oneroute.pe` | `pasajero` | Pasajero con reserva en prueba |
+| `nuevo@oneroute.pe` | `pasajero` | Pasajero nuevo para flujo de postulacion a conductor |
 
 ---
 
-## Despliegue del backend en AWS
+## Documentacion tecnica (`contexto_OR/`)
 
-El contexto de la imagen Docker es `backend/`. La [guía de despliegue en AWS](./contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md#52-despliegue-de-oneroute-en-aws) describe ECS Fargate, el balanceador HTTPS/WSS y la conexión con los servicios de Neon.
+- [contexto_OR/00_README_CONTEXTO.md](./contexto_OR/00_README_CONTEXTO.md): vision general, stack en Neon, reglas de negocio y asignacion del equipo.
+- [contexto_OR/01_ARQUITECTURA_Y_SHARED.md](./contexto_OR/01_ARQUITECTURA_Y_SHARED.md): arquitectura Go modular, regla anti-conflictos y propiedad de tablas.
+- [contexto_OR/02_DOCKER_BD_Y_ENTORNO.md](./contexto_OR/02_DOCKER_BD_Y_ENTORNO.md): entorno Neon `dev`, usuarios de prueba, `SOPS` + `age` y migraciones `goose`.
+- [contexto_OR/03_MODULOS_Y_DIVISION_EQUIPO.md](./contexto_OR/03_MODULOS_Y_DIVISION_EQUIPO.md): alcance de los 6 modulos (`auth_identity`, `routes_trips`, `search_bookings`, `active_trip_gps`, `payments_wallets`, `messaging_safety_support`).
+- [contexto_OR/04_CONTRATO_API_Y_TIEMPO_REAL.md](./contexto_OR/04_CONTRATO_API_Y_TIEMPO_REAL.md): contrato REST `/api/v1` y eventos WebSocket `/api/v1/ws`.
+- [contexto_OR/05_INTEGRACIONES_MOCK_Y_PRODUCCION.md](./contexto_OR/05_INTEGRACIONES_MOCK_Y_PRODUCCION.md): OSRM, pasarela mock, verificacion DNI + OTP y reemplazo por produccion.
+- [contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md](./contexto_OR/06_GUIA_AGENTES_Y_PRUEBAS.md): flujo Git en paralelo, estandares Go y pruebas.

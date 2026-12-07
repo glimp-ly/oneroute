@@ -1,0 +1,1412 @@
+const STORAGE_KEY = "oneroute_reviewer_session_v1";
+
+const state = {
+  apiBase: "",
+  accessToken: "",
+  refreshToken: "",
+  user: null,
+  roles: [],
+  activeTab: "driver",
+  scopeFilter: "mine",
+  statusFilter: "pendiente",
+  searchQuery: "",
+  summary: null,
+  availability: null,
+  driverRequests: [],
+  identityRequests: [],
+  reportRequests: [],
+  reviewers: [],
+  selectedId: null,
+  busy: false
+};
+
+const els = {
+  loginView: document.getElementById("login-view"),
+  appView: document.getElementById("app-view"),
+  loginForm: document.getElementById("login-form"),
+  apiBaseInput: document.getElementById("api-base-input"),
+  loginEmail: document.getElementById("login-email"),
+  loginPassword: document.getElementById("login-password"),
+  loginError: document.getElementById("login-error"),
+  loginSubmit: document.getElementById("login-submit"),
+  apiTargetLabel: document.getElementById("api-target-label"),
+  availabilityChip: document.getElementById("availability-chip"),
+  availabilityToggleBtn: document.getElementById("availability-toggle-btn"),
+  reviewerBadge: document.getElementById("reviewer-badge"),
+  refreshBtn: document.getElementById("refresh-btn"),
+  logoutBtn: document.getElementById("logout-btn"),
+  kpiDriverMine: document.getElementById("kpi-driver-mine"),
+  kpiDniMine: document.getElementById("kpi-dni-mine"),
+  kpiReportsMine: document.getElementById("kpi-reports-mine"),
+  kpiUnassignedTotal: document.getElementById("kpi-unassigned-total"),
+  kpiDriverApproved: document.getElementById("kpi-driver-approved"),
+  kpiReportsResolved: document.getElementById("kpi-reports-resolved"),
+  tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
+  scopeGroup: document.getElementById("scope-group"),
+  scopeButtons: Array.from(document.querySelectorAll(".scope-btn")),
+  statusFilterGroup: document.getElementById("status-filter-group"),
+  filterButtons: Array.from(document.querySelectorAll(".filter-btn")),
+  searchInput: document.getElementById("search-input"),
+  globalFeedback: document.getElementById("global-feedback"),
+  splitPane: document.getElementById("split-pane"),
+  queueTitle: document.getElementById("queue-title"),
+  queueCount: document.getElementById("queue-count"),
+  colSecondaryHeader: document.getElementById("col-secondary-header"),
+  queueTbody: document.getElementById("queue-tbody"),
+  queueEmpty: document.getElementById("queue-empty"),
+  inspectorEmpty: document.getElementById("inspector-empty"),
+  inspectorContent: document.getElementById("inspector-content"),
+  teamPane: document.getElementById("team-pane"),
+  teamCount: document.getElementById("team-count"),
+  teamTbody: document.getElementById("team-tbody"),
+  createReviewerForm: document.getElementById("create-reviewer-form"),
+  createReviewerBtn: document.getElementById("create-reviewer-btn"),
+  revNombres: document.getElementById("rev-nombres"),
+  revApellidos: document.getElementById("rev-apellidos"),
+  revCorreo: document.getElementById("rev-correo"),
+  revTelefono: document.getElementById("rev-telefono"),
+  revPassword: document.getElementById("rev-password"),
+  revMax: document.getElementById("rev-max"),
+  docModal: document.getElementById("doc-modal"),
+  modalDocTitle: document.getElementById("modal-doc-title"),
+  modalDocMeta: document.getElementById("modal-doc-meta"),
+  modalDocExternal: document.getElementById("modal-doc-external"),
+  modalDocBody: document.getElementById("modal-doc-body"),
+  modalCloseBtn: document.getElementById("modal-close-btn")
+};
+
+function normalizeApiBase(raw) {
+  const trimmed = (raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    if (window.location.port === "8085") {
+      return "http://localhost:8080/api/v1";
+    }
+    return "/api/v1";
+  }
+  return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`;
+}
+
+function saveSession() {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      apiBase: state.apiBase,
+      accessToken: state.accessToken,
+      refreshToken: state.refreshToken,
+      user: state.user,
+      roles: state.roles
+    })
+  );
+}
+
+function clearSession() {
+  state.accessToken = "";
+  state.refreshToken = "";
+  state.user = null;
+  state.roles = [];
+  state.driverRequests = [];
+  state.identityRequests = [];
+  state.reportRequests = [];
+  state.reviewers = [];
+  state.summary = null;
+  state.availability = null;
+  state.selectedId = null;
+  state.scopeFilter = "mine";
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+function hasReviewerRole(roles) {
+  return Array.isArray(roles) && roles.some((r) => r === "admin" || r === "moderador" || r === "soporte");
+}
+
+function isAdmin() {
+  return state.roles.includes("admin");
+}
+
+function canInspectIdentityAndDrivers() {
+  return state.roles.includes("admin") || state.roles.includes("moderador");
+}
+
+function showFeedback(message, kind = "success") {
+  if (!message) {
+    els.globalFeedback.hidden = true;
+    els.globalFeedback.textContent = "";
+    els.globalFeedback.className = "feedback-bar";
+    return;
+  }
+  els.globalFeedback.hidden = false;
+  els.globalFeedback.textContent = message;
+  els.globalFeedback.className = `feedback-bar ${kind}`;
+}
+
+function setLoginError(message) {
+  if (!message) {
+    els.loginError.hidden = true;
+    els.loginError.textContent = "";
+    return;
+  }
+  els.loginError.hidden = false;
+  els.loginError.textContent = message;
+}
+
+async function apiRequest(path, options = {}, allowRefresh = true) {
+  const base = normalizeApiBase(state.apiBase);
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {})
+  };
+  if (state.accessToken) {
+    headers.Authorization = `Bearer ${state.accessToken}`;
+  }
+  const resp = await fetch(`${base}${path}`, {
+    ...options,
+    headers
+  });
+
+  if (resp.status === 401 && allowRefresh && state.refreshToken) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      return apiRequest(path, options, false);
+    }
+    clearSession();
+    renderAuthGate();
+    throw new Error("Tu sesion expiro. Vuelve a ingresar.");
+  }
+
+  let body = null;
+  try {
+    body = await resp.json();
+  } catch {
+    body = null;
+  }
+
+  if (!resp.ok || (body && body.success === false)) {
+    const msg = body?.error?.message || `Error HTTP ${resp.status}`;
+    throw new Error(msg);
+  }
+  return body?.data ?? null;
+}
+
+async function tryRefreshSession() {
+  if (!state.refreshToken) return false;
+  const base = normalizeApiBase(state.apiBase);
+  try {
+    const resp = await fetch(`${base}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: state.refreshToken })
+    });
+    if (!resp.ok) return false;
+    const payload = await resp.json();
+    if (!payload?.success || !payload?.data?.access_token) return false;
+    state.accessToken = payload.data.access_token;
+    state.refreshToken = payload.data.refresh_token || state.refreshToken;
+    saveSession();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function syncRoleControls() {
+  const admin = isAdmin();
+  const canVerify = canInspectIdentityAndDrivers();
+
+  for (const btn of els.tabButtons) {
+    const tab = btn.dataset.tab;
+    if (tab === "driver" || tab === "identity") {
+      btn.hidden = !canVerify;
+    } else if (tab === "team") {
+      btn.hidden = !admin;
+    } else {
+      btn.hidden = false;
+    }
+  }
+
+  const currentTabBtn = els.tabButtons.find((b) => b.dataset.tab === state.activeTab);
+  if (!currentTabBtn || currentTabBtn.hidden) {
+    const fallback = els.tabButtons.find((b) => !b.hidden);
+    state.activeTab = fallback ? fallback.dataset.tab : "reports";
+  }
+
+  for (const btn of els.tabButtons) {
+    const isActive = btn.dataset.tab === state.activeTab;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", String(isActive));
+  }
+
+  if (!admin) {
+    state.scopeFilter = "mine";
+  }
+  for (const btn of els.scopeButtons) {
+    const scope = btn.dataset.scope;
+    btn.hidden = !admin && scope !== "mine";
+    btn.classList.toggle("active", scope === state.scopeFilter);
+  }
+
+  const isTeam = state.activeTab === "team";
+  els.splitPane.hidden = isTeam;
+  els.teamPane.hidden = !isTeam;
+  els.scopeGroup.hidden = isTeam;
+  els.statusFilterGroup.hidden = isTeam;
+  els.searchInput.parentElement.hidden = isTeam;
+}
+
+function renderAuthGate() {
+  const loggedIn = Boolean(state.accessToken) && hasReviewerRole(state.roles);
+  els.loginView.hidden = loggedIn;
+  els.appView.hidden = !loggedIn;
+  if (loggedIn) {
+    const fullName = [state.user?.nombres, state.user?.apellidos].filter(Boolean).join(" ") || state.user?.correo || "Revisor";
+    const rolesLabel = state.roles.join(", ");
+    els.reviewerBadge.textContent = `${fullName} (${rolesLabel})`;
+    els.apiTargetLabel.textContent = `API: ${normalizeApiBase(state.apiBase)}`;
+    syncRoleControls();
+  }
+}
+
+function formatDate(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("es-PE", {
+    timeZone: "America/Lima",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function formatStatusLabel(status) {
+  switch ((status || "").toLowerCase()) {
+    case "pendiente":
+      return "Pendiente";
+    case "en_revision":
+      return "En revision";
+    case "aprobado":
+      return "Aprobado";
+    case "vigente":
+      return "Vigente";
+    case "rechazado":
+      return "Rechazado";
+    case "vencido":
+      return "Vencido";
+    case "recibido":
+      return "Recibido";
+    case "esperando_descargo":
+      return "Esperando descargo";
+    case "resuelto":
+      return "Resuelto";
+    case "resuelta":
+      return "Resuelta";
+    case "archivado":
+      return "Archivado";
+    case "archivada":
+      return "Archivada";
+    case "abierta":
+      return "Abierta";
+    case "en_proceso":
+      return "En proceso";
+    default:
+      return status || "-";
+  }
+}
+
+function formatDocType(tipo) {
+  switch ((tipo || "").toLowerCase()) {
+    case "dni":
+      return "DNI (Documento Nacional de Identidad)";
+    case "dni_frente":
+      return "DNI - Anverso (Frente)";
+    case "dni_reverso":
+      return "DNI - Reverso (Atras)";
+    case "licencia":
+      return "Licencia de conducir";
+    case "soat":
+      return "SOAT vigente";
+    case "tarjeta_propiedad":
+      return "Tarjeta de propiedad vehicular";
+    default:
+      return tipo || "Documento";
+  }
+}
+
+function isPdfUrl(url) {
+  const clean = (url || "").split("?")[0].toLowerCase();
+  return clean.endsWith(".pdf");
+}
+
+function createEl(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function createStatusPill(status) {
+  const normalized = (status || "").toLowerCase().replace(/[^a-z0-9_]/g, "");
+  return createEl("span", `status-pill status-${normalized}`, formatStatusLabel(status));
+}
+
+function renderAvailability() {
+  const av = state.availability || state.summary?.mi_disponibilidad;
+  if (!av) {
+    els.availabilityChip.textContent = "Sin estado";
+    els.availabilityChip.className = "availability-pill pausa";
+    els.availabilityToggleBtn.disabled = true;
+    return;
+  }
+  els.availabilityToggleBtn.disabled = state.busy;
+  if (av.disponible) {
+    els.availabilityChip.textContent = `Disponible | Carga ${av.carga_activa}/${av.max_pendientes}`;
+    els.availabilityChip.className = "availability-pill disponible";
+    els.availabilityToggleBtn.textContent = "Pausar cola";
+  } else {
+    els.availabilityChip.textContent = `En pausa | Carga ${av.carga_activa}/${av.max_pendientes}`;
+    els.availabilityChip.className = "availability-pill pausa";
+    els.availabilityToggleBtn.textContent = "Activar disponibilidad";
+  }
+}
+
+function renderSummary() {
+  const s = state.summary;
+  els.kpiDriverMine.textContent = s ? s.mis_conductores_pendientes : "-";
+  els.kpiDniMine.textContent = s ? s.mis_dni_pendientes : "-";
+  els.kpiReportsMine.textContent = s ? s.mis_reportes_pendientes : "-";
+  const unassignedTotal = s
+    ? (s.cola_conductores_sin_asignar || 0) + (s.cola_dni_sin_asignar || 0) + (s.cola_reportes_sin_asignar || 0)
+    : "-";
+  els.kpiUnassignedTotal.textContent = unassignedTotal;
+  els.kpiDriverApproved.textContent = s ? s.conductor_aprobados : "-";
+  els.kpiReportsResolved.textContent = s ? s.reportes_resueltos : "-";
+  renderAvailability();
+}
+
+function reportsFilterQueryValue() {
+  switch (state.statusFilter) {
+    case "pendiente":
+      return "pendiente";
+    case "aprobado":
+      return "resuelto";
+    case "rechazado":
+      return "archivado";
+    case "todos":
+      return "todos";
+    default:
+      return "pendiente";
+  }
+}
+
+function getFilteredItems() {
+  const q = state.searchQuery.trim().toLowerCase();
+  let list = [];
+  if (state.activeTab === "driver") {
+    list = state.driverRequests;
+  } else if (state.activeTab === "identity") {
+    list = state.identityRequests;
+  } else if (state.activeTab === "reports") {
+    list = state.reportRequests;
+  }
+  if (!q) return list;
+
+  return list.filter((item) => {
+    const sol = item.solicitante || {};
+    const rep1 = item.reportante || {};
+    const rep2 = item.reportado || {};
+    const fields = [
+      sol.nombres,
+      sol.apellidos,
+      sol.correo,
+      sol.telefono,
+      item.numero_documento,
+      item.identidad?.numero_documento,
+      item.vehiculo?.placa,
+      item.vehiculo?.marca,
+      item.vehiculo?.modelo,
+      item.categoria_nombre,
+      item.descripcion,
+      rep1.nombres,
+      rep1.apellidos,
+      rep1.correo,
+      rep2.nombres,
+      rep2.apellidos,
+      rep2.correo
+    ];
+    return fields.some((val) => (val || "").toLowerCase().includes(q));
+  });
+}
+
+function formatAssigneeLine(assignee, fallbackLabel = "En cola sin asignar") {
+  if (!assignee) return fallbackLabel;
+  const full = [assignee.nombres, assignee.apellidos].filter(Boolean).join(" ").trim();
+  return full || assignee.correo || fallbackLabel;
+}
+
+function renderQueue() {
+  if (state.activeTab === "team") return;
+  const items = getFilteredItems();
+
+  if (state.activeTab === "driver") {
+    els.queueTitle.textContent = "Postulaciones de conductor";
+    els.colSecondaryHeader.textContent = "Vehiculo y DNI";
+  } else if (state.activeTab === "identity") {
+    els.queueTitle.textContent = "Verificaciones de DNI";
+    els.colSecondaryHeader.textContent = "Documento";
+  } else {
+    els.queueTitle.textContent = "Reclamos y reportes";
+    els.colSecondaryHeader.textContent = "Categoria y partes";
+  }
+  els.queueCount.textContent = String(items.length);
+
+  els.queueTbody.replaceChildren();
+  els.queueEmpty.hidden = items.length > 0;
+
+  if (!items.some((i) => i.id === state.selectedId)) {
+    state.selectedId = items[0]?.id || null;
+  }
+
+  for (const item of items) {
+    const tr = document.createElement("tr");
+    tr.className = `queue-row${item.id === state.selectedId ? " selected" : ""}`;
+    tr.addEventListener("click", () => {
+      state.selectedId = item.id;
+      renderQueue();
+      renderInspector();
+    });
+
+    const tdPrimary = document.createElement("td");
+    const tdSecondary = document.createElement("td");
+    const tdStatus = document.createElement("td");
+    const tdDate = document.createElement("td");
+
+    if (state.activeTab === "reports") {
+      const rep1 = item.reportante || {};
+      const rep2 = item.reportado || {};
+      const rep1Name = [rep1.nombres, rep1.apellidos].filter(Boolean).join(" ") || rep1.correo || "-";
+      const rep2Name = [rep2.nombres, rep2.apellidos].filter(Boolean).join(" ") || rep2.correo || "-";
+      tdPrimary.append(
+        createEl("div", "row-primary", `${rep1Name} -> ${rep2Name}`),
+        createEl("div", "row-secondary", `${rep1.correo || "-"} vs ${rep2.correo || "-"}`)
+      );
+      tdSecondary.append(
+        createEl("div", "row-primary", `${item.categoria_nombre || "Reporte"}${item.es_grave ? " (Grave)" : ""}`),
+        createEl("div", "row-secondary", `${(item.evidencias || []).length} evidencia(s), ${(item.descargos || []).length} descargo(s)`)
+      );
+      tdStatus.append(createStatusPill(item.estado));
+      const inv = item.investigacion;
+      const respLabel = inv?.responsable_nombre || inv?.responsable_correo || "En cola sin asignar";
+      tdDate.append(
+        createEl("div", "row-secondary", respLabel),
+        createEl("div", "row-secondary", formatDate(item.created_at))
+      );
+    } else {
+      const isDriver = state.activeTab === "driver";
+      const sol = item.solicitante || {};
+      const fullName = [sol.nombres, sol.apellidos].filter(Boolean).join(" ") || "Sin nombre";
+      tdPrimary.append(
+        createEl("div", "row-primary", fullName),
+        createEl("div", "row-secondary", sol.correo || "-")
+      );
+      if (isDriver) {
+        const car = item.vehiculo;
+        const carLine = car ? `${car.placa} - ${car.marca} ${car.modelo}` : "Sin vehiculo";
+        const dniLine = item.identidad ? `DNI ${item.identidad.numero_documento} (${formatStatusLabel(item.identidad.estado)})` : "Sin DNI";
+        tdSecondary.append(
+          createEl("div", "row-primary", carLine),
+          createEl("div", "row-secondary", dniLine)
+        );
+      } else {
+        tdSecondary.append(
+          createEl("div", "row-primary", `${item.tipo_documento || "DNI"} ${item.numero_documento || ""}`),
+          createEl("div", "row-secondary", `${(item.documentos || []).length} archivo(s)`)
+        );
+      }
+      tdStatus.append(createStatusPill(item.estado));
+      const dateVal = isDriver ? item.presentado_at : item.created_at;
+      tdDate.append(
+        createEl("div", "row-secondary", formatAssigneeLine(item.asignado_a)),
+        createEl("div", "row-secondary", formatDate(dateVal))
+      );
+    }
+
+    tr.append(tdPrimary, tdSecondary, tdStatus, tdDate);
+    els.queueTbody.append(tr);
+  }
+}
+
+function buildDetailItem(label, value) {
+  const wrap = createEl("div", "detail-item");
+  wrap.append(
+    createEl("span", "", label),
+    createEl("strong", "", value || "-")
+  );
+  return wrap;
+}
+
+function buildDocumentCard(doc) {
+  const card = createEl("div", "doc-card");
+  const head = createEl("div", "doc-card-head");
+  head.append(
+    createEl("span", "doc-card-title", formatDocType(doc.tipo)),
+    createStatusPill(doc.estado || "vigente")
+  );
+  card.append(head);
+
+  if (doc.url) {
+    const previewBtn = createEl("button", "doc-thumb-btn");
+    previewBtn.type = "button";
+    previewBtn.addEventListener("click", () => openDocumentModal(doc));
+    if (isPdfUrl(doc.url)) {
+      previewBtn.textContent = "Documento PDF - Clic para inspeccionar";
+    } else {
+      const img = document.createElement("img");
+      img.src = doc.url;
+      img.alt = formatDocType(doc.tipo);
+      img.loading = "lazy";
+      img.addEventListener("error", () => {
+        previewBtn.replaceChildren(createEl("span", "muted-text", "Vista previa no disponible - abrir enlace"));
+      });
+      previewBtn.append(img);
+    }
+    card.append(previewBtn);
+
+    const actions = createEl("div", "doc-card-actions");
+    const zoomBtn = createEl("button", "btn btn-secondary", "Ampliar");
+    zoomBtn.type = "button";
+    zoomBtn.addEventListener("click", () => openDocumentModal(doc));
+
+    const extLink = createEl("a", "btn btn-ghost", "Abrir R2");
+    extLink.href = doc.url;
+    extLink.target = "_blank";
+    extLink.rel = "noopener noreferrer";
+
+    actions.append(zoomBtn, extLink);
+    card.append(actions);
+  } else {
+    card.append(createEl("div", "muted-text", "Sin URL firmada disponible"));
+  }
+
+  return card;
+}
+
+function buildAdminAssignSection(kind, itemId, currentAssigneeId, isOpen) {
+  if (!isAdmin() || !isOpen) return null;
+  const sec = createEl("section", "inspector-section");
+  sec.append(createEl("h4", "section-title", "Asignacion de revisor (Admin)"));
+  const row = createEl("div", "assign-row");
+
+  const field = createEl("label", "field");
+  field.append(createEl("span", "", "Revisor responsable"));
+  const select = document.createElement("select");
+
+  const emptyOpt = document.createElement("option");
+  emptyOpt.value = "";
+  emptyOpt.textContent = "En cola sin asignar";
+  select.append(emptyOpt);
+
+  const eligibleRoles = kind === "reports" ? ["admin", "moderador", "soporte"] : ["admin", "moderador"];
+  for (const rev of state.reviewers) {
+    if (!rev.roles?.some((r) => eligibleRoles.includes(r))) continue;
+    const opt = document.createElement("option");
+    opt.value = rev.usuario_id;
+    const statusTag = rev.disponible ? "Disp." : "Pausa";
+    opt.textContent = `${rev.nombres} ${rev.apellidos} (${statusTag} ${rev.carga_total}/${rev.max_pendientes})`;
+    if (currentAssigneeId && currentAssigneeId === rev.usuario_id) {
+      opt.selected = true;
+    }
+    select.append(opt);
+  }
+  field.append(select);
+
+  const assignBtn = createEl("button", "btn btn-secondary", "Reasignar");
+  assignBtn.type = "button";
+  assignBtn.disabled = state.busy;
+  assignBtn.addEventListener("click", async () => {
+    const val = select.value.trim();
+    state.busy = true;
+    showFeedback("");
+    try {
+      const endpoint =
+        kind === "driver"
+          ? `/admin/driver/${encodeURIComponent(itemId)}/assign`
+          : kind === "identity"
+            ? `/admin/identity/${encodeURIComponent(itemId)}/assign`
+            : `/admin/reports/${encodeURIComponent(itemId)}/assign`;
+      await apiRequest(endpoint, {
+        method: "PATCH",
+        body: JSON.stringify({ revisor_id: val || null })
+      });
+      showFeedback(val ? "Asignacion actualizada correctamente." : "Devuelto a la cola sin asignar.", "success");
+      await loadDashboardData();
+    } catch (err) {
+      showFeedback(err.message || "No se pudo reasignar el caso.", "error");
+    } finally {
+      state.busy = false;
+    }
+  });
+
+  row.append(field, assignBtn);
+  sec.append(row);
+  return sec;
+}
+
+function renderReportInspector(item) {
+  const rep1 = item.reportante || {};
+  const rep2 = item.reportado || {};
+  const rep1Name = [rep1.nombres, rep1.apellidos].filter(Boolean).join(" ") || rep1.correo || "-";
+  const rep2Name = [rep2.nombres, rep2.apellidos].filter(Boolean).join(" ") || rep2.correo || "-";
+
+  const headSec = createEl("section", "inspector-section");
+  const headRow = createEl("div", "inspector-head");
+  const headLeft = document.createElement("div");
+  headLeft.append(
+    createEl("h3", "", `${item.categoria_nombre || "Reclamo"}`),
+    createEl("div", "muted-text", `${rep1Name} (${rep1.correo || "-"}) reporto a ${rep2Name} (${rep2.correo || "-"})`)
+  );
+  const pillBox = createEl("div", "role-badges");
+  if (item.es_grave) {
+    pillBox.append(createEl("span", "status-pill status-grave", "Grave"));
+  }
+  pillBox.append(createStatusPill(item.estado));
+  headRow.append(headLeft, pillBox);
+  headSec.append(headRow);
+  els.inspectorContent.append(headSec);
+
+  const metaSec = createEl("section", "inspector-section");
+  metaSec.append(createEl("h4", "section-title", "Detalle del reclamo"));
+  const metaGrid = createEl("div", "detail-grid");
+  const inv = item.investigacion;
+  const respText = inv?.responsable_nombre
+    ? `${inv.responsable_nombre} (${inv.responsable_correo || ""})`
+    : "En cola sin asignar";
+  metaGrid.append(
+    buildDetailItem("ID reporte", item.id),
+    buildDetailItem("Fecha de creacion", formatDate(item.created_at)),
+    buildDetailItem("ID viaje / reserva", `${item.viaje_id} / ${item.reserva_id}`),
+    buildDetailItem("Revisor asignado", respText),
+    buildDetailItem("Estado investigacion", formatStatusLabel(inv?.estado || "abierta")),
+    buildDetailItem("Finalizada", formatDate(inv?.finalizada_at))
+  );
+  metaSec.append(metaGrid);
+  const spDesc = document.createElement("div");
+  spDesc.style.height = "10px";
+  metaSec.append(spDesc);
+  const descBox = createEl("div", "thread-item");
+  descBox.append(
+    createEl("div", "thread-item-head", "Descripcion original del reportante (inmutable)"),
+    createEl("p", "", item.descripcion || "-")
+  );
+  metaSec.append(descBox);
+  els.inspectorContent.append(metaSec);
+
+  const assignSec = buildAdminAssignSection(
+    "reports",
+    item.id,
+    inv?.responsable_id || null,
+    item.estado !== "resuelto" && item.estado !== "archivado"
+  );
+  if (assignSec) els.inspectorContent.append(assignSec);
+
+  const evSec = createEl("section", "inspector-section");
+  evSec.append(createEl("h4", "section-title", "Evidencias del reporte (Cloudflare R2)"));
+  const evidences = item.evidencias || [];
+  if (evidences.length === 0) {
+    evSec.append(createEl("div", "muted-text", "No se adjuntaron evidencias en este reclamo."));
+  } else {
+    const grid = createEl("div", "docs-grid");
+    for (const ev of evidences) {
+      grid.append(buildDocumentCard({
+        id: ev.id,
+        tipo: ev.tipo_archivo || "Evidencia",
+        estado: "vigente",
+        url: ev.archivo
+      }));
+    }
+    evSec.append(grid);
+  }
+  els.inspectorContent.append(evSec);
+
+  const defSec = createEl("section", "inspector-section");
+  defSec.append(createEl("h4", "section-title", "Descargos y comunicaciones"));
+  const thread = createEl("div", "thread-list");
+  for (const d of item.descargos || []) {
+    const card = createEl("div", "thread-item");
+    const head = createEl("div", "thread-item-head");
+    head.append(createEl("strong", "", "Descargo del usuario reportado"), createEl("span", "", formatDate(d.presentado_at)));
+    card.append(head, createEl("p", "", d.mensaje));
+    if (Array.isArray(d.evidencias) && d.evidencias.length > 0) {
+      const links = createEl("div", "doc-card-actions");
+      d.evidencias.forEach((url, idx) => {
+        const a = createEl("a", "btn btn-ghost", `Adjunto descargo #${idx + 1}`);
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        links.append(a);
+      });
+      card.append(links);
+    }
+    thread.append(card);
+  }
+  for (const c of item.comunicaciones || []) {
+    const card = createEl("div", "thread-item");
+    const head = createEl("div", "thread-item-head");
+    head.append(createEl("strong", "", `${c.autor || "Revisor"} (${c.tipo})`), createEl("span", "", formatDate(c.created_at)));
+    card.append(head, createEl("p", "", c.mensaje));
+    thread.append(card);
+  }
+  if (thread.children.length === 0) {
+    defSec.append(createEl("div", "muted-text", "Sin descargos ni notas registradas aun."));
+  } else {
+    defSec.append(thread);
+  }
+  els.inspectorContent.append(defSec);
+
+  const decSec = createEl("section", "inspector-section");
+  decSec.append(createEl("h4", "section-title", "Dictamen sobre el reclamo"));
+  if (item.estado === "resuelto" || item.estado === "archivado") {
+    decSec.append(
+      createEl(
+        "div",
+        "muted-text",
+        `Reclamo cerrado (${formatStatusLabel(item.estado)}).${inv?.conclusion ? ` Conclusion: ${inv.conclusion}` : ""}`
+      )
+    );
+    els.inspectorContent.append(decSec);
+    return;
+  }
+
+  const concField = createEl("label", "field");
+  concField.append(createEl("span", "", "Conclusion / Resolucion (obligatoria para resolver o archivar)"));
+  const concInput = document.createElement("textarea");
+  concInput.rows = 3;
+  concInput.value = inv?.conclusion || "";
+  concInput.placeholder = "Describe los hallazgos, evidencias verificadas y medida aplicada.";
+  concField.append(concInput);
+  decSec.append(concField);
+
+  const sp = document.createElement("div");
+  sp.style.height = "8px";
+  decSec.append(sp);
+
+  const noteField = createEl("label", "field");
+  noteField.append(createEl("span", "", "Nota interna para historial (opcional)"));
+  const noteInput = document.createElement("input");
+  noteInput.type = "text";
+  noteInput.placeholder = "Ej. Se solicito descargo adicional o evidencia de viaje";
+  noteField.append(noteInput);
+  decSec.append(noteField);
+
+  const btnRow = createEl("div", "decision-actions");
+  const reviewBtn = createEl("button", "btn btn-secondary", "En revision");
+  reviewBtn.type = "button";
+  const defenseBtn = createEl("button", "btn btn-secondary", "Esperando descargo");
+  defenseBtn.type = "button";
+  const resolveBtn = createEl("button", "btn btn-approve", "Resolver reclamo");
+  resolveBtn.type = "button";
+  const archiveBtn = createEl("button", "btn btn-reject", "Archivar");
+  archiveBtn.type = "button";
+
+  reviewBtn.addEventListener("click", () => submitReportDecision(item.id, "en_revision", concInput.value, noteInput.value));
+  defenseBtn.addEventListener("click", () => submitReportDecision(item.id, "esperando_descargo", concInput.value, noteInput.value));
+  resolveBtn.addEventListener("click", () => submitReportDecision(item.id, "resuelto", concInput.value, noteInput.value));
+  archiveBtn.addEventListener("click", () => submitReportDecision(item.id, "archivado", concInput.value, noteInput.value));
+
+  btnRow.append(reviewBtn, defenseBtn, resolveBtn, archiveBtn);
+  decSec.append(btnRow);
+  els.inspectorContent.append(decSec);
+}
+
+function renderInspector() {
+  if (state.activeTab === "team") return;
+  const items = getFilteredItems();
+  const item = items.find((i) => i.id === state.selectedId) || null;
+
+  if (!item) {
+    els.inspectorEmpty.hidden = false;
+    els.inspectorContent.hidden = true;
+    els.inspectorContent.replaceChildren();
+    return;
+  }
+
+  els.inspectorEmpty.hidden = true;
+  els.inspectorContent.hidden = false;
+  els.inspectorContent.replaceChildren();
+
+  if (state.activeTab === "reports") {
+    renderReportInspector(item);
+    return;
+  }
+
+  const isDriver = state.activeTab === "driver";
+  const sol = item.solicitante || {};
+  const fullName = [sol.nombres, sol.apellidos].filter(Boolean).join(" ") || "Sin nombre";
+
+  const headSec = createEl("section", "inspector-section");
+  const headRow = createEl("div", "inspector-head");
+  const headLeft = document.createElement("div");
+  headLeft.append(
+    createEl("h3", "", fullName),
+    createEl("div", "muted-text", `${sol.correo || "-"} | ${sol.telefono || "Sin telefono"}`)
+  );
+  headRow.append(headLeft, createStatusPill(item.estado));
+  headSec.append(headRow);
+  els.inspectorContent.append(headSec);
+
+  const applicantSec = createEl("section", "inspector-section");
+  applicantSec.append(createEl("h4", "section-title", "Datos del solicitante"));
+  const applicantGrid = createEl("div", "detail-grid");
+  applicantGrid.append(
+    buildDetailItem("ID de usuario", sol.usuario_id),
+    buildDetailItem("Identidad verificada", sol.identidad_verificada ? "Si" : "No (pendiente de visto bueno)"),
+    buildDetailItem("Revisor asignado", formatAssigneeLine(item.asignado_a)),
+    buildDetailItem(isDriver ? "Fecha de postulacion" : "Fecha de envio DNI", formatDate(isDriver ? item.presentado_at : item.created_at))
+  );
+  applicantSec.append(applicantGrid);
+  els.inspectorContent.append(applicantSec);
+
+  const canReview = item.estado === "pendiente" || item.estado === "en_revision";
+  const assignSec = buildAdminAssignSection(
+    isDriver ? "driver" : "identity",
+    item.id,
+    item.asignado_a?.usuario_id || null,
+    canReview
+  );
+  if (assignSec) els.inspectorContent.append(assignSec);
+
+  if (isDriver) {
+    const vSec = createEl("section", "inspector-section");
+    vSec.append(createEl("h4", "section-title", "Vehiculo declarado"));
+    if (item.vehiculo) {
+      const vGrid = createEl("div", "detail-grid");
+      vGrid.append(
+        buildDetailItem("Placa", item.vehiculo.placa),
+        buildDetailItem("Marca y modelo", `${item.vehiculo.marca} ${item.vehiculo.modelo}`),
+        buildDetailItem("Anio", item.vehiculo.anio || "No especificado"),
+        buildDetailItem("Color", item.vehiculo.color || "No especificado"),
+        buildDetailItem("Capacidad de pasajeros", `${item.vehiculo.capacidad_pasajeros} plazas`),
+        buildDetailItem("Estado del vehiculo", formatStatusLabel(item.vehiculo.estado))
+      );
+      vSec.append(vGrid);
+    } else {
+      vSec.append(createEl("div", "muted-text", "No se encontro registro de vehiculo."));
+    }
+    els.inspectorContent.append(vSec);
+
+    const docsSec = createEl("section", "inspector-section");
+    docsSec.append(createEl("h4", "section-title", "Documentos privados (Cloudflare R2)"));
+    const allDocs = [
+      ...((item.identidad && item.identidad.documentos) || []),
+      ...(item.documentos || [])
+    ];
+    if (item.identidad) {
+      docsSec.append(
+        createEl(
+          "div",
+          "muted-text",
+          `DNI N.o ${item.identidad.numero_documento} (${formatStatusLabel(item.identidad.estado)})`
+        )
+      );
+      const sp = document.createElement("div");
+      sp.style.height = "8px";
+      docsSec.append(sp);
+    }
+    if (allDocs.length === 0) {
+      docsSec.append(createEl("div", "muted-text", "No hay documentos adjuntos."));
+    } else {
+      const docsGrid = createEl("div", "docs-grid");
+      for (const doc of allDocs) {
+        docsGrid.append(buildDocumentCard(doc));
+      }
+      docsSec.append(docsGrid);
+    }
+    els.inspectorContent.append(docsSec);
+  } else {
+    const idSec = createEl("section", "inspector-section");
+    idSec.append(createEl("h4", "section-title", "Documentos de identidad (Cloudflare R2)"));
+    const idGrid = createEl("div", "detail-grid");
+    idGrid.append(
+      buildDetailItem("Tipo", item.tipo_documento || "DNI"),
+      buildDetailItem("Numero DNI", item.numero_documento || "-")
+    );
+    idSec.append(idGrid);
+    const sp = document.createElement("div");
+    sp.style.height = "10px";
+    idSec.append(sp);
+
+    const docs = item.documentos || [];
+    if (docs.length === 0) {
+      idSec.append(createEl("div", "muted-text", "Sin archivos adjuntos."));
+    } else {
+      const docsGrid = createEl("div", "docs-grid");
+      for (const doc of docs) {
+        docsGrid.append(buildDocumentCard(doc));
+      }
+      idSec.append(docsGrid);
+    }
+    els.inspectorContent.append(idSec);
+  }
+
+  const decSec = createEl("section", "inspector-section");
+  decSec.append(createEl("h4", "section-title", "Dictamen de revision"));
+
+  if (!canReview) {
+    const noteText = isDriver ? item.observaciones : item.motivo_rechazo;
+    decSec.append(
+      createEl(
+        "div",
+        "muted-text",
+        `Esta solicitud ya fue dictaminada (${formatStatusLabel(item.estado)}).${noteText ? ` Observacion: ${noteText}` : ""}`
+      )
+    );
+    els.inspectorContent.append(decSec);
+    return;
+  }
+
+  let checklistBoxes = [];
+  if (isDriver) {
+    const checklist = createEl("div", "checklist");
+    const checks = [
+      "DNI legible y coincide con el nombre del solicitante",
+      "Licencia de conducir vigente y sin restricciones",
+      "SOAT vigente y Tarjeta de Propiedad corresponden a la placa declarada"
+    ];
+    checklistBoxes = checks.map((labelText) => {
+      const row = createEl("label", "check-row");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      row.append(cb, document.createTextNode(labelText));
+      checklist.append(row);
+      return cb;
+    });
+    decSec.append(checklist);
+  }
+
+  const obsField = createEl("label", "field");
+  obsField.append(createEl("span", "", isDriver ? "Observaciones o motivo de rechazo" : "Motivo de rechazo (obligatorio si rechazas)"));
+  const obsInput = document.createElement("textarea");
+  obsInput.rows = 3;
+  obsInput.placeholder = isDriver
+    ? "Ej. Documentacion conforme / Falta SOAT vigente legible"
+    : "Ej. Imagen borrosa del reverso del DNI";
+  obsField.append(obsInput);
+  decSec.append(obsField);
+
+  const btnRow = createEl("div", "decision-actions");
+  const approveBtn = createEl("button", "btn btn-approve", "Dar visto bueno (Aprobar)");
+  approveBtn.type = "button";
+  if (isDriver) {
+    approveBtn.disabled = true;
+    const syncApproveState = () => {
+      approveBtn.disabled = state.busy || !checklistBoxes.every((cb) => cb.checked);
+    };
+    for (const cb of checklistBoxes) {
+      cb.addEventListener("change", syncApproveState);
+    }
+  }
+
+  const rejectBtn = createEl("button", "btn btn-reject", "Rechazar solicitud");
+  rejectBtn.type = "button";
+
+  approveBtn.addEventListener("click", () => submitDecision(item.id, "aprobado", obsInput.value));
+  rejectBtn.addEventListener("click", () => submitDecision(item.id, "rechazado", obsInput.value));
+
+  btnRow.append(approveBtn, rejectBtn);
+  decSec.append(btnRow);
+  els.inspectorContent.append(decSec);
+}
+
+function renderTeam() {
+  if (!isAdmin()) return;
+  const list = state.reviewers || [];
+  els.teamCount.textContent = String(list.length);
+  els.teamTbody.replaceChildren();
+
+  for (const rev of list) {
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    tdName.append(
+      createEl("div", "row-primary", `${rev.nombres} ${rev.apellidos}`),
+      createEl("div", "row-secondary", rev.correo)
+    );
+
+    const tdRoles = document.createElement("td");
+    const badges = createEl("div", "role-badges");
+    for (const role of rev.roles || []) {
+      badges.append(createEl("span", "role-tag", role));
+    }
+    tdRoles.append(badges);
+
+    const tdAvail = document.createElement("td");
+    tdAvail.append(
+      createEl(
+        "span",
+        `availability-pill ${rev.disponible ? "disponible" : "pausa"}`,
+        rev.disponible ? "Disponible" : "En pausa"
+      )
+    );
+
+    const tdLoad = document.createElement("td");
+    tdLoad.append(
+      createEl("div", "row-primary", `${rev.carga_total} / ${rev.max_pendientes}`),
+      createEl("div", "row-secondary", `Cond: ${rev.carga_conductor} | DNI: ${rev.carga_dni} | Recl: ${rev.carga_reportes}`)
+    );
+
+    tr.append(tdName, tdRoles, tdAvail, tdLoad);
+    els.teamTbody.append(tr);
+  }
+}
+
+async function submitDecision(requestId, estado, noteRaw) {
+  const note = (noteRaw || "").trim();
+  if (estado === "rechazado" && !note) {
+    showFeedback("Ingresa el motivo u observacion antes de rechazar la solicitud.", "error");
+    return;
+  }
+  state.busy = true;
+  showFeedback("");
+  try {
+    if (state.activeTab === "driver") {
+      await apiRequest(`/admin/driver/${encodeURIComponent(requestId)}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          estado,
+          observaciones: note
+        })
+      });
+    } else {
+      await apiRequest(`/admin/identity/${encodeURIComponent(requestId)}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          estado,
+          motivo_rechazo: note
+        })
+      });
+    }
+    showFeedback(
+      estado === "aprobado"
+        ? "Solicitud aprobada correctamente. Si habia casos en cola, el siguiente fue asignado."
+        : "Solicitud rechazada y notificada en su estado.",
+      "success"
+    );
+    await loadDashboardData();
+  } catch (err) {
+    showFeedback(err.message || "No se pudo registrar la decision.", "error");
+  } finally {
+    state.busy = false;
+  }
+}
+
+async function submitReportDecision(reporteId, estado, conclusionRaw, notaRaw) {
+  const conclusion = (conclusionRaw || "").trim();
+  const notaInterna = (notaRaw || "").trim();
+  if ((estado === "resuelto" || estado === "archivado") && !conclusion) {
+    showFeedback("La conclusion es obligatoria para resolver o archivar un reclamo.", "error");
+    return;
+  }
+  state.busy = true;
+  showFeedback("");
+  try {
+    await apiRequest(`/admin/reports/${encodeURIComponent(reporteId)}/review`, {
+      method: "POST",
+      body: JSON.stringify({
+        estado,
+        conclusion,
+        nota_interna: notaInterna
+      })
+    });
+    showFeedback(`Reclamo actualizado a estado "${formatStatusLabel(estado)}".`, "success");
+    await loadDashboardData();
+  } catch (err) {
+    showFeedback(err.message || "No se pudo actualizar el reclamo.", "error");
+  } finally {
+    state.busy = false;
+  }
+}
+
+async function loadDashboardData() {
+  if (!state.accessToken) return;
+  syncRoleControls();
+  const scope = isAdmin() ? state.scopeFilter : "mine";
+  const reqs = [
+    apiRequest("/admin/summary"),
+    apiRequest("/admin/availability"),
+    apiRequest(`/admin/reports?estado=${encodeURIComponent(reportsFilterQueryValue())}&scope=${encodeURIComponent(scope)}`)
+  ];
+
+  const loadDrivers = canInspectIdentityAndDrivers();
+  const loadRev = isAdmin();
+
+  if (loadDrivers) {
+    reqs.push(apiRequest(`/admin/driver/requests?estado=${encodeURIComponent(state.statusFilter)}&scope=${encodeURIComponent(scope)}`));
+    reqs.push(apiRequest(`/admin/identity/requests?estado=${encodeURIComponent(state.statusFilter)}&scope=${encodeURIComponent(scope)}`));
+  }
+  if (loadRev) {
+    reqs.push(apiRequest("/admin/reviewers"));
+  }
+
+  const results = await Promise.all(reqs);
+  let idx = 0;
+  state.summary = results[idx++];
+  state.availability = results[idx++];
+  const reportsList = results[idx++];
+  state.reportRequests = Array.isArray(reportsList) ? reportsList : [];
+
+  if (loadDrivers) {
+    const driverList = results[idx++];
+    const identityList = results[idx++];
+    state.driverRequests = Array.isArray(driverList) ? driverList : [];
+    state.identityRequests = Array.isArray(identityList) ? identityList : [];
+  } else {
+    state.driverRequests = [];
+    state.identityRequests = [];
+  }
+
+  if (loadRev) {
+    const revList = results[idx++];
+    state.reviewers = Array.isArray(revList) ? revList : [];
+  } else {
+    state.reviewers = [];
+  }
+
+  renderSummary();
+  renderQueue();
+  renderInspector();
+  renderTeam();
+}
+
+function openDocumentModal(doc) {
+  els.modalDocTitle.textContent = formatDocType(doc.tipo);
+  els.modalDocMeta.textContent = `Estado: ${formatStatusLabel(doc.estado)} (URL temporal firmada de R2)`;
+  els.modalDocExternal.href = doc.url;
+  els.modalDocBody.replaceChildren();
+
+  if (isPdfUrl(doc.url)) {
+    const frame = document.createElement("iframe");
+    frame.src = doc.url;
+    frame.title = formatDocType(doc.tipo);
+    els.modalDocBody.append(frame);
+  } else {
+    const img = document.createElement("img");
+    img.src = doc.url;
+    img.alt = formatDocType(doc.tipo);
+    els.modalDocBody.append(img);
+  }
+  els.docModal.hidden = false;
+}
+
+function closeDocumentModal() {
+  els.docModal.hidden = true;
+  els.modalDocBody.replaceChildren();
+}
+
+els.loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  setLoginError("");
+  state.apiBase = els.apiBaseInput.value.trim();
+  const correo = els.loginEmail.value.trim();
+  const password = els.loginPassword.value;
+  els.loginSubmit.disabled = true;
+  els.loginSubmit.textContent = "Verificando...";
+
+  try {
+    const data = await apiRequest(
+      "/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ correo, password })
+      },
+      false
+    );
+    const roles = data?.roles || data?.user?.roles || [];
+    if (!hasReviewerRole(roles)) {
+      throw new Error("Acceso denegado: la cuenta no tiene rol admin, moderador ni soporte.");
+    }
+    state.accessToken = data.access_token;
+    state.refreshToken = data.refresh_token;
+    state.user = data.user || { correo };
+    state.roles = roles;
+    saveSession();
+    renderAuthGate();
+    await loadDashboardData();
+  } catch (err) {
+    clearSession();
+    setLoginError(err.message || "No se pudo iniciar sesion.");
+  } finally {
+    els.loginSubmit.disabled = false;
+    els.loginSubmit.textContent = "Ingresar al panel";
+  }
+});
+
+els.availabilityToggleBtn.addEventListener("click", async () => {
+  const current = Boolean(state.availability?.disponible);
+  const next = !current;
+  state.busy = true;
+  els.availabilityToggleBtn.disabled = true;
+  showFeedback("");
+  try {
+    const res = await apiRequest("/admin/availability", {
+      method: "PATCH",
+      body: JSON.stringify({ disponible: next })
+    });
+    const assigned = res?.asignadas_ahora;
+    const totalNow = (assigned?.conductor || 0) + (assigned?.dni || 0) + (assigned?.reportes || 0);
+    if (next && totalNow > 0) {
+      showFeedback(
+        `Disponibilidad activada. Se asignaron automaticamente ${totalNow} solicitud(es) en cola (${assigned.conductor} conductor, ${assigned.dni} DNI, ${assigned.reportes} reclamo).`,
+        "success"
+      );
+    } else {
+      showFeedback(next ? "Disponibilidad activada para recibir nuevas solicitudes." : "Cola en pausa. No recibiras nuevas asignaciones automaticas.", "success");
+    }
+    await loadDashboardData();
+  } catch (err) {
+    showFeedback(err.message || "No se pudo cambiar tu disponibilidad.", "error");
+  } finally {
+    state.busy = false;
+    renderAvailability();
+  }
+});
+
+els.createReviewerForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const checkedRoles = Array.from(document.querySelectorAll('input[name="rev-role"]:checked')).map((el) => el.value);
+  if (checkedRoles.length === 0) {
+    showFeedback("Selecciona al menos un rol interno para el revisor.", "error");
+    return;
+  }
+  const maxVal = Number(els.revMax.value || "10");
+  state.busy = true;
+  els.createReviewerBtn.disabled = true;
+  showFeedback("");
+  try {
+    await apiRequest("/admin/reviewers", {
+      method: "POST",
+      body: JSON.stringify({
+        nombres: els.revNombres.value.trim(),
+        apellidos: els.revApellidos.value.trim(),
+        correo: els.revCorreo.value.trim(),
+        telefono: els.revTelefono.value.trim(),
+        password: els.revPassword.value,
+        roles: checkedRoles,
+        max_pendientes: Number.isFinite(maxVal) ? maxVal : 10
+      })
+    });
+    els.createReviewerForm.reset();
+    els.revMax.value = "10";
+    showFeedback("Empleado revisor registrado y activado en la cola de asignaciones.", "success");
+    await loadDashboardData();
+  } catch (err) {
+    showFeedback(err.message || "No se pudo registrar al empleado.", "error");
+  } finally {
+    state.busy = false;
+    els.createReviewerBtn.disabled = false;
+  }
+});
+
+els.refreshBtn.addEventListener("click", async () => {
+  showFeedback("");
+  try {
+    await loadDashboardData();
+  } catch (err) {
+    showFeedback(err.message || "Error al actualizar datos.", "error");
+  }
+});
+
+els.logoutBtn.addEventListener("click", async () => {
+  try {
+    await apiRequest("/auth/logout", { method: "POST" }, false);
+  } catch {
+    // Ignorar error de logout en red al limpiar sesion local.
+  }
+  clearSession();
+  renderAuthGate();
+});
+
+for (const btn of els.tabButtons) {
+  btn.addEventListener("click", () => {
+    state.activeTab = btn.dataset.tab;
+    state.selectedId = null;
+    syncRoleControls();
+    renderQueue();
+    renderInspector();
+    renderTeam();
+  });
+}
+
+for (const btn of els.scopeButtons) {
+  btn.addEventListener("click", async () => {
+    state.scopeFilter = btn.dataset.scope;
+    state.selectedId = null;
+    syncRoleControls();
+    try {
+      await loadDashboardData();
+    } catch (err) {
+      showFeedback(err.message || "Error al cambiar alcance.", "error");
+    }
+  });
+}
+
+for (const btn of els.filterButtons) {
+  btn.addEventListener("click", async () => {
+    state.statusFilter = btn.dataset.status;
+    state.selectedId = null;
+    for (const other of els.filterButtons) {
+      other.classList.toggle("active", other === btn);
+    }
+    try {
+      await loadDashboardData();
+    } catch (err) {
+      showFeedback(err.message || "Error al filtrar solicitudes.", "error");
+    }
+  });
+}
+
+els.searchInput.addEventListener("input", () => {
+  state.searchQuery = els.searchInput.value;
+  renderQueue();
+  renderInspector();
+});
+
+els.modalCloseBtn.addEventListener("click", closeDocumentModal);
+els.docModal.addEventListener("click", (e) => {
+  if (e.target === els.docModal) {
+    closeDocumentModal();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !els.docModal.hidden) {
+    closeDocumentModal();
+  }
+});
+
+(async function bootstrap() {
+  const params = new URLSearchParams(window.location.search);
+  const queryApi = params.get("api");
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      state.apiBase = saved.apiBase || "";
+      state.accessToken = saved.accessToken || "";
+      state.refreshToken = saved.refreshToken || "";
+      state.user = saved.user || null;
+      state.roles = saved.roles || [];
+    }
+  } catch {
+    clearSession();
+  }
+  if (queryApi) {
+    state.apiBase = queryApi;
+  }
+  els.apiBaseInput.value = state.apiBase;
+  renderAuthGate();
+  if (state.accessToken && hasReviewerRole(state.roles)) {
+    try {
+      await loadDashboardData();
+    } catch (err) {
+      showFeedback(err.message || "No se pudo cargar el expediente inicial.", "error");
+    }
+  }
+})();

@@ -23,11 +23,19 @@ func saveVerification(ctx context.Context, tx pgx.Tx, user uuid.UUID, p identity
 	if verified || pending {
 		return httpx.Conflict("CONFLICT", "Existe una verificacion activa.")
 	}
+	var reviewerID *uuid.UUID
+	if result.Status == "pendiente" || result.Status == "en_revision" {
+		var rErr error
+		reviewerID, rErr = pickAvailableReviewerTx(ctx, tx, []string{"moderador", "admin"}, []uuid.UUID{user})
+		if rErr != nil {
+			return rErr
+		}
+	}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO verificacion_identidad(usuario_id,tipo_documento,numero_documento,pais_emisor_id,proveedor,referencia_proveedor,estado,motivo_rechazo,verificado_at)
+		INSERT INTO verificacion_identidad(usuario_id,tipo_documento,numero_documento,pais_emisor_id,proveedor,referencia_proveedor,estado,motivo_rechazo,verificado_at,asignado_a,asignado_at)
 		VALUES($1,'DNI',$2,(SELECT id FROM pais
-		WHERE codigo_iso2='PE'),$3,$4,$5::varchar,NULLIF($6,''),CASE WHEN $5='aprobado' THEN now() END)
-		RETURNING id`, user, p.Numero, result.Provider, result.Reference, result.Status, result.RejectionReason).Scan(id)
+		WHERE codigo_iso2='PE'),$3,$4,$5::varchar,NULLIF($6,''),CASE WHEN $5='aprobado' THEN now() END,$7,CASE WHEN $7::uuid IS NOT NULL THEN now() ELSE NULL END)
+		RETURNING id`, user, p.Numero, result.Provider, result.Reference, result.Status, result.RejectionReason, reviewerID).Scan(id)
 	if err != nil {
 		return err
 	}
@@ -56,18 +64,33 @@ func privateDocStatusForVerificationDecision(estado string) string {
 	return "vigente"
 }
 
-func setVerificationDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, p decision) error {
+func setVerificationDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, isAdmin bool, p decision) error {
 	var user uuid.UUID
+	var asignadoA *uuid.UUID
+	var currentEstado string
 	err := tx.QueryRow(ctx, `
-		UPDATE verificacion_identidad
-		SET estado=$2::varchar,revisado_por=$3,motivo_rechazo=CASE WHEN $2='rechazado' THEN $4 END,
-		verificado_at=CASE WHEN $2='aprobado' THEN now() END,updated_at=now()
-		WHERE id=$1 AND estado IN ('pendiente','en_revision')
-		RETURNING usuario_id`, id, p.Estado, actor, p.Motivo).Scan(&user)
+		SELECT usuario_id,asignado_a,estado
+		FROM verificacion_identidad
+		WHERE id=$1
+		FOR UPDATE`, id).Scan(&user, &asignadoA, &currentEstado)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.Conflict("CONFLICT", "Solicitud inexistente o revisada.")
 	}
 	if err != nil {
+		return err
+	}
+	if currentEstado != "pendiente" && currentEstado != "en_revision" {
+		return httpx.Conflict("CONFLICT", "Solicitud inexistente o revisada.")
+	}
+	if !isAdmin && (asignadoA == nil || *asignadoA != actor) {
+		return httpx.Forbidden("Esta solicitud esta asignada a otro revisor.")
+	}
+	if _, err = tx.Exec(ctx, `
+		UPDATE verificacion_identidad
+		SET estado=$2::varchar,revisado_por=$3,motivo_rechazo=CASE WHEN $2='rechazado' THEN $4 END,
+		verificado_at=CASE WHEN $2='aprobado' THEN now() END,
+		asignado_a=COALESCE(asignado_a,$3),asignado_at=COALESCE(asignado_at,now()),updated_at=now()
+		WHERE id=$1`, id, p.Estado, actor, p.Motivo); err != nil {
 		return err
 	}
 	docEstado := privateDocStatusForVerificationDecision(p.Estado)

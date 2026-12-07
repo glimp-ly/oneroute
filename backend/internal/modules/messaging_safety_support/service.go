@@ -41,12 +41,13 @@ var criticalNotificationCategories = map[string]struct{}{
 }
 
 type Service struct {
-	repo         messagingStore
-	identityPort contracts.IdentityPort
-	hub          *realtime.Hub
-	pushProvider realtime.PushProvider
-	storage      storage.PresignedStorage
-	logger       *slog.Logger
+	repo          messagingStore
+	identityPort  contracts.IdentityPort
+	reviewerQueue contracts.ReviewerQueuePort
+	hub           *realtime.Hub
+	pushProvider  realtime.PushProvider
+	storage       storage.PresignedStorage
+	logger        *slog.Logger
 }
 
 func NewService(repo *Repository, identityPort contracts.IdentityPort, hub *realtime.Hub, pushProvider realtime.PushProvider, logger *slog.Logger) *Service {
@@ -69,6 +70,14 @@ func NewService(repo *Repository, identityPort contracts.IdentityPort, hub *real
 // SetStorage attaches the R2/S3 presigned storage provider to the module service.
 func (s *Service) SetStorage(st storage.PresignedStorage) {
 	s.storage = st
+}
+
+// SetReviewerQueue attaches the reviewer auto-assignment port to the module service and repository.
+func (s *Service) SetReviewerQueue(q contracts.ReviewerQueuePort) {
+	s.reviewerQueue = q
+	if r, ok := s.repo.(*Repository); ok && r != nil {
+		r.SetReviewerQueue(q)
+	}
 }
 
 // Ensure Service implements contracts.NotificationPort

@@ -79,11 +79,11 @@ func withRolledBackTx(t *testing.T, fn func(ctx context.Context, tx pgx.Tx)) {
 func TestSeedDevPasswordHashesIntegration(t *testing.T) {
 	withRolledBackTx(t, func(ctx context.Context, tx pgx.Tx) {
 		emails := []string{
-			"admin@rutacompartida.pe",
-			"conductor@rutacompartida.pe",
-			"pasajero1@rutacompartida.pe",
-			"pasajero2@rutacompartida.pe",
-			"nuevo@rutacompartida.pe",
+			"admin@oneroute.pe",
+			"conductor@oneroute.pe",
+			"pasajero1@oneroute.pe",
+			"pasajero2@oneroute.pe",
+			"nuevo@oneroute.pe",
 		}
 		for _, email := range emails {
 			var hash string

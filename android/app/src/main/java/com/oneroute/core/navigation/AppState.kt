@@ -54,8 +54,11 @@ class AppState {
     var driverModeEnabled by mutableStateOf(false)
         private set
 
+    val canUseDriverMode: Boolean
+        get() = !isAuthenticated || driverApproved
+
     val activeTripRole: TripRole
-        get() = if (driverModeEnabled) TripRole.DRIVER else TripRole.PASSENGER
+        get() = if (driverModeEnabled && canUseDriverMode) TripRole.DRIVER else TripRole.PASSENGER
 
     val scheduledTripsForActiveRole: List<ScheduledTrip>
         get() = scheduledTrips.filter { it.role == activeTripRole }
@@ -151,6 +154,9 @@ class AppState {
         userRoles = roles.ifEmpty { listOf("pasajero") }
         this.identityVerified = identityVerified
         this.driverApproved = driverApproved
+        if (!driverApproved) {
+            driverModeEnabled = false
+        }
         isAuthenticated = true
         authError = null
     }
@@ -178,6 +184,9 @@ class AppState {
         }
         remoteUserId = userId.takeIf { it.isNotBlank() }
         this.identityVerified = identityVerified
+        if (!driverApproved) {
+            driverModeEnabled = false
+        }
         isAuthenticated = true
         authError = null
     }
@@ -221,6 +230,7 @@ class AppState {
         userRoles = listOf("pasajero")
         identityVerified = false
         driverApproved = false
+        driverModeEnabled = false
         authBusy = false
         authError = null
         bookingsBusy = false
@@ -818,7 +828,7 @@ class AppState {
     }
 
     fun toggleDriverMode(enabled: Boolean) {
-        driverModeEnabled = enabled
+        driverModeEnabled = enabled && canUseDriverMode
     }
 
     fun selectPayment(id: String) {

@@ -31,7 +31,7 @@ Ejecuta esta lista de comprobacion para validar que la conexion a Neon `dev`, lo
    ```bash
    cd backend && docker compose ps
    ```
-   - Si `rutacompartida_mailpit` esta levantado, verifica Web UI / API: `curl --noproxy '*' -sf http://127.0.0.1:8025/api/v1/info`.
+   - Si `oneroute_mailpit` esta levantado, verifica Web UI / API: `curl --noproxy '*' -sf http://127.0.0.1:8025/api/v1/info`.
 
 3. **Verificar Android (`android/`):**
    ```bash

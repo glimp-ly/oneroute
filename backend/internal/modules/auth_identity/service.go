@@ -17,35 +17,43 @@ import (
 )
 
 type Dependencies struct {
-	Wallet         contracts.WalletPort
-	OTP            providers.OTPProvider
-	Identity       providers.IdentityProvider
-	Storage        storage.PresignedStorage
-	GoogleVerifier GoogleTokenVerifier
-	OTPTTL         time.Duration
+	Wallet           contracts.WalletPort
+	OTP              providers.OTPProvider
+	Identity         providers.IdentityProvider
+	Storage          storage.PresignedStorage
+	GoogleVerifier   GoogleTokenVerifier
+	ReportDispatcher contracts.ReportQueueDispatcher
+	OTPTTL           time.Duration
 }
 type Service struct {
-	wallet         contracts.WalletPort
-	otp            providers.OTPProvider
-	identity       providers.IdentityProvider
-	storage        storage.PresignedStorage
-	googleVerifier GoogleTokenVerifier
-	otpTTL         time.Duration
-	repo           *Repository
-	tokens         *auth.Manager
+	wallet           contracts.WalletPort
+	otp              providers.OTPProvider
+	identity         providers.IdentityProvider
+	storage          storage.PresignedStorage
+	googleVerifier   GoogleTokenVerifier
+	reportDispatcher contracts.ReportQueueDispatcher
+	otpTTL           time.Duration
+	repo             *Repository
+	tokens           *auth.Manager
 }
 
 func NewService(r *Repository, m *auth.Manager, d Dependencies) *Service {
 	return &Service{
-		repo:           r,
-		tokens:         m,
-		wallet:         d.Wallet,
-		otp:            d.OTP,
-		identity:       d.Identity,
-		storage:        d.Storage,
-		googleVerifier: d.GoogleVerifier,
-		otpTTL:         d.OTPTTL,
+		repo:             r,
+		tokens:           m,
+		wallet:           d.Wallet,
+		otp:              d.OTP,
+		identity:         d.Identity,
+		storage:          d.Storage,
+		googleVerifier:   d.GoogleVerifier,
+		reportDispatcher: d.ReportDispatcher,
+		otpTTL:           d.OTPTTL,
 	}
+}
+
+// SetReportDispatcher attaches the cross-module report queue dispatcher.
+func (s *Service) SetReportDispatcher(d contracts.ReportQueueDispatcher) {
+	s.reportDispatcher = d
 }
 
 // Rotation takes a row lock so concurrent refreshes cannot reuse a credential.

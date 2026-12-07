@@ -422,7 +422,7 @@ func TestMailpitConsoleOTPProvider_SendOTP(t *testing.T) {
 		var logBuf bytes.Buffer
 		logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 
-		provider := NewMailpitConsoleOTPProvider("127.0.0.1", "1", "no-reply@rutacompartida.local", "mailpit_console", logger)
+		provider := NewMailpitConsoleOTPProvider("127.0.0.1", "1", "no-reply@oneroute.local", "mailpit_console", logger)
 		err := provider.SendOTP(ctx, OTPMessage{
 			Destination: "+51987654321",
 			Channel:     "sms",
@@ -461,9 +461,9 @@ func TestMailpitConsoleOTPProvider_SendOTP(t *testing.T) {
 		var logBuf bytes.Buffer
 		logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 
-		provider := NewMailpitConsoleOTPProvider(host, port, "no-reply@rutacompartida.local", "mailpit_console", logger)
+		provider := NewMailpitConsoleOTPProvider(host, port, "no-reply@oneroute.local", "mailpit_console", logger)
 		err = provider.SendOTP(ctx, OTPMessage{
-			Destination: "pasajero@rutacompartida.pe",
+			Destination: "pasajero@oneroute.pe",
 			Channel:     "correo",
 			Purpose:     "registro",
 			Code:        "918273",
@@ -478,11 +478,11 @@ func TestMailpitConsoleOTPProvider_SendOTP(t *testing.T) {
 		}
 
 		msg := captured.snapshot()
-		if msg.mailFrom != "<no-reply@rutacompartida.local>" {
-			t.Fatalf("MAIL FROM = %q, want <no-reply@rutacompartida.local>", msg.mailFrom)
+		if msg.mailFrom != "<no-reply@oneroute.local>" {
+			t.Fatalf("MAIL FROM = %q, want <no-reply@oneroute.local>", msg.mailFrom)
 		}
-		if msg.rcptTo != "<pasajero@rutacompartida.pe>" {
-			t.Fatalf("RCPT TO = %q, want <pasajero@rutacompartida.pe>", msg.rcptTo)
+		if msg.rcptTo != "<pasajero@oneroute.pe>" {
+			t.Fatalf("RCPT TO = %q, want <pasajero@oneroute.pe>", msg.rcptTo)
 		}
 		if !strings.Contains(msg.body, "918273") {
 			t.Fatalf("SMTP body did not contain OTP code 918273: %s", msg.body)

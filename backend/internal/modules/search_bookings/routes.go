@@ -28,30 +28,25 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 		r.With(mw.RequireAuth).Post("/trips/{id}/quote", h.handleQuoteTrip)
 		r.With(
 			mw.RequireAuth,
-			mw.RequireVerifiedIdentity,
 			mw.CheckActiveRestrictions("pasajero"),
 		).Post("/trips/{id}/requests", h.handleCreateRequest)
-		r.With(mw.RequireAuth, mw.RequireVerifiedIdentity).Delete("/requests/{id}", h.handleCancelRequest)
+		r.With(mw.RequireAuth).Delete("/requests/{id}", h.handleCancelRequest)
 
 		r.With(
 			mw.RequireAuth,
-			mw.RequireVerifiedIdentity,
 			mw.CheckActiveRestrictions("pasajero"),
 		).Post("/reservations/{id}/confirm", h.handleConfirmReservation)
 		r.With(mw.RequireAuth).Get("/reservations/mine", h.handleListMyBookings)
 		r.With(
 			mw.RequireAuth,
-			mw.RequireVerifiedIdentity,
 			mw.CheckActiveRestrictions("pasajero"),
 		).Post("/reservations/{id}/modify-pickup", h.handleModifyPickup)
 		r.With(
 			mw.RequireAuth,
-			mw.RequireVerifiedIdentity,
 			mw.CheckActiveRestrictions("pasajero"),
 		).Post("/reservations/{id}/modify-destination", h.handleModifyDestination)
 		r.With(
 			mw.RequireAuth,
-			mw.RequireVerifiedIdentity,
 			mw.CheckActiveRestrictions("pasajero"),
 		).Post("/reservations/{id}/modify-seats", h.handleModifySeats)
 		return

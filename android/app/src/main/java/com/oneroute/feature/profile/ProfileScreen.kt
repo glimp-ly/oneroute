@@ -224,7 +224,7 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                 MainTab.PERFIL,
                 onSelect = nav::selectTab,
                 tripBadge = state.scheduledTripsForActiveRole.size,
-                driverMode = state.driverModeEnabled
+                driverMode = state.driverModeEnabled && state.canUseDriverMode
             )
         },
         containerColor = CanvasBackground
@@ -384,12 +384,10 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                             }
                         }
                     } else {
-                        val needsDni = !state.identityVerified
+                        val driverPending = driverEstado in setOf("pendiente", "en_revision")
+                        val driverRejected = driverEstado == "rechazado"
                         AppCard(
-                            onClick = {
-                                if (needsDni) nav.navigate(Route.DocumentVerification)
-                                else nav.navigate(Route.VehicleRegistration)
-                            },
+                            onClick = { nav.navigate(Route.VehicleRegistration) },
                             container = SoftContainer,
                             corner = 22
                         ) {
@@ -399,22 +397,27 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 IconBubble(
-                                    icon = if (needsDni) Icons.Rounded.VerifiedUser else Icons.Rounded.DirectionsCar,
+                                    icon = Icons.Rounded.DirectionsCar,
                                     size = 42,
                                     container = PrimaryContainer,
                                     tint = PrimaryBlueDark
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = if (needsDni) "Verifica tu DNI para conducir" else "Registra tu vehículo",
+                                        text = when {
+                                            driverPending -> "Solicitud de conductor en revisión"
+                                            driverRejected -> "Postulación de conductor observada"
+                                            else -> "Postular como conductor"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = if (needsDni) {
-                                            "Primero valida tu identidad para habilitar la postulación de conductor."
-                                        } else {
-                                            "Adjunta licencia, SOAT y tarjeta de propiedad para publicar viajes."
+                                        text = when {
+                                            driverPending -> "Un revisor validará tus documentos antes de activar el modo conductor."
+                                            driverRejected -> driverStatus?.observaciones?.takeIf { it.isNotBlank() }
+                                                ?: "Revisa tus datos, DNI, licencia, SOAT y tarjeta de propiedad."
+                                            else -> "Adjunta tu DNI (frente y reverso), placa, licencia, SOAT y tarjeta de propiedad."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
@@ -478,10 +481,11 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                             )
                             HorizontalDivider(color = OutlineSoft)
                         }
+                        val showDriverWallets = state.driverModeEnabled && state.canUseDriverMode
                         SettingsRow(
                             icon = Icons.Rounded.AccountBalanceWallet,
-                            title = if (state.driverModeEnabled) "Billeteras de Conductor" else "Billetera y Pagos",
-                            subtitle = if (state.driverModeEnabled) {
+                            title = if (showDriverWallets) "Billeteras de Conductor" else "Billetera y Pagos",
+                            subtitle = if (showDriverWallets) {
                                 "Ganancias S/ ${"%.0f".format(state.earningsWalletBalance)} • Comisiones S/ ${"%.0f".format(state.commissionWalletBalance)}"
                             } else {
                                 "Saldo Pasajero S/ ${"%.0f".format(state.passengerWalletBalance)} PEN"

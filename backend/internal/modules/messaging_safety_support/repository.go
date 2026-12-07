@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 )
@@ -54,11 +55,17 @@ type messagingStore interface {
 var _ messagingStore = (*Repository)(nil)
 
 type Repository struct {
-	pool *pgxpool.Pool
+	pool          *pgxpool.Pool
+	reviewerQueue contracts.ReviewerQueuePort
 }
 
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
+}
+
+// SetReviewerQueue attaches the reviewer assignment port for new reports.
+func (r *Repository) SetReviewerQueue(q contracts.ReviewerQueuePort) {
+	r.reviewerQueue = q
 }
 
 func limaLocation() *time.Location {
@@ -854,9 +861,17 @@ func (r *Repository) CreateReport(ctx context.Context, reporterID uuid.UUID, req
 		}
 	}
 
+	var responsableID *uuid.UUID
+	if r.reviewerQueue != nil {
+		responsableID, err = r.reviewerQueue.PickAvailableReviewer(ctx, tx, supportStaffRoles, []uuid.UUID{reporterID, req.ReportadoID})
+		if err != nil {
+			return nil, db.MapPgError(err)
+		}
+	}
+
 	_, err = tx.Exec(ctx, `
-		INSERT INTO investigacion (reporte_id, estado) VALUES ($1, 'abierta') ON CONFLICT DO NOTHING
-	`, rep.ID)
+		INSERT INTO investigacion (reporte_id, responsable_id, estado) VALUES ($1, $2, 'abierta') ON CONFLICT DO NOTHING
+	`, rep.ID, responsableID)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}

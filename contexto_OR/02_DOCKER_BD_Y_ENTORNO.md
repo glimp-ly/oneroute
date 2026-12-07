@@ -22,7 +22,7 @@ Ya **no se ejecuta PostgreSQL ni MinIO local en Docker**. Todo el equipo de 6 in
 
 El esquema base y los datos iniciales ya viven cargados de forma centralizada en la rama **`dev`** de Neon (y el esquema + catálogos base en `production`):
 
-1. `backend/db_rutaCompartida.sql`: extensiones (`pgcrypto`, `postgis`), funciones, **73 tablas**, **60 índices** (17 `GIST` + 43 B-tree), **23 triggers** y **4 vistas**.
+1. `backend/db_oneroute.sql`: extensiones (`pgcrypto`, `postgis`), funciones, **73 tablas**, **60 índices** (17 `GIST` + 43 B-tree), **23 triggers** y **4 vistas**.
 2. `backend/seed_bd.sql`: catálogos base obligatorios (`PEN`, `PE`, 5 roles, 4 métodos de pago, categorías de incidentes/reportes/notificaciones, tarifa de comisión inicial 10% y 19 parámetros en `configuracion`).
 3. `backend/seed_dev.sql`: usuarios, vehículos, documentos, 3 billeteras, rutas en Lima, un viaje publicado, reserva confirmada, solicitud pendiente, chat y cupón `BIENVENIDO20`.
 
@@ -57,11 +57,13 @@ Todos los usuarios de prueba comparten la contraseña **`Password123!`** (hashea
 
 | Correo | Nombre | Roles | Estado clave | UUID fijo |
 |---|---|---|---|---|
-| `admin@rutacompartida.pe` | Admin Plataforma | `admin`, `soporte`, `moderador` | Operador interno | `10000000-0000-0000-0000-000000000001` |
-| `conductor@rutacompartida.pe` | Mateo Mendoza Valdez | `pasajero`, `conductor` | DNI y perfil conductor **aprobados**, vehículo `ABC-782` aprobado (4 plazas), licencia + SOAT + tarjeta propiedad aprobados. Billeteras: Pasajero `S/ 45`, Ganancias `S/ 845`, Comisiones `S/ 35`. | `10000000-0000-0000-0000-000000000002` |
-| `pasajero1@rutacompartida.pe` | Lucía Paredes Quispe | `pasajero` | DNI **aprobado**, saldo pasajero `S/ 60`, tiene **1 reserva confirmada** (`RESDEV01`) con chat activo. | `10000000-0000-0000-0000-000000000003` |
-| `pasajero2@rutacompartida.pe` | Diego Valdés Torres | `pasajero` | DNI **aprobado**, saldo pasajero `S/ 30`, tiene **1 solicitud pendiente** para probar aceptación/rechazo. | `10000000-0000-0000-0000-000000000004` |
-| `nuevo@rutacompartida.pe` | Sofía Rojas Chávez | `pasajero` | **Sin verificar DNI** (`identidad_verificada = FALSE`) para probar bloqueo de reservas. | `10000000-0000-0000-0000-000000000005` |
+| `admin@oneroute.pe` | Admin Plataforma | `admin`, `soporte`, `moderador` | Operador interno disponible para revision | `10000000-0000-0000-0000-000000000001` |
+| `conductor@oneroute.pe` | Mateo Mendoza Valdez | `pasajero`, `conductor` | DNI y perfil conductor **aprobados**, vehículo `ABC-782` aprobado (4 plazas), licencia + SOAT + tarjeta propiedad aprobados. Billeteras: Pasajero `S/ 45`, Ganancias `S/ 845`, Comisiones `S/ 35`. | `10000000-0000-0000-0000-000000000002` |
+| `pasajero1@oneroute.pe` | Lucía Paredes Quispe | `pasajero` | DNI **aprobado**, saldo pasajero `S/ 60`, tiene **1 reserva confirmada** (`RESDEV01`) con chat activo. | `10000000-0000-0000-0000-000000000003` |
+| `pasajero2@oneroute.pe` | Diego Valdés Torres | `pasajero` | DNI **aprobado**, saldo pasajero `S/ 30`, tiene **1 solicitud pendiente** para probar aceptación/rechazo. | `10000000-0000-0000-0000-000000000004` |
+| `nuevo@oneroute.pe` | Sofía Rojas Chávez | `pasajero` | **Sin verificar DNI** (`identidad_verificada = FALSE`) para postular como conductora. | `10000000-0000-0000-0000-000000000005` |
+| `revisor1@oneroute.pe` | Carlos Salazar Rios | `moderador`, `soporte` | Revisor interno disponible (`max_pendientes = 10`) | `10000000-0000-0000-0000-000000000006` |
+| `revisor2@oneroute.pe` | Valeria Quispe Leon | `moderador`, `soporte` | Revisor interno disponible (`max_pendientes = 10`) | `10000000-0000-0000-0000-000000000007` |
 
 Otros datos listos:
 - **Viaje publicado:** `32000000-0000-0000-0000-000000000001` (`RTDEV001`), ruta `Miraflores → San Isidro`, `precio_asiento_completo = 24.00`, `capacidad_total = 3`.

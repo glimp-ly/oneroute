@@ -55,14 +55,14 @@ func TestMailpitConsoleOTPProvider_Integration(t *testing.T) {
 		t.Fatalf("generate otp: %v", err)
 	}
 
-	recipient := fmt.Sprintf("otp-test-%s@rutacompartida.local", uuid.NewString()[:8])
+	recipient := fmt.Sprintf("otp-test-%s@oneroute.local", uuid.NewString()[:8])
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	provider := NewMailpitConsoleOTPProvider(
 		smtpHost,
 		smtpPort,
-		"no-reply@rutacompartida.local",
+		"no-reply@oneroute.local",
 		"mailpit_console",
 		logger,
 	)

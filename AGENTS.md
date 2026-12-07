@@ -1,4 +1,4 @@
-# OneRoute / RutaCompartida - Reglas Globales para Agentes
+# One Route - Reglas Globales para Agentes
 
 Este monorepo contiene la aplicacion movil Android (`android/`), el backend modular en Go (`backend/`) y la documentacion tecnica (`contexto_OR/`).
 

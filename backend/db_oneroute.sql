@@ -1,5 +1,5 @@
 -- ============================================================
--- RUTACOMPARTIDA
+-- ONE ROUTE
 -- Esquema integral de base de datos (revisado y ampliado)
 -- Motor: PostgreSQL 16+
 -- Extensiones: pgcrypto, PostGIS
@@ -165,6 +165,14 @@ CREATE TABLE usuario_rol (
     UNIQUE (usuario_id, rol_id)
 );
 
+CREATE TABLE empleado_revisor (
+    usuario_id UUID PRIMARY KEY REFERENCES usuario(id) ON DELETE CASCADE,
+    disponible BOOLEAN NOT NULL DEFAULT TRUE,
+    max_pendientes SMALLINT NOT NULL DEFAULT 10 CHECK (max_pendientes BETWEEN 1 AND 100),
+    ultima_asignacion_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE dispositivo (
     id UUID PRIMARY KEY DEFAULT GEN_RANDOM_UUID(),
     usuario_id UUID NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
@@ -245,6 +253,8 @@ CREATE TABLE verificacion_identidad (
     motivo_rechazo TEXT,
     verificado_at TIMESTAMPTZ,
     revisado_por UUID REFERENCES usuario(id),
+    asignado_a UUID REFERENCES usuario(id),
+    asignado_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (estado IN ('pendiente', 'en_revision', 'aprobado', 'rechazado', 'vencido')),
@@ -335,6 +345,8 @@ CREATE TABLE solicitud_conductor (
     estado VARCHAR(25) NOT NULL DEFAULT 'pendiente',
     observaciones TEXT,
     revisado_por UUID REFERENCES usuario(id),
+    asignado_a UUID REFERENCES usuario(id),
+    asignado_at TIMESTAMPTZ,
     presentado_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     revisado_at TIMESTAMPTZ,
     CHECK (estado IN ('pendiente', 'en_revision', 'aprobado', 'rechazado'))
@@ -1701,6 +1713,10 @@ CREATE INDEX idx_mensaje_chat_ubicacion_gist ON mensaje_chat USING GIST (ubicaci
 -- Índices B-tree complementarios
 CREATE INDEX idx_usuario_estado ON usuario(estado);
 CREATE INDEX idx_usuario_rol_usuario ON usuario_rol(usuario_id) WHERE activo = TRUE;
+CREATE INDEX idx_empleado_revisor_disponible ON empleado_revisor(disponible, ultima_asignacion_at ASC NULLS FIRST);
+CREATE INDEX idx_verificacion_identidad_asignado ON verificacion_identidad(asignado_a, estado) WHERE estado IN ('pendiente', 'en_revision');
+CREATE INDEX idx_solicitud_conductor_asignado ON solicitud_conductor(asignado_a, estado) WHERE estado IN ('pendiente', 'en_revision');
+CREATE INDEX idx_investigacion_responsable_estado ON investigacion(responsable_id, estado) WHERE estado IN ('abierta', 'en_proceso');
 CREATE INDEX idx_usuario_sesion_usuario ON usuario_sesion(usuario_id, expira_at DESC) WHERE revocado_at IS NULL;
 CREATE INDEX idx_codigo_verificacion_usuario ON codigo_verificacion(usuario_id, proposito, created_at DESC);
 CREATE INDEX idx_vehiculo_conductor ON vehiculo(perfil_conductor_id);
@@ -1987,5 +2003,5 @@ GROUP BY v.id, v.codigo, v.conductor_id, v.estado, v.capacidad_total;
 COMMIT;
 
 -- ============================================================
--- FIN DEL ESQUEMA RUTACOMPARTIDA
+-- FIN DEL ESQUEMA ONE ROUTE
 -- ============================================================

@@ -77,7 +77,7 @@ Permite probar tanto cobros exitosos como el flujo crítico del Word (**fallo al
 ### 3.2 `IdentityProvider` (`IDENTITY_PROVIDER=mock`)
 - **En `dev`:**
   - Si `IDENTITY_MOCK_AUTO_APPROVE=true`: al enviar `POST /identity/verification`, el mock valida formato básico (8 dígitos para DNI), aprueba inmediatamente la verificación y marca `usuario.identidad_verificada = TRUE`.
-  - Si `IDENTITY_MOCK_AUTO_APPROVE=false` (por defecto): la solicitud queda en `'pendiente'` / `'en_revision'` y se aprueba o rechaza desde `POST /admin/identity/{id}/review` (usando el usuario `admin@rutacompartida.pe` de `seed_dev.sql`).
+  - Si `IDENTITY_MOCK_AUTO_APPROVE=false` (por defecto): la solicitud queda en `'pendiente'` / `'en_revision'` y se aprueba o rechaza desde `POST /admin/identity/{id}/review` (usando el usuario `admin@oneroute.pe` de `seed_dev.sql`).
   - Convención de prueba negativa: DNI `'00000000'` siempre devuelve rechazo mock (`"Documento inválido de prueba"`).
 - **En producción (`auth_identity`):** reemplazar el adaptador mock por consulta API RENIEC / proveedor KYC biométrico (Truora, Veriff, Metamap o servicio autorizado), manteniendo la misma interfaz `IdentityProvider` sin tocar el resto del módulo.
 
