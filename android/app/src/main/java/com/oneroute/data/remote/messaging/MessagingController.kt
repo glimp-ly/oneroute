@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.PresignedFileUploader
 import kotlinx.coroutines.CoroutineScope
@@ -32,9 +33,18 @@ class MessagingController(
     fun syncChats() {
         if (!state.isAuthenticated) return
         scope.launch {
-            when (val res = repository.fetchChats()) {
-                is ApiResult.Success -> state.replaceConversations(res.data)
-                is ApiResult.Failure -> Unit
+            var succeeded = false
+            state.beginSectionLoad(DataSection.CONVERSATIONS)
+            try {
+                when (val res = repository.fetchChats()) {
+                    is ApiResult.Success -> {
+                        state.replaceConversations(res.data)
+                        succeeded = true
+                    }
+                    is ApiResult.Failure -> Unit
+                }
+            } finally {
+                state.finishSectionLoad(DataSection.CONVERSATIONS, markLoaded = succeeded)
             }
         }
     }
@@ -42,9 +52,19 @@ class MessagingController(
     fun syncChatMessages(reservaId: String) {
         if (!state.isAuthenticated || !isValidUuid(reservaId)) return
         scope.launch {
-            when (val res = repository.fetchChatMessages(reservaId, state.remoteUserId)) {
-                is ApiResult.Success -> state.replaceConversationMessages(reservaId, res.data)
-                is ApiResult.Failure -> Unit
+            val needSkeleton = state.conversations.firstOrNull { it.id == reservaId }?.messages.isNullOrEmpty()
+            var succeeded = !needSkeleton
+            state.beginSectionLoad(DataSection.CHAT_MESSAGES, forceSkeleton = needSkeleton)
+            try {
+                when (val res = repository.fetchChatMessages(reservaId, state.remoteUserId)) {
+                    is ApiResult.Success -> {
+                        state.replaceConversationMessages(reservaId, res.data)
+                        succeeded = true
+                    }
+                    is ApiResult.Failure -> Unit
+                }
+            } finally {
+                state.finishSectionLoad(DataSection.CHAT_MESSAGES, markLoaded = succeeded)
             }
         }
     }
@@ -70,9 +90,18 @@ class MessagingController(
     fun syncNotifications() {
         if (!state.isAuthenticated) return
         scope.launch {
-            when (val res = repository.fetchNotifications()) {
-                is ApiResult.Success -> state.replaceNotifications(res.data)
-                is ApiResult.Failure -> Unit
+            var succeeded = false
+            state.beginSectionLoad(DataSection.NOTIFICATIONS)
+            try {
+                when (val res = repository.fetchNotifications()) {
+                    is ApiResult.Success -> {
+                        state.replaceNotifications(res.data)
+                        succeeded = true
+                    }
+                    is ApiResult.Failure -> Unit
+                }
+            } finally {
+                state.finishSectionLoad(DataSection.NOTIFICATIONS, markLoaded = succeeded)
             }
         }
     }
@@ -88,14 +117,21 @@ class MessagingController(
     fun syncReceivedReports() {
         if (!state.isAuthenticated) return
         scope.launch {
-            when (val res = repository.fetchReceivedReportsRaw()) {
-                is ApiResult.Success -> {
-                    state.replaceReceivedReportCases(res.data.map(repository::toReceivedReportCase))
-                    receivedReportEvidenceUrls = res.data.associate { dto ->
-                        dto.id to dto.evidenciaUrls.ifEmpty { dto.evidencias }
+            var succeeded = false
+            state.beginSectionLoad(DataSection.SAFETY_REPORTS)
+            try {
+                when (val res = repository.fetchReceivedReportsRaw()) {
+                    is ApiResult.Success -> {
+                        state.replaceReceivedReportCases(res.data.map(repository::toReceivedReportCase))
+                        receivedReportEvidenceUrls = res.data.associate { dto ->
+                            dto.id to dto.evidenciaUrls.ifEmpty { dto.evidencias }
+                        }
+                        succeeded = true
                     }
+                    is ApiResult.Failure -> Unit
                 }
-                is ApiResult.Failure -> Unit
+            } finally {
+                state.finishSectionLoad(DataSection.SAFETY_REPORTS, markLoaded = succeeded)
             }
         }
     }
@@ -119,21 +155,34 @@ class MessagingController(
         }
         scope.launch {
             busy = true
-            val objectKey = uploadOptionalEvidence(context, evidenceUri, "descargo").getOrElse { err ->
+            state.beginBlockingOperation(
+                title = "Enviando tu descargo...",
+                subtitle = "Adjuntando evidencia al expediente del reporte",
+                badge = "Descargo"
+            )
+            try {
+                val objectKey = uploadOptionalEvidence(context, evidenceUri, "descargo").getOrElse { err ->
+                    state.endBlockingOperation()
+                    busy = false
+                    onResult(false, err.message ?: "No se pudo subir la evidencia.")
+                    return@launch
+                }
+                when (val res = repository.presentDefense(reportId, clean, listOfNotNull(objectKey))) {
+                    is ApiResult.Success -> {
+                        state.submitReportDefense(reportId, clean)
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(true, "Descargo registrado en servidor")
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(false, res.error.message)
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
                 busy = false
-                onResult(false, err.message ?: "No se pudo subir la evidencia.")
-                return@launch
-            }
-            when (val res = repository.presentDefense(reportId, clean, listOfNotNull(objectKey))) {
-                is ApiResult.Success -> {
-                    state.submitReportDefense(reportId, clean)
-                    busy = false
-                    onResult(true, "Descargo registrado en servidor")
-                }
-                is ApiResult.Failure -> {
-                    busy = false
-                    onResult(false, res.error.message)
-                }
             }
         }
     }
@@ -152,23 +201,35 @@ class MessagingController(
         }
         scope.launch {
             busy = true
-            when (
-                val res = repository.triggerSos(
-                    viajeId = viajeId,
-                    lat = lat,
-                    lng = lng,
-                    description = description,
-                    reservaId = reservaId?.takeIf(::isValidUuid)
-                )
-            ) {
-                is ApiResult.Success -> {
-                    busy = false
-                    onResult(true, "Alerta SOS enviada a central y contactos")
+            state.beginBlockingOperation(
+                title = "Activando alerta SOS...",
+                subtitle = "Notificando a central y contactos de emergencia",
+                badge = "Emergencia SOS"
+            )
+            try {
+                when (
+                    val res = repository.triggerSos(
+                        viajeId = viajeId,
+                        lat = lat,
+                        lng = lng,
+                        description = description,
+                        reservaId = reservaId?.takeIf(::isValidUuid)
+                    )
+                ) {
+                    is ApiResult.Success -> {
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(true, "Alerta SOS enviada a central y contactos")
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(false, res.error.message)
+                    }
                 }
-                is ApiResult.Failure -> {
-                    busy = false
-                    onResult(false, res.error.message)
-                }
+            } finally {
+                state.endBlockingOperation()
+                busy = false
             }
         }
     }
@@ -196,30 +257,43 @@ class MessagingController(
         }
         scope.launch {
             busy = true
-            val objectKey = uploadOptionalEvidence(context, evidenceUri, "incidente").getOrElse { err ->
+            state.beginBlockingOperation(
+                title = "Registrando incidente...",
+                subtitle = "Guardando alerta y evidencias de seguridad",
+                badge = "Seguridad"
+            )
+            try {
+                val objectKey = uploadOptionalEvidence(context, evidenceUri, "incidente").getOrElse { err ->
+                    state.endBlockingOperation()
+                    busy = false
+                    onResult(false, err.message ?: "No se pudo subir la evidencia.")
+                    return@launch
+                }
+                when (
+                    val res = repository.createIncident(
+                        viajeId = viajeId,
+                        description = "[$category] $clean",
+                        lat = lat,
+                        lng = lng,
+                        reservaId = reservaId?.takeIf(::isValidUuid),
+                        evidencias = listOfNotNull(objectKey)
+                    )
+                ) {
+                    is ApiResult.Success -> {
+                        state.reportIncident(viajeId, category, clean)
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(true, "Incidente registrado en servidor")
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(false, res.error.message)
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
                 busy = false
-                onResult(false, err.message ?: "No se pudo subir la evidencia.")
-                return@launch
-            }
-            when (
-                val res = repository.createIncident(
-                    viajeId = viajeId,
-                    description = "[$category] $clean",
-                    lat = lat,
-                    lng = lng,
-                    reservaId = reservaId?.takeIf(::isValidUuid),
-                    evidencias = listOfNotNull(objectKey)
-                )
-            ) {
-                is ApiResult.Success -> {
-                    state.reportIncident(viajeId, category, clean)
-                    busy = false
-                    onResult(true, "Incidente registrado en servidor")
-                }
-                is ApiResult.Failure -> {
-                    busy = false
-                    onResult(false, res.error.message)
-                }
             }
         }
     }
@@ -253,32 +327,45 @@ class MessagingController(
         }
         scope.launch {
             busy = true
-            val objectKey = uploadOptionalEvidence(context, evidenceUri, "reporte").getOrElse { err ->
+            state.beginBlockingOperation(
+                title = "Enviando reclamo formal...",
+                subtitle = "Subiendo evidencia y asignando tu caso a un revisor",
+                badge = "Reclamo"
+            )
+            try {
+                val objectKey = uploadOptionalEvidence(context, evidenceUri, "reporte").getOrElse { err ->
+                    state.endBlockingOperation()
+                    busy = false
+                    onResult(false, err.message ?: "No se pudo subir la evidencia.")
+                    return@launch
+                }
+                val formattedDesc = "[${categories.joinToString(", ")}] $cleanDesc"
+                when (
+                    val res = repository.createReport(
+                        viajeId = viajeId,
+                        reservaId = reservaId,
+                        reportadoId = reportadoId,
+                        description = formattedDesc,
+                        categoriaPrincipalId = categoriaPrincipalId?.takeIf(::isValidUuid),
+                        categoriaNombre = categories.firstOrNull(),
+                        evidencias = listOfNotNull(objectKey)
+                    )
+                ) {
+                    is ApiResult.Success -> {
+                        state.submitUserReport(viajeId, cleanName, categories, cleanDesc)
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(true, "Reporte formal registrado en servidor")
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(false, res.error.message)
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
                 busy = false
-                onResult(false, err.message ?: "No se pudo subir la evidencia.")
-                return@launch
-            }
-            val formattedDesc = "[${categories.joinToString(", ")}] $cleanDesc"
-            when (
-                val res = repository.createReport(
-                    viajeId = viajeId,
-                    reservaId = reservaId,
-                    reportadoId = reportadoId,
-                    description = formattedDesc,
-                    categoriaPrincipalId = categoriaPrincipalId?.takeIf(::isValidUuid),
-                    categoriaNombre = categories.firstOrNull(),
-                    evidencias = listOfNotNull(objectKey)
-                )
-            ) {
-                is ApiResult.Success -> {
-                    state.submitUserReport(viajeId, cleanName, categories, cleanDesc)
-                    busy = false
-                    onResult(true, "Reporte formal registrado en servidor")
-                }
-                is ApiResult.Failure -> {
-                    busy = false
-                    onResult(false, res.error.message)
-                }
             }
         }
     }
@@ -286,12 +373,20 @@ class MessagingController(
     fun syncTickets(onComplete: (List<SupportTicketRemoteDto>) -> Unit = {}) {
         if (!state.isAuthenticated) return
         scope.launch {
-            when (val res = repository.fetchTickets()) {
-                is ApiResult.Success -> {
-                    supportTickets = res.data
-                    onComplete(res.data)
+            var succeeded = false
+            state.beginSectionLoad(DataSection.SUPPORT_TICKETS)
+            try {
+                when (val res = repository.fetchTickets()) {
+                    is ApiResult.Success -> {
+                        supportTickets = res.data
+                        succeeded = true
+                        state.finishSectionLoad(DataSection.SUPPORT_TICKETS, markLoaded = true)
+                        onComplete(res.data)
+                    }
+                    is ApiResult.Failure -> Unit
                 }
-                is ApiResult.Failure -> Unit
+            } finally {
+                state.finishSectionLoad(DataSection.SUPPORT_TICKETS, markLoaded = succeeded)
             }
         }
     }
@@ -317,26 +412,38 @@ class MessagingController(
         }
         scope.launch {
             busy = true
-            when (
-                val res = repository.createTicket(
-                    categoria = categoria,
-                    asunto = cleanSubject,
-                    descripcion = cleanDesc,
-                    prioridad = prioridad,
-                    viajeId = viajeId?.takeIf(::isValidUuid),
-                    reservaId = reservaId?.takeIf(::isValidUuid)
-                )
-            ) {
-                is ApiResult.Success -> {
-                    val created = res.data
-                    supportTickets = listOf(created) + supportTickets.filterNot { it.id == created.id }
-                    busy = false
-                    onResult(created, "Ticket #${created.codigo.ifBlank { created.id.takeLast(6) }} creado")
+            state.beginBlockingOperation(
+                title = "Creando ticket de soporte...",
+                subtitle = "Registrando tu consulta en el centro de ayuda",
+                badge = "Soporte"
+            )
+            try {
+                when (
+                    val res = repository.createTicket(
+                        categoria = categoria,
+                        asunto = cleanSubject,
+                        descripcion = cleanDesc,
+                        prioridad = prioridad,
+                        viajeId = viajeId?.takeIf(::isValidUuid),
+                        reservaId = reservaId?.takeIf(::isValidUuid)
+                    )
+                ) {
+                    is ApiResult.Success -> {
+                        val created = res.data
+                        supportTickets = listOf(created) + supportTickets.filterNot { it.id == created.id }
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(created, "Ticket #${created.codigo.ifBlank { created.id.takeLast(6) }} creado")
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        busy = false
+                        onResult(null, res.error.message)
+                    }
                 }
-                is ApiResult.Failure -> {
-                    busy = false
-                    onResult(null, res.error.message)
-                }
+            } finally {
+                state.endBlockingOperation()
+                busy = false
             }
         }
     }
@@ -344,9 +451,19 @@ class MessagingController(
     fun syncTicketMessages(ticketId: String) {
         if (!state.isAuthenticated || !isValidUuid(ticketId)) return
         scope.launch {
-            when (val res = repository.fetchTicketMessages(ticketId)) {
-                is ApiResult.Success -> activeTicketMessages = res.data
-                is ApiResult.Failure -> Unit
+            val needSkeleton = activeTicketMessages.isEmpty()
+            var succeeded = !needSkeleton
+            state.beginSectionLoad(DataSection.TICKET_MESSAGES, forceSkeleton = needSkeleton)
+            try {
+                when (val res = repository.fetchTicketMessages(ticketId)) {
+                    is ApiResult.Success -> {
+                        activeTicketMessages = res.data
+                        succeeded = true
+                    }
+                    is ApiResult.Failure -> Unit
+                }
+            } finally {
+                state.finishSectionLoad(DataSection.TICKET_MESSAGES, markLoaded = succeeded)
             }
         }
     }

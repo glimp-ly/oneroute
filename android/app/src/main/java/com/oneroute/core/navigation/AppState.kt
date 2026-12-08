@@ -80,6 +80,12 @@ class AppState {
         private set
     var bookingsError by mutableStateOf<String?>(null)
         private set
+    var loadingSections by mutableStateOf<Set<DataSection>>(emptySet())
+        private set
+    var loadedSections by mutableStateOf<Set<DataSection>>(emptySet())
+        private set
+    var activeBlockingOperation by mutableStateOf<BlockingOperation?>(null)
+        private set
     var searchOriginQuery by mutableStateOf("Ovalo de Miraflores")
         private set
     var searchDestinationQuery by mutableStateOf("Centro Empresarial San Isidro")
@@ -240,6 +246,51 @@ class AppState {
         remoteGpsByTrip = emptyMap()
         remoteTripStatusByTrip = emptyMap()
         remoteBoardedTrips = emptySet()
+        loadingSections = emptySet()
+        loadedSections = emptySet()
+        activeBlockingOperation = null
+    }
+
+    fun beginSectionLoad(section: DataSection, forceSkeleton: Boolean = false) {
+        if (forceSkeleton) {
+            loadedSections = loadedSections - section
+        }
+        loadingSections = loadingSections + section
+    }
+
+    fun finishSectionLoad(section: DataSection, markLoaded: Boolean = true) {
+        loadingSections = loadingSections - section
+        if (markLoaded) {
+            loadedSections = loadedSections + section
+        }
+    }
+
+    fun invalidateSection(section: DataSection) {
+        loadedSections = loadedSections - section
+    }
+
+    fun hasSectionCache(section: DataSection): Boolean = section in loadedSections
+
+    fun shouldShowSkeletonFor(section: DataSection): Boolean {
+        if (!isAuthenticated) return false
+        if (activeBlockingOperation != null) return false
+        return section in loadingSections && section !in loadedSections
+    }
+
+    fun beginBlockingOperation(
+        title: String,
+        subtitle: String,
+        badge: String = "Procesando"
+    ) {
+        activeBlockingOperation = BlockingOperation(
+            title = title,
+            subtitle = subtitle,
+            badge = badge
+        )
+    }
+
+    fun endBlockingOperation() {
+        activeBlockingOperation = null
     }
 
     fun updateBookingsBusy(busy: Boolean) {
@@ -1031,6 +1082,30 @@ data class RemoteGpsSnapshot(
     val fraccionAvance: Double,
     val gpsConfiable: Boolean,
     val registradoAt: String? = null
+)
+
+enum class DataSection {
+    HOME_TRIPS,
+    SEARCH_TRIPS,
+    TRIP_DETAIL,
+    MY_TRIPS,
+    PROFILE,
+    WALLET,
+    CONVERSATIONS,
+    CHAT_MESSAGES,
+    NOTIFICATIONS,
+    SUPPORT_TICKETS,
+    TICKET_MESSAGES,
+    SAFETY_REPORTS,
+    DOCUMENTS,
+    VEHICLE_STATUS,
+    EMERGENCY_CONTACTS
+}
+
+data class BlockingOperation(
+    val title: String,
+    val subtitle: String,
+    val badge: String = "Procesando"
 )
 
 private fun String.arrivalAfter(minutes: Int): String {

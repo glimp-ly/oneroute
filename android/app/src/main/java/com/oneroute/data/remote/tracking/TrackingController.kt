@@ -132,12 +132,24 @@ class TrackingController(
     fun startTrip(tripId: String, onError: (String) -> Unit = {}) {
         if (!requireAuth(onError)) return
         scope.launch {
-            when (val result = repository.startTrip(tripId)) {
-                is ApiResult.Success -> {
-                    state.setRemoteTripStatus(tripId, result.data.estado)
-                    subscribeTrip(tripId)
+            state.beginBlockingOperation(
+                title = "Iniciando viaje...",
+                subtitle = "Activando seguimiento y notificando pasajeros",
+                badge = "Viaje en curso"
+            )
+            try {
+                when (val result = repository.startTrip(tripId)) {
+                    is ApiResult.Success -> {
+                        state.setRemoteTripStatus(tripId, result.data.estado)
+                        subscribeTrip(tripId)
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onError(result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -176,14 +188,27 @@ class TrackingController(
     ) {
         if (!requireAuth(onError)) return
         scope.launch {
-            when (val result = repository.completeTrip(tripId)) {
-                is ApiResult.Success -> {
-                    state.setRemoteTripStatus(tripId, result.data.estado)
-                    state.completeActiveTrip(tripId)
-                    unsubscribeTrip(tripId)
-                    onSuccess()
+            state.beginBlockingOperation(
+                title = "Finalizando viaje...",
+                subtitle = "Cerrando ruta y liquidando comprobantes",
+                badge = "Fin de viaje"
+            )
+            try {
+                when (val result = repository.completeTrip(tripId)) {
+                    is ApiResult.Success -> {
+                        state.setRemoteTripStatus(tripId, result.data.estado)
+                        state.completeActiveTrip(tripId)
+                        unsubscribeTrip(tripId)
+                        state.endBlockingOperation()
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onError(result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -216,12 +241,25 @@ class TrackingController(
     ) {
         if (!requireAuth(onError)) return
         scope.launch {
-            when (val result = repository.declareNoShow(reservationId, observations)) {
-                is ApiResult.Success -> {
-                    state.declareNoShow(tripIdForReservation(reservationId), observations)
-                    onSuccess()
+            state.beginBlockingOperation(
+                title = "Registrando ausencia...",
+                subtitle = "Actualizando estado de la reserva",
+                badge = "No-show"
+            )
+            try {
+                when (val result = repository.declareNoShow(reservationId, observations)) {
+                    is ApiResult.Success -> {
+                        state.declareNoShow(tripIdForReservation(reservationId), observations)
+                        state.endBlockingOperation()
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onError(result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -246,16 +284,29 @@ class TrackingController(
     ) {
         if (!requireAuth(onError)) return
         scope.launch {
-            when (val result = repository.earlyFinish(reservationId, lat, lng, description)) {
-                is ApiResult.Success -> {
-                    state.finishTripEarly(
-                        tripId = tripIdForReservation(reservationId),
-                        dropoffPoint = description,
-                        recalculatedPrice = result.data.precioNuevo.toInt()
-                    )
-                    onSuccess()
+            state.beginBlockingOperation(
+                title = "Finalizando tramo anticipado...",
+                subtitle = "Recalculando tarifa por distancia recorrida",
+                badge = "Viaje"
+            )
+            try {
+                when (val result = repository.earlyFinish(reservationId, lat, lng, description)) {
+                    is ApiResult.Success -> {
+                        state.finishTripEarly(
+                            tripId = tripIdForReservation(reservationId),
+                            dropoffPoint = description,
+                            recalculatedPrice = result.data.precioNuevo.toInt()
+                        )
+                        state.endBlockingOperation()
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onError(result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -268,12 +319,25 @@ class TrackingController(
     ) {
         if (!requireAuth(onError)) return
         scope.launch {
-            when (val result = repository.cancelReservation(reservationId, reason)) {
-                is ApiResult.Success -> {
-                    state.cancelScheduledTrip(tripIdForReservation(reservationId), reason)
-                    onSuccess()
+            state.beginBlockingOperation(
+                title = "Cancelando reserva...",
+                subtitle = "Aplicando politica de cancelacion y reembolso",
+                badge = "Cancelacion"
+            )
+            try {
+                when (val result = repository.cancelReservation(reservationId, reason)) {
+                    is ApiResult.Success -> {
+                        state.cancelScheduledTrip(tripIdForReservation(reservationId), reason)
+                        state.endBlockingOperation()
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onError(result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -342,28 +406,41 @@ class TrackingController(
     ) {
         if (!requireAuth(onError)) return
         scope.launch {
-            when (
-                val result = repository.rateReservation(
-                    reservationId = reservationId,
-                    puntuacion = stars,
-                    etiquetas = tags,
-                    comentario = comment.ifBlank { null },
-                    esAnonima = anonymous,
-                    propinaMonto = if (tipAmount > 0) tipAmount.toDouble() else null
-                )
-            ) {
-                is ApiResult.Success -> {
-                    state.submitRating(
-                        tripId = reservationId,
-                        stars = stars,
-                        tags = tags.toSet(),
-                        tip = tipAmount,
-                        comment = comment,
-                        anonymous = anonymous
+            state.beginBlockingOperation(
+                title = "Enviando calificacion...",
+                subtitle = "Guardando tu evaluacion del viaje",
+                badge = "Calificacion"
+            )
+            try {
+                when (
+                    val result = repository.rateReservation(
+                        reservationId = reservationId,
+                        puntuacion = stars,
+                        etiquetas = tags,
+                        comentario = comment.ifBlank { null },
+                        esAnonima = anonymous,
+                        propinaMonto = if (tipAmount > 0) tipAmount.toDouble() else null
                     )
-                    onSuccess()
+                ) {
+                    is ApiResult.Success -> {
+                        state.submitRating(
+                            tripId = reservationId,
+                            stars = stars,
+                            tags = tags.toSet(),
+                            tip = tipAmount,
+                            comment = comment,
+                            anonymous = anonymous
+                        )
+                        state.endBlockingOperation()
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onError(result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }

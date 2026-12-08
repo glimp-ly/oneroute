@@ -60,6 +60,7 @@ import com.oneroute.core.maps.MapPin
 import com.oneroute.core.maps.OneRouteMapView
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.DangerContainer
 import com.oneroute.data.remote.bookings.LocalBookingsController
@@ -106,7 +107,8 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
                 destinationText = destination,
                 seats = passengers,
                 useSpatialFilter = true,
-                dateIso = selectedDateIso
+                dateIso = selectedDateIso,
+                section = DataSection.SEARCH_TRIPS
             )
         }
     }

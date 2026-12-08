@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import com.oneroute.core.components.AppMenuDrawerContent
 import com.oneroute.core.components.LocalOpenAppMenu
+import com.oneroute.core.components.OperationLoadingModal
 import com.oneroute.core.components.SkeletonContentHost
 import com.oneroute.core.components.SkeletonVariant
 import com.oneroute.data.remote.auth.AuthSessionController
@@ -59,9 +60,6 @@ import com.oneroute.feature.trips.RateUserScreen
 import com.oneroute.feature.trips.TripHistoryScreen
 import com.oneroute.feature.trips.TripSummaryScreen
 
-private const val HOME_LOADING_MS = 900L
-private const val DEFAULT_LOADING_MS = 650L
-
 @Composable
 fun AppNavHost(
     state: AppState,
@@ -96,6 +94,8 @@ fun AppNavHost(
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
     val variant = route.skeletonVariant()
+    val section = route.dataSection()
+    val showSkeleton = section != null && state.shouldShowSkeletonFor(section)
     val screen: @Composable () -> Unit = { RouteContent(route, state, nav) }
 
     ModalNavigationDrawer(
@@ -120,16 +120,17 @@ fun AppNavHost(
             LocalTrackingController provides trackingController,
             LocalPaymentsController provides paymentsController
         ) {
-            if (variant == null) {
+            if (variant == null || section == null) {
                 screen()
             } else {
                 SkeletonContentHost(
                     variant = variant,
-                    contentKey = nav.entryId,
-                    shouldAnimate = nav.lastWasForward,
-                    durationMs = if (route == Route.Home) HOME_LOADING_MS else DEFAULT_LOADING_MS,
+                    isLoading = showSkeleton,
                     content = screen
                 )
+            }
+            state.activeBlockingOperation?.let { op ->
+                OperationLoadingModal(operation = op)
             }
         }
     }
@@ -192,6 +193,25 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
         is Route.SupportTicketChat -> SupportTicketChatScreen(route.ticketId, state, nav)
         is Route.SafetyReports -> SafetyReportsScreen(route.tripId, route.initialTab, state, nav)
     }
+}
+
+private fun Route.dataSection(): DataSection? = when (this) {
+    Route.Home -> DataSection.HOME_TRIPS
+    Route.Search -> DataSection.SEARCH_TRIPS
+    is Route.TripDetail -> DataSection.TRIP_DETAIL
+    is Route.MyTrips, Route.TripHistory -> DataSection.MY_TRIPS
+    Route.Profile -> DataSection.PROFILE
+    Route.WalletPayments -> DataSection.WALLET
+    Route.MessagesInbox -> DataSection.CONVERSATIONS
+    is Route.RideChat -> DataSection.CHAT_MESSAGES
+    Route.Notifications -> DataSection.NOTIFICATIONS
+    Route.HelpCenter -> DataSection.SUPPORT_TICKETS
+    is Route.SupportTicketChat -> DataSection.TICKET_MESSAGES
+    is Route.SafetyReports -> DataSection.SAFETY_REPORTS
+    Route.DocumentVerification -> DataSection.DOCUMENTS
+    Route.VehicleRegistration -> DataSection.VEHICLE_STATUS
+    Route.EmergencyContacts -> DataSection.EMERGENCY_CONTACTS
+    else -> null
 }
 
 private fun Route.skeletonVariant(): SkeletonVariant? = when (this) {

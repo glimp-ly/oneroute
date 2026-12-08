@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.data.model.WalletTransaction
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,7 @@ class PaymentsController(
         scope.launch {
             busy = true
             errorMessage = null
+            state.beginSectionLoad(DataSection.WALLET)
             try {
                 when (val overviewRes = repository.getWallets()) {
                     is ApiResult.Success -> {
@@ -78,6 +80,7 @@ class PaymentsController(
                     transactions = remoteTransactions
                 )
             } finally {
+                state.finishSectionLoad(DataSection.WALLET, markLoaded = loadedFromBackend)
                 busy = false
             }
         }
@@ -105,11 +108,17 @@ class PaymentsController(
         scope.launch {
             busy = true
             errorMessage = null
+            state.beginBlockingOperation(
+                title = "Procesando recarga...",
+                subtitle = "Acreditando saldo en tu billetera One Route",
+                badge = "Billetera"
+            )
             try {
                 when (val res = repository.rechargeWallet(normalizedTipo, monto)) {
                     is ApiResult.Success -> {
                         val dto = res.data
                         syncWallets()
+                        state.endBlockingOperation()
                         onResult(
                             true,
                             "Recarga de S/ ${String.format(Locale.US, "%.2f", dto.monto)} PEN acreditada."
@@ -117,10 +126,12 @@ class PaymentsController(
                     }
                     is ApiResult.Failure -> {
                         errorMessage = res.error.message
+                        state.endBlockingOperation()
                         onResult(false, res.error.message)
                     }
                 }
             } finally {
+                state.endBlockingOperation()
                 busy = false
             }
         }
@@ -145,6 +156,11 @@ class PaymentsController(
         scope.launch {
             busy = true
             errorMessage = null
+            state.beginBlockingOperation(
+                title = "Procesando retiro...",
+                subtitle = "Validando cuenta y registrando transferencia",
+                badge = "Retiro"
+            )
             try {
                 when (
                     val res = repository.withdrawEarnings(
@@ -157,6 +173,7 @@ class PaymentsController(
                     is ApiResult.Success -> {
                         val dto = res.data
                         syncWallets()
+                        state.endBlockingOperation()
                         onResult(
                             true,
                             "Retiro por S/ ${String.format(Locale.US, "%.2f", dto.monto)} PEN procesado."
@@ -164,10 +181,12 @@ class PaymentsController(
                     }
                     is ApiResult.Failure -> {
                         errorMessage = res.error.message
+                        state.endBlockingOperation()
                         onResult(false, res.error.message)
                     }
                 }
             } finally {
+                state.endBlockingOperation()
                 busy = false
             }
         }
@@ -196,6 +215,11 @@ class PaymentsController(
         scope.launch {
             busy = true
             errorMessage = null
+            state.beginBlockingOperation(
+                title = "Validando codigo promocional...",
+                subtitle = "Verificando vigencia y descuento aplicable",
+                badge = "Promocion"
+            )
             try {
                 when (val res = repository.validatePromotion(clean, effectiveMonto, reservaId)) {
                     is ApiResult.Success -> {
@@ -207,14 +231,17 @@ class PaymentsController(
                         } else {
                             "Descuento S/ ${String.format(Locale.US, "%.2f", res.data.valor)} PEN"
                         }
+                        state.endBlockingOperation()
                         onResult(true, "Codigo ${res.data.codigo} valido: $discountLabel.")
                     }
                     is ApiResult.Failure -> {
                         lastPromo = null
+                        state.endBlockingOperation()
                         onResult(false, res.error.message)
                     }
                 }
             } finally {
+                state.endBlockingOperation()
                 busy = false
             }
         }
@@ -231,18 +258,26 @@ class PaymentsController(
         scope.launch {
             busy = true
             errorMessage = null
+            state.beginBlockingOperation(
+                title = "Reintentando pago...",
+                subtitle = "Verificando transaccion con la pasarela",
+                badge = "Pago"
+            )
             try {
                 when (val res = repository.retryPayment(pagoId)) {
                     is ApiResult.Success -> {
                         syncWallets()
+                        state.endBlockingOperation()
                         onResult(true, "Pago actualizado: ${res.data.estado}.")
                     }
                     is ApiResult.Failure -> {
                         errorMessage = res.error.message
+                        state.endBlockingOperation()
                         onResult(false, res.error.message)
                     }
                 }
             } finally {
+                state.endBlockingOperation()
                 busy = false
             }
         }
@@ -260,18 +295,26 @@ class PaymentsController(
         scope.launch {
             busy = true
             errorMessage = null
+            state.beginBlockingOperation(
+                title = "Cambiando metodo de pago...",
+                subtitle = "Actualizando reserva a pago en efectivo",
+                badge = "Pago"
+            )
             try {
                 when (val res = repository.switchToCash(pagoId, motivo)) {
                     is ApiResult.Success -> {
                         syncWallets()
+                        state.endBlockingOperation()
                         onResult(true, "Pago cambiado a efectivo. Pendiente de confirmacion del conductor.")
                     }
                     is ApiResult.Failure -> {
                         errorMessage = res.error.message
+                        state.endBlockingOperation()
                         onResult(false, res.error.message)
                     }
                 }
             } finally {
+                state.endBlockingOperation()
                 busy = false
             }
         }

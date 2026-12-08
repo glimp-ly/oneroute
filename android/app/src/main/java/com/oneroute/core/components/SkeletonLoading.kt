@@ -1,13 +1,17 @@
 package com.oneroute.core.components
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,11 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -42,7 +43,6 @@ import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.ShimmerBase
 import com.oneroute.core.theme.ShimmerHighlight
-import kotlinx.coroutines.delay
 
 enum class SkeletonVariant(val hasBottomBar: Boolean) {
     HOME(true),
@@ -276,20 +276,28 @@ private fun SkeletonFor(variant: SkeletonVariant) {
 @Composable
 fun SkeletonContentHost(
     variant: SkeletonVariant,
-    contentKey: Any,
-    shouldAnimate: Boolean,
+    isLoading: Boolean,
     modifier: Modifier = Modifier,
-    durationMs: Long = 650L,
     content: @Composable () -> Unit
 ) {
-    var loading by remember(contentKey) { mutableStateOf(shouldAnimate) }
-    LaunchedEffect(contentKey) {
-        if (shouldAnimate) {
-            delay(durationMs)
-            loading = false
+    Box(modifier = modifier.fillMaxSize()) {
+        content()
+        AnimatedVisibility(
+            visible = isLoading,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(220))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CanvasBackground)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+            ) {
+                SkeletonFor(variant)
+            }
         }
-    }
-    Crossfade(targetState = loading, animationSpec = tween(260), modifier = modifier, label = "skeletonCrossfade") { isLoading ->
-        if (isLoading) SkeletonFor(variant) else content()
     }
 }

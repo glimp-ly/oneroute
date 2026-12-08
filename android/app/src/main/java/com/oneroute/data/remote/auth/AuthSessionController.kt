@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.BuildConfig
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.LocalFilePayload
 import com.oneroute.core.network.PresignedFileUploader
@@ -57,13 +58,14 @@ class AuthSessionController(
         return when (val result = repository.restoreSession()) {
             is ApiResult.Success -> {
                 applyMeProfile(result.data)
+                state.finishSectionLoad(DataSection.PROFILE, markLoaded = true)
                 repository.currentAccessToken()?.let { token ->
                     webSocketClient.connect(token)
                 }
                 if (result.data.id.isNotBlank()) {
                     webSocketClient.subscribe("user:${result.data.id}")
                 }
-                refreshEmergencyContacts()
+                syncEmergencyContacts()
                 syncIdentityVerification()
                 syncDriverStatus()
                 true
@@ -86,43 +88,56 @@ class AuthSessionController(
         scope.launch {
             state.updateAuthBusy(true)
             state.updateAuthError(null)
-            when (val result = repository.login(email, password, rememberMe = rememberMe)) {
-                is ApiResult.Success -> {
-                    val data = result.data
-                    val user = data.user
-                    val fullName = listOfNotNull(user?.nombres, user?.apellidos)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                    val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
-                    state.applyLoginSession(
-                        userId = user?.id.orEmpty(),
-                        fullName = fullName,
-                        email = user?.correo ?: email.trim().lowercase(),
-                        phone = user?.telefono.orEmpty(),
-                        identityVerified = user?.identidadVerificada ?: false,
-                        driverApproved = user?.driverApproved ?: false,
-                        passengerRating = user?.calificacionPasajero ?: 5.0,
-                        driverRating = user?.calificacionConductor ?: 5.0,
-                        totalTrips = totalTrips,
-                        roles = data.roles.ifEmpty { user?.roles.orEmpty() }
-                    )
-                    if (data.accessToken.isNotBlank()) {
-                        webSocketClient.connect(data.accessToken)
+            state.beginBlockingOperation(
+                title = "Iniciando sesion...",
+                subtitle = "Verificando credenciales y cargando tu perfil",
+                badge = "Acceso"
+            )
+            try {
+                when (val result = repository.login(email, password, rememberMe = rememberMe)) {
+                    is ApiResult.Success -> {
+                        val data = result.data
+                        val user = data.user
+                        val fullName = listOfNotNull(user?.nombres, user?.apellidos)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                        val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
+                        state.applyLoginSession(
+                            userId = user?.id.orEmpty(),
+                            fullName = fullName,
+                            email = user?.correo ?: email.trim().lowercase(),
+                            phone = user?.telefono.orEmpty(),
+                            identityVerified = user?.identidadVerificada ?: false,
+                            driverApproved = user?.driverApproved ?: false,
+                            passengerRating = user?.calificacionPasajero ?: 5.0,
+                            driverRating = user?.calificacionConductor ?: 5.0,
+                            totalTrips = totalTrips,
+                            roles = data.roles.ifEmpty { user?.roles.orEmpty() }
+                        )
+                        state.finishSectionLoad(DataSection.PROFILE, markLoaded = true)
+                        if (data.accessToken.isNotBlank()) {
+                            webSocketClient.connect(data.accessToken)
+                        }
+                        user?.id?.takeIf { it.isNotBlank() }?.let { id ->
+                            webSocketClient.subscribe("user:$id")
+                        }
+                        syncEmergencyContacts()
+                        syncProfile()
+                        syncIdentityVerification()
+                        syncDriverStatus()
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        onSuccess()
                     }
-                    user?.id?.takeIf { it.isNotBlank() }?.let { id ->
-                        webSocketClient.subscribe("user:$id")
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        state.updateAuthError(result.error.message)
                     }
-                    refreshEmergencyContacts()
-                    syncProfile()
-                    syncIdentityVerification()
-                    syncDriverStatus()
-                    state.updateAuthBusy(false)
-                    onSuccess()
                 }
-                is ApiResult.Failure -> {
-                    state.updateAuthBusy(false)
-                    state.updateAuthError(result.error.message)
-                }
+            } finally {
+                state.endBlockingOperation()
+                state.updateAuthBusy(false)
             }
         }
     }
@@ -157,50 +172,63 @@ class AuthSessionController(
         scope.launch {
             state.updateAuthBusy(true)
             state.updateAuthError(null)
-            when (
-                val result = repository.authenticateWithGoogle(
-                    idToken = idToken,
-                    acceptedTerms = acceptedTerms,
-                    acceptedPromos = acceptedPromos,
-                    rememberMe = rememberMe
-                )
-            ) {
-                is ApiResult.Success -> {
-                    val data = result.data
-                    val user = data.user
-                    val fullName = listOfNotNull(user?.nombres, user?.apellidos)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                    val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
-                    state.applyLoginSession(
-                        userId = user?.id.orEmpty(),
-                        fullName = fullName,
-                        email = user?.correo.orEmpty(),
-                        phone = user?.telefono.orEmpty(),
-                        identityVerified = user?.identidadVerificada ?: false,
-                        driverApproved = user?.driverApproved ?: false,
-                        passengerRating = user?.calificacionPasajero ?: 5.0,
-                        driverRating = user?.calificacionConductor ?: 5.0,
-                        totalTrips = totalTrips,
-                        roles = data.roles.ifEmpty { user?.roles.orEmpty().ifEmpty { listOf("pasajero") } }
+            state.beginBlockingOperation(
+                title = "Conectando con Google...",
+                subtitle = "Validando tu cuenta en One Route",
+                badge = "Acceso"
+            )
+            try {
+                when (
+                    val result = repository.authenticateWithGoogle(
+                        idToken = idToken,
+                        acceptedTerms = acceptedTerms,
+                        acceptedPromos = acceptedPromos,
+                        rememberMe = rememberMe
                     )
-                    if (data.accessToken.isNotBlank()) {
-                        webSocketClient.connect(data.accessToken)
+                ) {
+                    is ApiResult.Success -> {
+                        val data = result.data
+                        val user = data.user
+                        val fullName = listOfNotNull(user?.nombres, user?.apellidos)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                        val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
+                        state.applyLoginSession(
+                            userId = user?.id.orEmpty(),
+                            fullName = fullName,
+                            email = user?.correo.orEmpty(),
+                            phone = user?.telefono.orEmpty(),
+                            identityVerified = user?.identidadVerificada ?: false,
+                            driverApproved = user?.driverApproved ?: false,
+                            passengerRating = user?.calificacionPasajero ?: 5.0,
+                            driverRating = user?.calificacionConductor ?: 5.0,
+                            totalTrips = totalTrips,
+                            roles = data.roles.ifEmpty { user?.roles.orEmpty().ifEmpty { listOf("pasajero") } }
+                        )
+                        state.finishSectionLoad(DataSection.PROFILE, markLoaded = true)
+                        if (data.accessToken.isNotBlank()) {
+                            webSocketClient.connect(data.accessToken)
+                        }
+                        user?.id?.takeIf { it.isNotBlank() }?.let { id ->
+                            webSocketClient.subscribe("user:$id")
+                        }
+                        syncEmergencyContacts()
+                        syncProfile()
+                        syncIdentityVerification()
+                        syncDriverStatus()
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        onSuccess()
                     }
-                    user?.id?.takeIf { it.isNotBlank() }?.let { id ->
-                        webSocketClient.subscribe("user:$id")
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        state.updateAuthError(result.error.message)
                     }
-                    refreshEmergencyContacts()
-                    syncProfile()
-                    syncIdentityVerification()
-                    syncDriverStatus()
-                    state.updateAuthBusy(false)
-                    onSuccess()
                 }
-                is ApiResult.Failure -> {
-                    state.updateAuthBusy(false)
-                    state.updateAuthError(result.error.message)
-                }
+            } finally {
+                state.endBlockingOperation()
+                state.updateAuthBusy(false)
             }
         }
     }
@@ -218,52 +246,65 @@ class AuthSessionController(
         scope.launch {
             state.updateAuthBusy(true)
             state.updateAuthError(null)
-            when (
-                val result = repository.registerAndLogin(
-                    fullName = fullName,
-                    email = email,
-                    phone = phone,
-                    password = password,
-                    acceptedTerms = acceptedTerms,
-                    acceptedPromos = acceptedPromos
-                )
-            ) {
-                is ApiResult.Success -> {
-                    val data = result.data
-                    val user = data.user
-                    val resolvedName = listOfNotNull(user?.nombres, user?.apellidos)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                        .ifBlank { fullName.trim() }
-                    state.applyLoginSession(
-                        userId = user?.id.orEmpty(),
-                        fullName = resolvedName,
-                        email = user?.correo ?: email.trim().lowercase(),
-                        phone = user?.telefono ?: normalizePeruPhone(phone),
-                        identityVerified = user?.identidadVerificada ?: false,
-                        driverApproved = user?.driverApproved ?: false,
-                        passengerRating = user?.calificacionPasajero ?: 5.0,
-                        driverRating = user?.calificacionConductor ?: 5.0,
-                        totalTrips = 0,
-                        roles = data.roles.ifEmpty { listOf("pasajero") }
+            state.beginBlockingOperation(
+                title = "Creando tu cuenta...",
+                subtitle = "Registrando usuario y enviando codigo OTP",
+                badge = "Registro"
+            )
+            try {
+                when (
+                    val result = repository.registerAndLogin(
+                        fullName = fullName,
+                        email = email,
+                        phone = phone,
+                        password = password,
+                        acceptedTerms = acceptedTerms,
+                        acceptedPromos = acceptedPromos
                     )
-                    if (data.accessToken.isNotBlank()) {
-                        webSocketClient.connect(data.accessToken)
+                ) {
+                    is ApiResult.Success -> {
+                        val data = result.data
+                        val user = data.user
+                        val resolvedName = listOfNotNull(user?.nombres, user?.apellidos)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" ")
+                            .ifBlank { fullName.trim() }
+                        state.applyLoginSession(
+                            userId = user?.id.orEmpty(),
+                            fullName = resolvedName,
+                            email = user?.correo ?: email.trim().lowercase(),
+                            phone = user?.telefono ?: normalizePeruPhone(phone),
+                            identityVerified = user?.identidadVerificada ?: false,
+                            driverApproved = user?.driverApproved ?: false,
+                            passengerRating = user?.calificacionPasajero ?: 5.0,
+                            driverRating = user?.calificacionConductor ?: 5.0,
+                            totalTrips = 0,
+                            roles = data.roles.ifEmpty { listOf("pasajero") }
+                        )
+                        state.finishSectionLoad(DataSection.PROFILE, markLoaded = true)
+                        if (data.accessToken.isNotBlank()) {
+                            webSocketClient.connect(data.accessToken)
+                        }
+                        user?.id?.takeIf { it.isNotBlank() }?.let { id ->
+                            webSocketClient.subscribe("user:$id")
+                        }
+                        syncEmergencyContacts()
+                        syncProfile()
+                        syncIdentityVerification()
+                        syncDriverStatus()
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        onSuccess()
                     }
-                    user?.id?.takeIf { it.isNotBlank() }?.let { id ->
-                        webSocketClient.subscribe("user:$id")
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        state.updateAuthError(result.error.message)
                     }
-                    refreshEmergencyContacts()
-                    syncProfile()
-                    syncIdentityVerification()
-                    syncDriverStatus()
-                    state.updateAuthBusy(false)
-                    onSuccess()
                 }
-                is ApiResult.Failure -> {
-                    state.updateAuthBusy(false)
-                    state.updateAuthError(result.error.message)
-                }
+            } finally {
+                state.endBlockingOperation()
+                state.updateAuthBusy(false)
             }
         }
     }
@@ -335,19 +376,37 @@ class AuthSessionController(
 
     fun syncProfile() {
         scope.launch {
-            fetchAndApplyProfile()
+            state.beginSectionLoad(DataSection.PROFILE)
+            var ok = false
+            try {
+                ok = fetchAndApplyProfile()
+            } finally {
+                state.finishSectionLoad(DataSection.PROFILE, markLoaded = ok)
+            }
         }
     }
 
     fun syncIdentityVerification() {
         scope.launch {
-            refreshIdentityVerification()
+            state.beginSectionLoad(DataSection.DOCUMENTS)
+            var ok = false
+            try {
+                ok = refreshIdentityVerification()
+            } finally {
+                state.finishSectionLoad(DataSection.DOCUMENTS, markLoaded = ok)
+            }
         }
     }
 
     fun syncDriverStatus() {
         scope.launch {
-            refreshDriverStatus()
+            state.beginSectionLoad(DataSection.VEHICLE_STATUS)
+            var ok = false
+            try {
+                ok = refreshDriverStatus()
+            } finally {
+                state.finishSectionLoad(DataSection.VEHICLE_STATUS, markLoaded = ok)
+            }
         }
     }
 
@@ -359,16 +418,23 @@ class AuthSessionController(
         if (uploadBusy) return
         scope.launch {
             uploadBusy = true
+            state.beginBlockingOperation(
+                title = "Actualizando foto de perfil...",
+                subtitle = "Subiendo imagen a tu cuenta",
+                badge = "Perfil"
+            )
             try {
                 val payloadResult = withContext(Dispatchers.IO) {
                     PresignedFileUploader.readUri(context, uri, MAX_PUBLIC_PHOTO_BYTES)
                 }
                 val file = payloadResult.getOrElse { err ->
+                    state.endBlockingOperation()
                     onResult(false, err.message ?: "No se pudo leer la imagen seleccionada.")
                     return@launch
                 }
                 val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
                 if (normalizedMime !in PUBLIC_ALLOWED_MIMES) {
+                    state.endBlockingOperation()
                     onResult(false, "Formato no soportado. Usa JPG, PNG o WebP.")
                     return@launch
                 }
@@ -379,6 +445,7 @@ class AuthSessionController(
                 val presigned = when (presignResult) {
                     is ApiResult.Success -> presignResult.data
                     is ApiResult.Failure -> {
+                        state.endBlockingOperation()
                         onResult(false, presignResult.error.message)
                         return@launch
                     }
@@ -390,6 +457,7 @@ class AuthSessionController(
                     extraHeaders = presigned.headers
                 )
                 if (uploadResult.isFailure) {
+                    state.endBlockingOperation()
                     onResult(
                         false,
                         uploadResult.exceptionOrNull()?.message ?: "No se pudo subir la foto de perfil."
@@ -400,8 +468,10 @@ class AuthSessionController(
                     profilePhotoUrl = url
                 }
                 fetchAndApplyProfile()
+                state.endBlockingOperation()
                 onResult(true, "Foto de perfil actualizada")
             } finally {
+                state.endBlockingOperation()
                 uploadBusy = false
             }
         }
@@ -422,6 +492,11 @@ class AuthSessionController(
         }
         scope.launch {
             uploadBusy = true
+            state.beginBlockingOperation(
+                title = "Enviando documentos DNI...",
+                subtitle = "Subiendo fotos cifradas para revision",
+                badge = "Identidad"
+            )
             try {
                 val docInputs = buildList {
                     add((if (backFileUri != null) "dni_frente" else "dni") to fileUri)
@@ -435,11 +510,13 @@ class AuthSessionController(
                         PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
                     }
                     val file = payloadResult.getOrElse { err ->
+                        state.endBlockingOperation()
                         onResult(false, err.message ?: "No se pudo leer el archivo seleccionado ($tipo).")
                         return@launch
                     }
                     val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
                     if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
+                        state.endBlockingOperation()
                         onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
                         return@launch
                     }
@@ -458,11 +535,13 @@ class AuthSessionController(
                 val application = when (submitResult) {
                     is ApiResult.Success -> submitResult.data
                     is ApiResult.Failure -> {
+                        state.endBlockingOperation()
                         onResult(false, submitResult.error.message)
                         return@launch
                     }
                 }
                 if (application.documentos.size < loadedDocs.size) {
+                    state.endBlockingOperation()
                     onResult(false, "El servidor no devolvió las URLs de carga de DNI.")
                     return@launch
                 }
@@ -475,6 +554,7 @@ class AuthSessionController(
                         extraHeaders = presigned.headers
                     )
                     if (putResult.isFailure) {
+                        state.endBlockingOperation()
                         onResult(
                             false,
                             putResult.exceptionOrNull()?.message ?: "No se pudo subir el documento $tipo."
@@ -484,8 +564,10 @@ class AuthSessionController(
                 }
                 refreshIdentityVerification()
                 fetchAndApplyProfile()
+                state.endBlockingOperation()
                 onResult(true, "Documento DNI enviado para verificación")
             } finally {
+                state.endBlockingOperation()
                 uploadBusy = false
             }
         }
@@ -530,6 +612,11 @@ class AuthSessionController(
         }
         scope.launch {
             uploadBusy = true
+            state.beginBlockingOperation(
+                title = "Enviando solicitud de conductor...",
+                subtitle = "Subiendo DNI, licencia, SOAT y tarjeta de propiedad",
+                badge = "Postulacion"
+            )
             try {
                 if (!dniAlreadyPresent) {
                     val dniInputs = listOf(
@@ -542,11 +629,13 @@ class AuthSessionController(
                             PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
                         }
                         val file = payloadResult.getOrElse { err ->
+                            state.endBlockingOperation()
                             onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
                             return@launch
                         }
                         val mime = file.mimeType.substringBefore(';').trim().lowercase()
                         if (mime !in PRIVATE_ALLOWED_MIMES) {
+                            state.endBlockingOperation()
                             onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
                             return@launch
                         }
@@ -565,11 +654,13 @@ class AuthSessionController(
                     val dniApp = when (dniSubmit) {
                         is ApiResult.Success -> dniSubmit.data
                         is ApiResult.Failure -> {
+                            state.endBlockingOperation()
                             onResult(false, dniSubmit.error.message)
                             return@launch
                         }
                     }
                     if (dniApp.documentos.size < loadedDniDocs.size) {
+                        state.endBlockingOperation()
                         onResult(false, "El servidor no devolvió todas las URLs de carga de DNI.")
                         return@launch
                     }
@@ -582,6 +673,7 @@ class AuthSessionController(
                             extraHeaders = presigned.headers
                         )
                         if (putRes.isFailure) {
+                            state.endBlockingOperation()
                             onResult(false, "No se pudo subir $tipo: ${putRes.exceptionOrNull()?.message ?: "error"}")
                             return@launch
                         }
@@ -599,11 +691,13 @@ class AuthSessionController(
                         PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
                     }
                     val file = payloadResult.getOrElse { err ->
+                        state.endBlockingOperation()
                         onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
                         return@launch
                     }
                     val mime = file.mimeType.substringBefore(';').trim().lowercase()
                     if (mime !in PRIVATE_ALLOWED_MIMES) {
+                        state.endBlockingOperation()
                         onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
                         return@launch
                     }
@@ -630,11 +724,13 @@ class AuthSessionController(
                 val application = when (applyResult) {
                     is ApiResult.Success -> applyResult.data
                     is ApiResult.Failure -> {
+                        state.endBlockingOperation()
                         onResult(false, applyResult.error.message)
                         return@launch
                     }
                 }
                 if (application.documentos.size < loadedDriverDocs.size) {
+                    state.endBlockingOperation()
                     onResult(false, "El servidor no devolvió todas las URLs de carga de conductor.")
                     return@launch
                 }
@@ -647,6 +743,7 @@ class AuthSessionController(
                         extraHeaders = presigned.headers
                     )
                     if (putRes.isFailure) {
+                        state.endBlockingOperation()
                         onResult(false, "No se pudo subir $tipo: ${putRes.exceptionOrNull()?.message ?: "error"}")
                         return@launch
                     }
@@ -654,8 +751,10 @@ class AuthSessionController(
                 refreshIdentityVerification()
                 refreshDriverStatus()
                 fetchAndApplyProfile()
+                state.endBlockingOperation()
                 onResult(true, "Solicitud de conductor enviada al panel de revisión")
             } finally {
+                state.endBlockingOperation()
                 uploadBusy = false
             }
         }
@@ -684,6 +783,11 @@ class AuthSessionController(
         }
         scope.launch {
             uploadBusy = true
+            state.beginBlockingOperation(
+                title = "Enviando solicitud de conductor...",
+                subtitle = "Subiendo licencia, SOAT y tarjeta de propiedad",
+                badge = "Postulacion"
+            )
             try {
                 val docInputs = listOf(
                     "licencia" to licenseUri,
@@ -696,11 +800,13 @@ class AuthSessionController(
                         PresignedFileUploader.readUri(context, docUri, MAX_PRIVATE_DOC_BYTES)
                     }
                     val file = payloadResult.getOrElse { err ->
+                        state.endBlockingOperation()
                         onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
                         return@launch
                     }
                     val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
                     if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
+                        state.endBlockingOperation()
                         onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
                         return@launch
                     }
@@ -727,11 +833,13 @@ class AuthSessionController(
                 val application = when (applyResult) {
                     is ApiResult.Success -> applyResult.data
                     is ApiResult.Failure -> {
+                        state.endBlockingOperation()
                         onResult(false, applyResult.error.message)
                         return@launch
                     }
                 }
                 if (application.documentos.size < loadedDocs.size) {
+                    state.endBlockingOperation()
                     onResult(false, "El servidor no devolvió todas las URLs de carga.")
                     return@launch
                 }
@@ -744,6 +852,7 @@ class AuthSessionController(
                         extraHeaders = presigned.headers
                     )
                     if (putResult.isFailure) {
+                        state.endBlockingOperation()
                         onResult(
                             false,
                             "No se pudo subir $tipo: ${putResult.exceptionOrNull()?.message ?: "error de carga"}"
@@ -753,8 +862,10 @@ class AuthSessionController(
                 }
                 refreshDriverStatus()
                 fetchAndApplyProfile()
+                state.endBlockingOperation()
                 onResult(true, "Solicitud de conductor y documentos enviados")
             } finally {
+                state.endBlockingOperation()
                 uploadBusy = false
             }
         }
@@ -762,7 +873,13 @@ class AuthSessionController(
 
     fun syncEmergencyContacts() {
         scope.launch {
-            refreshEmergencyContacts()
+            state.beginSectionLoad(DataSection.EMERGENCY_CONTACTS)
+            var ok = false
+            try {
+                ok = refreshEmergencyContacts()
+            } finally {
+                state.finishSectionLoad(DataSection.EMERGENCY_CONTACTS, markLoaded = ok)
+            }
         }
     }
 
@@ -774,12 +891,25 @@ class AuthSessionController(
         onResult: (Boolean, String) -> Unit
     ) {
         scope.launch {
-            when (val result = repository.createEmergencyContact(name, relationship, phone, isPrimary)) {
-                is ApiResult.Success -> {
-                    refreshEmergencyContacts()
-                    onResult(true, "Contacto agregado")
+            state.beginBlockingOperation(
+                title = "Guardando contacto de emergencia...",
+                subtitle = "Actualizando tu red de seguridad",
+                badge = "Seguridad"
+            )
+            try {
+                when (val result = repository.createEmergencyContact(name, relationship, phone, isPrimary)) {
+                    is ApiResult.Success -> {
+                        refreshEmergencyContacts()
+                        state.endBlockingOperation()
+                        onResult(true, "Contacto agregado")
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onResult(false, result.error.message)
+                    }
                 }
-                is ApiResult.Failure -> onResult(false, result.error.message)
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -795,9 +925,21 @@ class AuthSessionController(
 
     fun deleteEmergencyContact(id: String, onError: (String) -> Unit = {}) {
         scope.launch {
-            when (val result = repository.deleteEmergencyContact(id)) {
-                is ApiResult.Success -> refreshEmergencyContacts()
-                is ApiResult.Failure -> onError(result.error.message)
+            state.beginBlockingOperation(
+                title = "Guardando contacto de emergencia...",
+                subtitle = "Actualizando tu red de seguridad",
+                badge = "Seguridad"
+            )
+            try {
+                when (val result = repository.deleteEmergencyContact(id)) {
+                    is ApiResult.Success -> refreshEmergencyContacts()
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
             }
         }
     }
@@ -866,45 +1008,53 @@ class AuthSessionController(
         }
     }
 
-    private suspend fun fetchAndApplyProfile() {
-        if (!repository.hasStoredSession()) return
-        when (val result = repository.getMe()) {
-            is ApiResult.Success -> applyMeProfile(result.data)
-            is ApiResult.Failure -> Unit
+    private suspend fun fetchAndApplyProfile(): Boolean {
+        if (!repository.hasStoredSession()) return false
+        return when (val result = repository.getMe()) {
+            is ApiResult.Success -> {
+                applyMeProfile(result.data)
+                true
+            }
+            is ApiResult.Failure -> false
         }
     }
 
-    private suspend fun refreshEmergencyContacts() {
-        if (!repository.hasStoredSession()) return
-        when (val result = repository.fetchEmergencyContacts()) {
-            is ApiResult.Success -> state.replaceEmergencyContacts(result.data)
-            is ApiResult.Failure -> Unit
+    private suspend fun refreshEmergencyContacts(): Boolean {
+        if (!repository.hasStoredSession()) return false
+        return when (val result = repository.fetchEmergencyContacts()) {
+            is ApiResult.Success -> {
+                state.replaceEmergencyContacts(result.data)
+                true
+            }
+            is ApiResult.Failure -> false
         }
     }
 
-    private suspend fun refreshIdentityVerification() {
-        if (!repository.hasStoredSession()) return
-        when (val result = repository.getIdentityVerification()) {
+    private suspend fun refreshIdentityVerification(): Boolean {
+        if (!repository.hasStoredSession()) return false
+        return when (val result = repository.getIdentityVerification()) {
             is ApiResult.Success -> {
                 identityStatus = result.data
                 if (result.data.estado == "aprobado" && !state.identityVerified) {
                     fetchAndApplyProfile()
                 }
+                true
             }
-            is ApiResult.Failure -> Unit
+            is ApiResult.Failure -> false
         }
     }
 
-    private suspend fun refreshDriverStatus() {
-        if (!repository.hasStoredSession()) return
-        when (val result = repository.getDriverStatus()) {
+    private suspend fun refreshDriverStatus(): Boolean {
+        if (!repository.hasStoredSession()) return false
+        return when (val result = repository.getDriverStatus()) {
             is ApiResult.Success -> {
                 driverStatus = result.data
                 if (result.data.estado == "aprobado" && !state.driverApproved) {
                     fetchAndApplyProfile()
                 }
+                true
             }
-            is ApiResult.Failure -> Unit
+            is ApiResult.Failure -> false
         }
     }
 }

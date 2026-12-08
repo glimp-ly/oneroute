@@ -62,6 +62,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.navigation.Route
 import com.oneroute.data.model.TripRole
 import com.oneroute.data.remote.auth.LocalAuthController
@@ -97,7 +98,7 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
 
     LaunchedEffect(bookingsController, state.isAuthenticated) {
         if (bookingsController != null && state.isAuthenticated) {
-            bookingsController.searchTrips(useSpatialFilter = false)
+            bookingsController.searchTrips(useSpatialFilter = false, section = DataSection.HOME_TRIPS)
         }
     }
 

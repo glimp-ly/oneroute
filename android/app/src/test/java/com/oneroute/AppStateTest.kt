@@ -3,6 +3,7 @@ package com.oneroute
 import com.oneroute.core.components.MainTab
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.navigation.Route
 import com.oneroute.data.model.HistoryStatus
 import com.oneroute.data.model.RideRequestStatus
@@ -272,6 +273,100 @@ class AppStateTest {
         state.toggleDriverMode(true)
         assertTrue(state.driverModeEnabled)
         assertEquals(TripRole.DRIVER, state.activeTripRole)
+    }
+
+    @Test
+    fun skeleton_onlyShowsWhenAuthenticatedLoadingWithoutCache() {
+        state.beginSectionLoad(DataSection.HOME_TRIPS)
+        assertFalse(state.shouldShowSkeletonFor(DataSection.HOME_TRIPS))
+
+        state.applyLoginSession(
+            userId = "u-1",
+            fullName = "Lucia Quispe",
+            email = "lucia@oneroute.pe",
+            phone = "+51999111222",
+            identityVerified = false,
+            driverApproved = false,
+            passengerRating = 5.0,
+            driverRating = 0.0,
+            totalTrips = 0,
+            roles = listOf("pasajero")
+        )
+
+        state.beginSectionLoad(DataSection.HOME_TRIPS)
+        assertTrue(state.shouldShowSkeletonFor(DataSection.HOME_TRIPS))
+
+        state.finishSectionLoad(DataSection.HOME_TRIPS, markLoaded = true)
+        assertFalse(state.shouldShowSkeletonFor(DataSection.HOME_TRIPS))
+        assertTrue(state.hasSectionCache(DataSection.HOME_TRIPS))
+
+        // Con cache cargada, refrescar sin forceSkeleton no muestra esqueleto.
+        state.beginSectionLoad(DataSection.HOME_TRIPS, forceSkeleton = false)
+        assertFalse(state.shouldShowSkeletonFor(DataSection.HOME_TRIPS))
+        state.finishSectionLoad(DataSection.HOME_TRIPS, markLoaded = true)
+
+        // Al forzar esqueleto o invalidar cache, vuelve a mostrarse hasta terminar.
+        state.beginSectionLoad(DataSection.HOME_TRIPS, forceSkeleton = true)
+        assertTrue(state.shouldShowSkeletonFor(DataSection.HOME_TRIPS))
+        state.finishSectionLoad(DataSection.HOME_TRIPS, markLoaded = true)
+        assertFalse(state.shouldShowSkeletonFor(DataSection.HOME_TRIPS))
+    }
+
+    @Test
+    fun blockingOperationModal_suppressesSkeletonsAndClearsOnEnd() {
+        state.applyLoginSession(
+            userId = "u-1",
+            fullName = "Lucia Quispe",
+            email = "lucia@oneroute.pe",
+            phone = "+51999111222",
+            identityVerified = true,
+            driverApproved = true,
+            passengerRating = 5.0,
+            driverRating = 5.0,
+            totalTrips = 0,
+            roles = listOf("pasajero", "conductor")
+        )
+
+        state.beginSectionLoad(DataSection.MY_TRIPS)
+        assertTrue(state.shouldShowSkeletonFor(DataSection.MY_TRIPS))
+
+        state.beginBlockingOperation(
+            title = "Aceptando solicitud de viaje...",
+            subtitle = "Reservando cupo",
+            badge = "Aceptacion"
+        )
+        assertNotNull(state.activeBlockingOperation)
+        assertFalse(state.shouldShowSkeletonFor(DataSection.MY_TRIPS))
+
+        state.endBlockingOperation()
+        assertNull(state.activeBlockingOperation)
+        assertTrue(state.shouldShowSkeletonFor(DataSection.MY_TRIPS))
+    }
+
+    @Test
+    fun clearAuthSession_resetsLoadingCacheAndBlockingModal() {
+        state.applyLoginSession(
+            userId = "u-1",
+            fullName = "Lucia Quispe",
+            email = "lucia@oneroute.pe",
+            phone = "+51999111222",
+            identityVerified = true,
+            driverApproved = false,
+            passengerRating = 5.0,
+            driverRating = 0.0,
+            totalTrips = 0,
+            roles = listOf("pasajero")
+        )
+        state.beginSectionLoad(DataSection.WALLET)
+        state.finishSectionLoad(DataSection.WALLET, markLoaded = true)
+        state.beginBlockingOperation("Enviando reclamo...", "Procesando", "Reclamo")
+
+        state.clearAuthSession()
+
+        assertFalse(state.hasSectionCache(DataSection.WALLET))
+        assertTrue(state.loadingSections.isEmpty())
+        assertTrue(state.loadedSections.isEmpty())
+        assertNull(state.activeBlockingOperation)
     }
 }
 
