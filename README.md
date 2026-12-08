@@ -91,9 +91,9 @@ El archivo [backend/deploy/compose.yaml](./backend/deploy/compose.yaml) levanta 
 - Subdominio API (`api.byglip.dev`) -> `HTTP 127.0.0.1:8090`
 - Subdominio Panel (`admin.byglip.dev`) -> `HTTP 127.0.0.1:8091`
 
-Para actualizar y levantar en la instancia EC2 usando los secretos cifrados:
+Para actualizar y levantar en la instancia EC2 usando los secretos cifrados (desde oneroute/backend/):
 ```bash
-git pull && sudo sops --input-type dotenv --output-type dotenv exec-env backend/.env.dev.enc 'docker compose -f backend/deploy/compose.yaml up -d --build'
+git pull && d=$(mktemp -d) && ln -s "$(realpath backend/.env.dev.enc)" "$d/dev.env" && sops exec-env "$d/dev.env" 'sudo -E docker compose -f backend/deploy/compose.yaml up -d --build'; rm -rf "$d"
 ```
 
 ---
