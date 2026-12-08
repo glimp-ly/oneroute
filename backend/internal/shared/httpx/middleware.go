@@ -2,11 +2,14 @@ package httpx
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -265,28 +268,207 @@ func NewRateLimiter(limit int, window time.Duration, keyFn func(*http.Request) s
 	}
 }
 
-// IPKeyFunc extracts the client IP from X-Forwarded-For, X-Real-IP, or RemoteAddr.
+// IPKeyFunc extracts the client IP from RemoteAddr, trusting X-Forwarded-For and
+// X-Real-IP only when RemoteAddr belongs to a loopback or RFC1918 private proxy.
 func IPKeyFunc(r *http.Request) string {
 	if r == nil {
 		return "unknown"
 	}
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first, _, _ := strings.Cut(xff, ",")
-		if ip := strings.TrimSpace(first); ip != "" {
-			return ip
+	host := remoteHost(r.RemoteAddr)
+	if isTrustedProxy(host) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			if ip := strings.TrimSpace(first); ip != "" {
+				return ip
+			}
+		}
+		if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
+			return xrip
 		}
 	}
-	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
-		return xrip
-	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
+	if host != "" {
 		return host
 	}
-	if r.RemoteAddr != "" {
-		return r.RemoteAddr
-	}
 	return "unknown"
+}
+
+func remoteHost(remoteAddr string) string {
+	trimmed := strings.TrimSpace(remoteAddr)
+	if trimmed == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(trimmed); err == nil && host != "" {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(trimmed, "[]")
+}
+
+func isTrustedProxy(host string) bool {
+	if host == "" {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate()
+}
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		gw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return gw
+	},
+}
+
+// Gzip compresses HTTP response bodies with gzip.BestSpeed when the client
+// advertises gzip support, skipping HEAD, WebSocket upgrades, 204/304 responses,
+// and responses that already declare a Content-Encoding.
+func Gzip(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead || isUpgradeRequest(r) || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		grw := &gzipResponseWriter{ResponseWriter: w}
+		defer grw.finish()
+
+		next.ServeHTTP(grw, r)
+	})
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gw          *gzip.Writer
+	wroteHeader bool
+	compressed  bool
+}
+
+func (grw *gzipResponseWriter) WriteHeader(code int) {
+	if grw.wroteHeader {
+		return
+	}
+	grw.wroteHeader = true
+
+	h := grw.ResponseWriter.Header()
+	if shouldCompressStatus(code) && h.Get("Content-Encoding") == "" {
+		grw.compressed = true
+		addVaryHeader(h, "Accept-Encoding")
+		h.Del("Content-Length")
+		h.Set("Content-Encoding", "gzip")
+		gw := gzipWriterPool.Get().(*gzip.Writer)
+		gw.Reset(grw.ResponseWriter)
+		grw.gw = gw
+	}
+
+	grw.ResponseWriter.WriteHeader(code)
+}
+
+func (grw *gzipResponseWriter) Write(p []byte) (int, error) {
+	if !grw.wroteHeader {
+		if grw.ResponseWriter.Header().Get("Content-Type") == "" && len(p) > 0 {
+			grw.ResponseWriter.Header().Set("Content-Type", http.DetectContentType(p))
+		}
+		grw.WriteHeader(http.StatusOK)
+	}
+	if grw.compressed && grw.gw != nil {
+		return grw.gw.Write(p)
+	}
+	return grw.ResponseWriter.Write(p)
+}
+
+func (grw *gzipResponseWriter) finish() {
+	if grw.gw == nil {
+		return
+	}
+	_ = grw.gw.Close()
+	grw.gw.Reset(io.Discard)
+	gzipWriterPool.Put(grw.gw)
+	grw.gw = nil
+}
+
+// Unwrap supports http.ResponseController.
+func (grw *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return grw.ResponseWriter
+}
+
+// Hijack forwards connection upgrades to the underlying ResponseWriter.
+func (grw *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := grw.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("httpx: underlying ResponseWriter does not implement http.Hijacker")
+	}
+	return h.Hijack()
+}
+
+// Flush flushes buffered gzip data and forwards the flush to the underlying ResponseWriter.
+func (grw *gzipResponseWriter) Flush() {
+	if grw.gw != nil {
+		_ = grw.gw.Flush()
+	}
+	if f, ok := grw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func shouldCompressStatus(code int) bool {
+	if code >= 100 && code < 200 {
+		return false
+	}
+	return code != http.StatusNoContent && code != http.StatusNotModified
+}
+
+func isUpgradeRequest(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get("Upgrade")) != "" {
+		return true
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, token := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func acceptsGzip(header string) bool {
+	if header == "" {
+		return false
+	}
+	for _, item := range strings.Split(header, ",") {
+		parts := strings.Split(strings.TrimSpace(item), ";")
+		enc := strings.TrimSpace(parts[0])
+		if !strings.EqualFold(enc, "gzip") {
+			continue
+		}
+		disabled := false
+		for _, param := range parts[1:] {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q <= 0 {
+					disabled = true
+				}
+			}
+		}
+		if !disabled {
+			return true
+		}
+	}
+	return false
+}
+
+func addVaryHeader(h http.Header, value string) {
+	for _, existing := range h.Values("Vary") {
+		for _, part := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), value) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", value)
 }
 
 // Allow checks and consumes one request quota unit for key.

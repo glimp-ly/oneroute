@@ -15,9 +15,9 @@ import (
 const (
 	DefaultMaxConns          int32         = 10
 	DefaultMinConns          int32         = 0
-	DefaultMaxConnIdleTime   time.Duration = 5 * time.Minute
+	DefaultMaxConnIdleTime   time.Duration = 90 * time.Second
 	DefaultMaxConnLifetime   time.Duration = 30 * time.Minute
-	DefaultHealthCheckPeriod time.Duration = 1 * time.Minute
+	DefaultHealthCheckPeriod time.Duration = 2 * time.Minute
 	DefaultConnectTimeout    time.Duration = 10 * time.Second
 	DefaultTimezone          string        = "America/Lima"
 )

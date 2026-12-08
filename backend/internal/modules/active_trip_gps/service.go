@@ -74,6 +74,14 @@ type repoOps interface {
 
 var _ repoOps = (*Repository)(nil)
 
+type gpsFastRepoOps interface {
+	TripGPSMeta(ctx context.Context, q db.DBTX, viajeID uuid.UUID) (*tripGPSMeta, error)
+	ProjectPointOnTripRoute(ctx context.Context, q db.DBTX, viajeID uuid.UUID, p geo.Point) (geo.Projection, error)
+	InsertGPSPointsBatch(ctx context.Context, q db.DBTX, params []gpsInsertParams) (inserted int, duplicates int, err error)
+}
+
+var _ gpsFastRepoOps = (*Repository)(nil)
+
 // Hub es el minimo contrato de publicacion usado por el modulo. *realtime.Hub
 // lo satisface sin acoplar el servicio a la implementacion concreta.
 type Hub interface {
@@ -344,12 +352,47 @@ func (s *Service) IngestGPS(ctx context.Context, userID, viajeID uuid.UUID, req 
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
-	snap, err := s.requireTripOwner(ctx, viajeID, userID)
-	if err != nil {
-		return nil, err
+
+	fastRepo, useFastPath := s.repo.(gpsFastRepoOps)
+	if _, isRealRepo := s.repo.(*Repository); isRealRepo && s.pool == nil {
+		useFastPath = false
 	}
-	if snap.Estado != "en_curso" {
-		return nil, httpx.Conflict("TRIP_STATE_INVALID", "El viaje debe estar en curso para recibir GPS.")
+
+	var (
+		fraccionInicial float64
+		desvioMaximoKm  float64
+		hasRoute        bool
+		rutaEWKT        string
+	)
+	if useFastPath {
+		meta, metaErr := fastRepo.TripGPSMeta(ctx, s.readStore(), viajeID)
+		if metaErr != nil {
+			return nil, metaErr
+		}
+		if meta == nil {
+			return nil, httpx.NotFound("El viaje solicitado no existe.")
+		}
+		if meta.ConductorID != userID {
+			return nil, httpx.Forbidden("Solo el conductor del viaje puede realizar esta accion.")
+		}
+		if meta.Estado != "en_curso" {
+			return nil, httpx.Conflict("TRIP_STATE_INVALID", "El viaje debe estar en curso para recibir GPS.")
+		}
+		fraccionInicial = meta.FraccionAvanceRuta
+		desvioMaximoKm = meta.DesvioMaximoKm
+		hasRoute = meta.HasRoute
+	} else {
+		snap, snapErr := s.requireTripOwner(ctx, viajeID, userID)
+		if snapErr != nil {
+			return nil, snapErr
+		}
+		if snap.Estado != "en_curso" {
+			return nil, httpx.Conflict("TRIP_STATE_INVALID", "El viaje debe estar en curso para recibir GPS.")
+		}
+		fraccionInicial = snap.FraccionAvanceRuta
+		desvioMaximoKm = snap.DesvioMaximoKm
+		rutaEWKT = strings.TrimSpace(snap.RutaOperativaEWKT)
+		hasRoute = rutaEWKT != ""
 	}
 
 	mejor := req.Puntos[len(req.Puntos)-1]
@@ -368,12 +411,13 @@ func (s *Service) IngestGPS(ctx context.Context, userID, viajeID uuid.UUID, req 
 	insertados := 0
 	duplicados := 0
 	confiable := precisionOK
-	fraccion := snap.FraccionAvanceRuta
+	fraccion := fraccionInicial
 	var ultima GpsPointDTO
 
-	err = s.withTx(ctx, func(tx pgx.Tx) error {
-		for _, punto := range req.Puntos {
-			nuevo, e := s.repo.InsertGPSPoint(ctx, tx, gpsInsertParams{
+	err := s.withTx(ctx, func(tx pgx.Tx) error {
+		batch := make([]gpsInsertParams, len(req.Puntos))
+		for i, punto := range req.Puntos {
+			batch[i] = gpsInsertParams{
 				ViajeID:       viajeID,
 				ConductorID:   userID,
 				ClientEventID: punto.ClientEventID,
@@ -384,35 +428,50 @@ func (s *Service) IngestGPS(ctx context.Context, userID, viajeID uuid.UUID, req 
 				Bateria:       punto.NivelBateria,
 				Offline:       punto.EsSincronizacionOffline,
 				RegistradoAt:  punto.RegistradoAt,
-			})
-			if e != nil {
-				return e
-			}
-			if nuevo {
-				insertados++
-			} else {
-				duplicados++
 			}
 		}
 
-		if strings.TrimSpace(snap.RutaOperativaEWKT) != "" && tx != nil {
-			proj, e := geo.ProjectPointOnRoute(ctx, tx, snap.RutaOperativaEWKT, mejor.ToGeo())
+		if useFastPath {
+			var e error
+			insertados, duplicados, e = fastRepo.InsertGPSPointsBatch(ctx, tx, batch)
 			if e != nil {
-				confiable = false
-			} else {
-				limite := snap.DesvioMaximoKm
-				if limite <= 0 {
-					limite = desvioGPSFallbackKm
-				}
-				if proj.DetourKm <= limite {
-					fraccion = clamp(proj.Fraction, 0, 1)
-				} else {
+				return e
+			}
+			if confiable && hasRoute {
+				proj, e := fastRepo.ProjectPointOnTripRoute(ctx, tx, viajeID, mejor.ToGeo())
+				if e != nil {
 					confiable = false
+				} else {
+					fraccion, confiable = applyProjectionDetour(proj, desvioMaximoKm, fraccion)
+				}
+			}
+		} else {
+			for _, params := range batch {
+				nuevo, e := s.repo.InsertGPSPoint(ctx, tx, params)
+				if e != nil {
+					return e
+				}
+				if nuevo {
+					insertados++
+				} else {
+					duplicados++
+				}
+			}
+
+			if hasRoute && tx != nil {
+				proj, e := geo.ProjectPointOnRoute(ctx, tx, rutaEWKT, mejor.ToGeo())
+				if e != nil {
+					confiable = false
+				} else {
+					fraccion, confiable = applyProjectionDetour(proj, desvioMaximoKm, fraccion)
 				}
 			}
 		}
 
 		if confiable {
+			if s.trip == nil {
+				return httpx.Internal(errors.New("active_trip_gps: TripPort no configurado"))
+			}
 			if e := s.withPortTx(ctx, tx, func(ptx pgx.Tx) error {
 				return s.trip.UpdateGPSProgress(ctx, ptx, viajeID, geo.PointToEWKT(mejor.ToGeo()), fraccion, true)
 			}); e != nil {
@@ -433,7 +492,7 @@ func (s *Service) IngestGPS(ctx context.Context, userID, viajeID uuid.UUID, req 
 		if ultima.Lat == 0 && ultima.Lng == 0 {
 			ultima.Lat = mejor.Lat
 			ultima.Lng = mejor.Lng
-			ultima.FraccionAvance = snap.FraccionAvanceRuta
+			ultima.FraccionAvance = fraccionInicial
 			ultima.RegistradoAt = mejor.RegistradoAt
 		}
 		return nil
@@ -459,6 +518,17 @@ func (s *Service) IngestGPS(ctx context.Context, userID, viajeID uuid.UUID, req 
 		UltimaUbicacion: ultima,
 		GPSConfiable:    confiable,
 	}, nil
+}
+
+func applyProjectionDetour(proj geo.Projection, desvioMaximoKm, fallbackFrac float64) (float64, bool) {
+	limite := desvioMaximoKm
+	if limite <= 0 {
+		limite = desvioGPSFallbackKm
+	}
+	if proj.DetourKm <= limite {
+		return clamp(proj.Fraction, 0, 1), true
+	}
+	return fallbackFrac, false
 }
 
 // CompleteTrip completa el viaje y todas sus reservas activas dentro de una

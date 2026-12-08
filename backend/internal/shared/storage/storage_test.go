@@ -159,6 +159,41 @@ func TestMockStorage_PresignedGetURL(t *testing.T) {
 	}
 }
 
+func TestMockStorage_GeneratePresignedInlineURL(t *testing.T) {
+	store := NewMockStorage()
+	ctx := context.Background()
+
+	var inlineStore InlinePresignedStorage = store
+	if inlineStore == nil {
+		t.Fatal("expected MockStorage to implement InlinePresignedStorage")
+	}
+
+	if _, err := store.GeneratePresignedInlineURL(ctx, "///", "doc.pdf", time.Minute); !errors.Is(err, ErrInvalidKey) {
+		t.Fatalf("expected ErrInvalidKey, got %v", err)
+	}
+	if _, err := store.GeneratePresignedInlineURL(ctx, "reports/ev-1.pdf", "doc.pdf", 30*time.Second); !errors.Is(err, ErrInvalidTTL) {
+		t.Fatalf("expected ErrInvalidTTL, got %v", err)
+	}
+
+	inlineURL, err := store.GeneratePresignedInlineURL(ctx, "/reports/ev-1.pdf", `../dir/ev"1.pdf`, 2*time.Minute)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	parsed, err := url.Parse(inlineURL)
+	if err != nil {
+		t.Fatalf("invalid presigned url %q: %v", inlineURL, err)
+	}
+	if !strings.Contains(parsed.Path, "/private-docs/reports/ev-1.pdf") {
+		t.Fatalf("unexpected presigned path %q", parsed.Path)
+	}
+	if got := parsed.Query().Get("X-Amz-Expires"); got != "120" {
+		t.Fatalf("expected X-Amz-Expires=120, got %q", got)
+	}
+	if got := parsed.Query().Get("response-content-disposition"); got != `inline; filename="ev1.pdf"` {
+		t.Fatalf("response-content-disposition = %q, want inline; filename=\"ev1.pdf\"", got)
+	}
+}
+
 func TestMockStorage_Delete(t *testing.T) {
 	store := NewMockStorage()
 	ctx := context.Background()

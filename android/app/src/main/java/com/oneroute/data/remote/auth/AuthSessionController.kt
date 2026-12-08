@@ -10,13 +10,13 @@ import com.oneroute.BuildConfig
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
-import com.oneroute.core.network.LocalFilePayload
 import com.oneroute.core.network.PresignedFileUploader
 import com.oneroute.core.network.RealtimeWebSocketClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 val LocalAuthController = staticCompositionLocalOf<AuthSessionController?> { null }
 
@@ -410,37 +410,80 @@ class AuthSessionController(
         }
     }
 
+    private data class PreparedTempDoc(
+        val tipo: String,
+        val tempFile: File,
+        val mimeType: String,
+        val sizeBytes: Long
+    )
+
+    private suspend fun prepareTempDoc(
+        appContext: Context,
+        tipo: String,
+        uri: Uri,
+        maxBytes: Long,
+        allowedMimes: Set<String>,
+        unsupportedMimeMessage: String,
+        tempFiles: MutableList<File>
+    ): Result<PreparedTempDoc> {
+        val payload = PresignedFileUploader.readAndPrepareUri(appContext, uri, maxBytes)
+            .getOrElse { err -> return Result.failure(err) }
+        val normalizedMime = payload.mimeType.substringBefore(';').trim().lowercase()
+        if (normalizedMime !in allowedMimes) {
+            return Result.failure(IllegalArgumentException(unsupportedMimeMessage))
+        }
+        val tempFile = withContext(Dispatchers.IO) {
+            val file = File.createTempFile("oneroute_upload_", ".tmp", appContext.cacheDir)
+            file.writeBytes(payload.bytes)
+            file
+        }
+        tempFiles.add(tempFile)
+        return Result.success(
+            PreparedTempDoc(
+                tipo = tipo,
+                tempFile = tempFile,
+                mimeType = normalizedMime,
+                sizeBytes = payload.sizeBytes
+            )
+        )
+    }
+
+    private fun cleanupTempFiles(tempFiles: List<File>) {
+        tempFiles.forEach { file -> runCatching { file.delete() } }
+    }
+
     fun uploadProfilePhoto(
         context: Context,
         uri: Uri,
         onResult: (Boolean, String) -> Unit
     ) {
         if (uploadBusy) return
+        val appContext = context.applicationContext ?: context
         scope.launch {
             uploadBusy = true
+            val tempFiles = mutableListOf<File>()
             state.beginBlockingOperation(
                 title = "Actualizando foto de perfil...",
                 subtitle = "Subiendo imagen a tu cuenta",
                 badge = "Perfil"
             )
             try {
-                val payloadResult = withContext(Dispatchers.IO) {
-                    PresignedFileUploader.readUri(context, uri, MAX_PUBLIC_PHOTO_BYTES)
-                }
-                val file = payloadResult.getOrElse { err ->
+                val prepared = prepareTempDoc(
+                    appContext = appContext,
+                    tipo = "foto_perfil",
+                    uri = uri,
+                    maxBytes = MAX_PUBLIC_PHOTO_BYTES,
+                    allowedMimes = PUBLIC_ALLOWED_MIMES,
+                    unsupportedMimeMessage = "Formato no soportado. Usa JPG, PNG o WebP.",
+                    tempFiles = tempFiles
+                ).getOrElse { err ->
                     state.endBlockingOperation()
                     onResult(false, err.message ?: "No se pudo leer la imagen seleccionada.")
                     return@launch
                 }
-                val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
-                if (normalizedMime !in PUBLIC_ALLOWED_MIMES) {
-                    state.endBlockingOperation()
-                    onResult(false, "Formato no soportado. Usa JPG, PNG o WebP.")
-                    return@launch
-                }
                 val presignResult = repository.requestProfilePhotoUpload(
-                    mimeType = normalizedMime,
-                    contentLength = file.sizeBytes
+                    mimeType = prepared.mimeType,
+                    contentLength = prepared.sizeBytes
                 )
                 val presigned = when (presignResult) {
                     is ApiResult.Success -> presignResult.data
@@ -450,10 +493,10 @@ class AuthSessionController(
                         return@launch
                     }
                 }
-                val uploadResult = PresignedFileUploader.upload(
+                val uploadResult = PresignedFileUploader.uploadFile(
                     url = presigned.url,
-                    bytes = file.bytes,
-                    mimeType = normalizedMime,
+                    file = prepared.tempFile,
+                    mimeType = prepared.mimeType,
                     extraHeaders = presigned.headers
                 )
                 if (uploadResult.isFailure) {
@@ -471,6 +514,7 @@ class AuthSessionController(
                 state.endBlockingOperation()
                 onResult(true, "Foto de perfil actualizada")
             } finally {
+                cleanupTempFiles(tempFiles)
                 state.endBlockingOperation()
                 uploadBusy = false
             }
@@ -490,8 +534,10 @@ class AuthSessionController(
             onResult(false, "Ingresa un número de DNI válido de 8 dígitos.")
             return
         }
+        val appContext = context.applicationContext ?: context
         scope.launch {
             uploadBusy = true
+            val tempFiles = mutableListOf<File>()
             state.beginBlockingOperation(
                 title = "Enviando documentos DNI...",
                 subtitle = "Subiendo fotos cifradas para revision",
@@ -504,31 +550,30 @@ class AuthSessionController(
                         add("dni_reverso" to backFileUri)
                     }
                 }
-                val loadedDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                val loadedDocs = mutableListOf<PreparedTempDoc>()
                 for ((tipo, uri) in docInputs) {
-                    val payloadResult = withContext(Dispatchers.IO) {
-                        PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
-                    }
-                    val file = payloadResult.getOrElse { err ->
+                    val prepared = prepareTempDoc(
+                        appContext = appContext,
+                        tipo = tipo,
+                        uri = uri,
+                        maxBytes = MAX_PRIVATE_DOC_BYTES,
+                        allowedMimes = PRIVATE_ALLOWED_MIMES,
+                        unsupportedMimeMessage = "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.",
+                        tempFiles = tempFiles
+                    ).getOrElse { err ->
                         state.endBlockingOperation()
                         onResult(false, err.message ?: "No se pudo leer el archivo seleccionado ($tipo).")
                         return@launch
                     }
-                    val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
-                    if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
-                        state.endBlockingOperation()
-                        onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
-                        return@launch
-                    }
-                    loadedDocs.add(Triple(tipo, file, normalizedMime))
+                    loadedDocs.add(prepared)
                 }
                 val submitResult = repository.submitIdentityVerification(
                     dniNumber = cleanDni,
-                    docs = loadedDocs.map { (tipo, file, mime) ->
+                    docs = loadedDocs.map { doc ->
                         IdentityDocumentRequestDto(
-                            tipoDocumento = tipo,
-                            mimeType = mime,
-                            contentLength = file.sizeBytes
+                            tipoDocumento = doc.tipo,
+                            mimeType = doc.mimeType,
+                            contentLength = doc.sizeBytes
                         )
                     }
                 )
@@ -545,19 +590,19 @@ class AuthSessionController(
                     onResult(false, "El servidor no devolvió las URLs de carga de DNI.")
                     return@launch
                 }
-                loadedDocs.forEachIndexed { index, (tipo, file, mime) ->
+                loadedDocs.forEachIndexed { index, doc ->
                     val presigned = application.documentos[index]
-                    val putResult = PresignedFileUploader.upload(
+                    val putResult = PresignedFileUploader.uploadFile(
                         url = presigned.url,
-                        bytes = file.bytes,
-                        mimeType = mime,
+                        file = doc.tempFile,
+                        mimeType = doc.mimeType,
                         extraHeaders = presigned.headers
                     )
                     if (putResult.isFailure) {
                         state.endBlockingOperation()
                         onResult(
                             false,
-                            putResult.exceptionOrNull()?.message ?: "No se pudo subir el documento $tipo."
+                            putResult.exceptionOrNull()?.message ?: "No se pudo subir el documento ${doc.tipo}."
                         )
                         return@launch
                     }
@@ -567,6 +612,7 @@ class AuthSessionController(
                 state.endBlockingOperation()
                 onResult(true, "Documento DNI enviado para verificación")
             } finally {
+                cleanupTempFiles(tempFiles)
                 state.endBlockingOperation()
                 uploadBusy = false
             }
@@ -610,8 +656,10 @@ class AuthSessionController(
                 return
             }
         }
+        val appContext = context.applicationContext ?: context
         scope.launch {
             uploadBusy = true
+            val tempFiles = mutableListOf<File>()
             state.beginBlockingOperation(
                 title = "Enviando solicitud de conductor...",
                 subtitle = "Subiendo DNI, licencia, SOAT y tarjeta de propiedad",
@@ -623,31 +671,36 @@ class AuthSessionController(
                         "dni_frente" to dniFrontUri!!,
                         "dni_reverso" to dniBackUri!!
                     )
-                    val loadedDniDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                    val loadedDniDocs = mutableListOf<PreparedTempDoc>()
                     for ((tipo, uri) in dniInputs) {
-                        val payloadResult = withContext(Dispatchers.IO) {
-                            PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
-                        }
-                        val file = payloadResult.getOrElse { err ->
+                        val prepared = prepareTempDoc(
+                            appContext = appContext,
+                            tipo = tipo,
+                            uri = uri,
+                            maxBytes = MAX_PRIVATE_DOC_BYTES,
+                            allowedMimes = PRIVATE_ALLOWED_MIMES,
+                            unsupportedMimeMessage = "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.",
+                            tempFiles = tempFiles
+                        ).getOrElse { err ->
                             state.endBlockingOperation()
-                            onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
+                            val msg = err.message ?: "archivo inválido"
+                            val finalMsg = if (err is IllegalArgumentException && msg.startsWith("Formato no soportado")) {
+                                msg
+                            } else {
+                                "Error al leer $tipo: $msg"
+                            }
+                            onResult(false, finalMsg)
                             return@launch
                         }
-                        val mime = file.mimeType.substringBefore(';').trim().lowercase()
-                        if (mime !in PRIVATE_ALLOWED_MIMES) {
-                            state.endBlockingOperation()
-                            onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
-                            return@launch
-                        }
-                        loadedDniDocs.add(Triple(tipo, file, mime))
+                        loadedDniDocs.add(prepared)
                     }
                     val dniSubmit = repository.submitIdentityVerification(
                         dniNumber = cleanDni,
-                        docs = loadedDniDocs.map { (tipo, file, mime) ->
+                        docs = loadedDniDocs.map { doc ->
                             IdentityDocumentRequestDto(
-                                tipoDocumento = tipo,
-                                mimeType = mime,
-                                contentLength = file.sizeBytes
+                                tipoDocumento = doc.tipo,
+                                mimeType = doc.mimeType,
+                                contentLength = doc.sizeBytes
                             )
                         }
                     )
@@ -664,17 +717,17 @@ class AuthSessionController(
                         onResult(false, "El servidor no devolvió todas las URLs de carga de DNI.")
                         return@launch
                     }
-                    loadedDniDocs.forEachIndexed { idx, (tipo, file, mime) ->
+                    loadedDniDocs.forEachIndexed { idx, doc ->
                         val presigned = dniApp.documentos[idx]
-                        val putRes = PresignedFileUploader.upload(
+                        val putRes = PresignedFileUploader.uploadFile(
                             url = presigned.url,
-                            bytes = file.bytes,
-                            mimeType = mime,
+                            file = doc.tempFile,
+                            mimeType = doc.mimeType,
                             extraHeaders = presigned.headers
                         )
                         if (putRes.isFailure) {
                             state.endBlockingOperation()
-                            onResult(false, "No se pudo subir $tipo: ${putRes.exceptionOrNull()?.message ?: "error"}")
+                            onResult(false, "No se pudo subir ${doc.tipo}: ${putRes.exceptionOrNull()?.message ?: "error"}")
                             return@launch
                         }
                     }
@@ -685,23 +738,28 @@ class AuthSessionController(
                     "soat" to soatUri,
                     "tarjeta_propiedad" to propertyCardUri
                 )
-                val loadedDriverDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                val loadedDriverDocs = mutableListOf<PreparedTempDoc>()
                 for ((tipo, uri) in driverInputs) {
-                    val payloadResult = withContext(Dispatchers.IO) {
-                        PresignedFileUploader.readUri(context, uri, MAX_PRIVATE_DOC_BYTES)
-                    }
-                    val file = payloadResult.getOrElse { err ->
+                    val prepared = prepareTempDoc(
+                        appContext = appContext,
+                        tipo = tipo,
+                        uri = uri,
+                        maxBytes = MAX_PRIVATE_DOC_BYTES,
+                        allowedMimes = PRIVATE_ALLOWED_MIMES,
+                        unsupportedMimeMessage = "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.",
+                        tempFiles = tempFiles
+                    ).getOrElse { err ->
                         state.endBlockingOperation()
-                        onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
+                        val msg = err.message ?: "archivo inválido"
+                        val finalMsg = if (err is IllegalArgumentException && msg.startsWith("Formato no soportado")) {
+                            msg
+                        } else {
+                            "Error al leer $tipo: $msg"
+                        }
+                        onResult(false, finalMsg)
                         return@launch
                     }
-                    val mime = file.mimeType.substringBefore(';').trim().lowercase()
-                    if (mime !in PRIVATE_ALLOWED_MIMES) {
-                        state.endBlockingOperation()
-                        onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
-                        return@launch
-                    }
-                    loadedDriverDocs.add(Triple(tipo, file, mime))
+                    loadedDriverDocs.add(prepared)
                 }
                 val request = DriverApplyRequestDto(
                     vehiculo = DriverVehicleRequestDto(
@@ -712,11 +770,11 @@ class AuthSessionController(
                         color = color?.trim()?.takeIf { it.isNotEmpty() },
                         capacidadPasajeros = capacity
                     ),
-                    documentos = loadedDriverDocs.map { (tipo, file, mime) ->
+                    documentos = loadedDriverDocs.map { doc ->
                         IdentityDocumentRequestDto(
-                            tipoDocumento = tipo,
-                            mimeType = mime,
-                            contentLength = file.sizeBytes
+                            tipoDocumento = doc.tipo,
+                            mimeType = doc.mimeType,
+                            contentLength = doc.sizeBytes
                         )
                     }
                 )
@@ -734,17 +792,17 @@ class AuthSessionController(
                     onResult(false, "El servidor no devolvió todas las URLs de carga de conductor.")
                     return@launch
                 }
-                loadedDriverDocs.forEachIndexed { idx, (tipo, file, mime) ->
+                loadedDriverDocs.forEachIndexed { idx, doc ->
                     val presigned = application.documentos[idx]
-                    val putRes = PresignedFileUploader.upload(
+                    val putRes = PresignedFileUploader.uploadFile(
                         url = presigned.url,
-                        bytes = file.bytes,
-                        mimeType = mime,
+                        file = doc.tempFile,
+                        mimeType = doc.mimeType,
                         extraHeaders = presigned.headers
                     )
                     if (putRes.isFailure) {
                         state.endBlockingOperation()
-                        onResult(false, "No se pudo subir $tipo: ${putRes.exceptionOrNull()?.message ?: "error"}")
+                        onResult(false, "No se pudo subir ${doc.tipo}: ${putRes.exceptionOrNull()?.message ?: "error"}")
                         return@launch
                     }
                 }
@@ -754,6 +812,7 @@ class AuthSessionController(
                 state.endBlockingOperation()
                 onResult(true, "Solicitud de conductor enviada al panel de revisión")
             } finally {
+                cleanupTempFiles(tempFiles)
                 state.endBlockingOperation()
                 uploadBusy = false
             }
@@ -781,8 +840,10 @@ class AuthSessionController(
             onResult(false, "Completa placa, marca, modelo y capacidad válidos.")
             return
         }
+        val appContext = context.applicationContext ?: context
         scope.launch {
             uploadBusy = true
+            val tempFiles = mutableListOf<File>()
             state.beginBlockingOperation(
                 title = "Enviando solicitud de conductor...",
                 subtitle = "Subiendo licencia, SOAT y tarjeta de propiedad",
@@ -794,23 +855,28 @@ class AuthSessionController(
                     "soat" to soatUri,
                     "tarjeta_propiedad" to propertyCardUri
                 )
-                val loadedDocs = mutableListOf<Triple<String, LocalFilePayload, String>>()
+                val loadedDocs = mutableListOf<PreparedTempDoc>()
                 for ((tipo, docUri) in docInputs) {
-                    val payloadResult = withContext(Dispatchers.IO) {
-                        PresignedFileUploader.readUri(context, docUri, MAX_PRIVATE_DOC_BYTES)
-                    }
-                    val file = payloadResult.getOrElse { err ->
+                    val prepared = prepareTempDoc(
+                        appContext = appContext,
+                        tipo = tipo,
+                        uri = docUri,
+                        maxBytes = MAX_PRIVATE_DOC_BYTES,
+                        allowedMimes = PRIVATE_ALLOWED_MIMES,
+                        unsupportedMimeMessage = "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.",
+                        tempFiles = tempFiles
+                    ).getOrElse { err ->
                         state.endBlockingOperation()
-                        onResult(false, "Error al leer $tipo: ${err.message ?: "archivo inválido"}")
+                        val msg = err.message ?: "archivo inválido"
+                        val finalMsg = if (err is IllegalArgumentException && msg.startsWith("Formato no soportado")) {
+                            msg
+                        } else {
+                            "Error al leer $tipo: $msg"
+                        }
+                        onResult(false, finalMsg)
                         return@launch
                     }
-                    val normalizedMime = file.mimeType.substringBefore(';').trim().lowercase()
-                    if (normalizedMime !in PRIVATE_ALLOWED_MIMES) {
-                        state.endBlockingOperation()
-                        onResult(false, "Formato no soportado en $tipo. Usa JPG, PNG, WebP o PDF.")
-                        return@launch
-                    }
-                    loadedDocs.add(Triple(tipo, file, normalizedMime))
+                    loadedDocs.add(prepared)
                 }
                 val request = DriverApplyRequestDto(
                     vehiculo = DriverVehicleRequestDto(
@@ -821,11 +887,11 @@ class AuthSessionController(
                         color = color?.trim()?.takeIf { it.isNotEmpty() },
                         capacidadPasajeros = capacity
                     ),
-                    documentos = loadedDocs.map { (tipo, file, mime) ->
+                    documentos = loadedDocs.map { doc ->
                         IdentityDocumentRequestDto(
-                            tipoDocumento = tipo,
-                            mimeType = mime,
-                            contentLength = file.sizeBytes
+                            tipoDocumento = doc.tipo,
+                            mimeType = doc.mimeType,
+                            contentLength = doc.sizeBytes
                         )
                     }
                 )
@@ -843,19 +909,19 @@ class AuthSessionController(
                     onResult(false, "El servidor no devolvió todas las URLs de carga.")
                     return@launch
                 }
-                loadedDocs.forEachIndexed { index, (tipo, file, mime) ->
+                loadedDocs.forEachIndexed { index, doc ->
                     val presigned = application.documentos[index]
-                    val putResult = PresignedFileUploader.upload(
+                    val putResult = PresignedFileUploader.uploadFile(
                         url = presigned.url,
-                        bytes = file.bytes,
-                        mimeType = mime,
+                        file = doc.tempFile,
+                        mimeType = doc.mimeType,
                         extraHeaders = presigned.headers
                     )
                     if (putResult.isFailure) {
                         state.endBlockingOperation()
                         onResult(
                             false,
-                            "No se pudo subir $tipo: ${putResult.exceptionOrNull()?.message ?: "error de carga"}"
+                            "No se pudo subir ${doc.tipo}: ${putResult.exceptionOrNull()?.message ?: "error de carga"}"
                         )
                         return@launch
                     }
@@ -865,6 +931,7 @@ class AuthSessionController(
                 state.endBlockingOperation()
                 onResult(true, "Solicitud de conductor y documentos enviados")
             } finally {
+                cleanupTempFiles(tempFiles)
                 state.endBlockingOperation()
                 uploadBusy = false
             }

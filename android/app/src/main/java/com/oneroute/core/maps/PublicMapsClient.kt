@@ -134,7 +134,7 @@ class PublicMapsClient(
             runCatching {
                 val url = String.format(
                     Locale.US,
-                    "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+                    "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=simplified&geometries=geojson",
                     osrmBase,
                     origin.lng,
                     origin.lat,

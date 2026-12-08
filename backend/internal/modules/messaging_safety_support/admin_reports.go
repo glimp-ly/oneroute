@@ -3,7 +3,9 @@ package messagingsafetysupport
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
 )
 
 var _ contracts.ReportQueueDispatcher = (*Service)(nil)
@@ -90,6 +93,16 @@ type AdminReviewReportReq struct {
 
 type AssignReportReq struct {
 	RevisorID *uuid.UUID `json:"revisor_id"`
+}
+
+type AdminReportDocumentsDTO struct {
+	Evidencias []AdminReportEvidenceDTO `json:"evidencias"`
+	Descargos  []AdminReportDefenseDTO  `json:"descargos"`
+}
+
+type adminReportsReader interface {
+	listAdminReports(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]AdminReportDTO, error)
+	getAdminReportDocuments(ctx context.Context, reporteID, actor uuid.UUID) (*AdminReportDocumentsDTO, error)
 }
 
 func normalizeReportStatusFilter(raw string) ([]string, error) {
@@ -292,6 +305,34 @@ func (h *Handler) AdminListReports(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, items, nil)
 }
 
+func (h *Handler) AdminGetReportDocuments(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.Unauthorized("missing auth claims"))
+		return
+	}
+	if h.service == nil || h.service.repo == nil {
+		writeServiceUnavailable(w, "Servicio de reportes no disponible.")
+		return
+	}
+	repo, ok := h.service.repo.(*Repository)
+	if !ok || repo.pool == nil {
+		writeServiceUnavailable(w, "Repositorio no disponible.")
+		return
+	}
+	reporteID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteError(w, httpx.BadRequest("invalid report id"))
+		return
+	}
+	out, err := h.service.getAdminReportDocuments(r.Context(), reporteID, claims.UserID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, out, nil)
+}
+
 func (h *Handler) AdminReviewReport(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
@@ -351,26 +392,95 @@ func (h *Handler) AdminAssignReport(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": reporteID, "revisor_id": req.RevisorID}, nil)
 }
 
+func clearAdminReportDocumentKeys(items []AdminReportDTO) {
+	for i := range items {
+		for j := range items[i].Evidencias {
+			items[i].Evidencias[j].Archivo = ""
+		}
+		for j := range items[i].Descargos {
+			for k := range items[i].Descargos[j].Evidencias {
+				items[i].Descargos[j].Evidencias[k] = ""
+			}
+		}
+	}
+}
+
+func (s *Service) presignInlineOrDownloadKey(ctx context.Context, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || isRemoteURL(trimmed) {
+		return raw
+	}
+	if s.storage == nil {
+		return ""
+	}
+	if inlineStore, ok := s.storage.(storage.InlinePresignedStorage); ok {
+		filename := path.Base(trimmed)
+		signed, err := inlineStore.GeneratePresignedInlineURL(ctx, trimmed, filename, safetyPresignDownloadTTL)
+		if err == nil && signed != "" {
+			return signed
+		}
+		if s.logger != nil && err != nil {
+			s.logger.Warn("messaging_safety_support: failed to presign private inline url",
+				slog.String("key", trimmed),
+				slog.String("error", err.Error()),
+			)
+		}
+	}
+	signed := s.presignDownloadKey(ctx, trimmed)
+	if signed == trimmed {
+		return ""
+	}
+	return signed
+}
+
 func (s *Service) listAdminReports(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]AdminReportDTO, error) {
 	repo, ok := s.repo.(*Repository)
 	if !ok || repo.pool == nil {
 		return nil, httpx.Internal(errors.New("messaging_safety_support: repository not configured"))
 	}
-	items, err := repo.listAdminReports(ctx, statuses, scope, actor)
+	return s.listAdminReportsWithReader(ctx, repo, statuses, scope, actor)
+}
+
+func (s *Service) listAdminReportsWithReader(ctx context.Context, reader adminReportsReader, statuses []string, scope string, actor uuid.UUID) ([]AdminReportDTO, error) {
+	items, err := reader.listAdminReports(ctx, statuses, scope, actor)
 	if err != nil {
 		return nil, err
 	}
-	for i := range items {
-		for j := range items[i].Evidencias {
-			items[i].Evidencias[j].Archivo = s.presignDownloadKey(ctx, items[i].Evidencias[j].Archivo)
+	clearAdminReportDocumentKeys(items)
+	return items, nil
+}
+
+func (s *Service) getAdminReportDocuments(ctx context.Context, reporteID, actor uuid.UUID) (*AdminReportDocumentsDTO, error) {
+	repo, ok := s.repo.(*Repository)
+	if !ok || repo.pool == nil {
+		return nil, httpx.Internal(errors.New("messaging_safety_support: repository not configured"))
+	}
+	return s.getAdminReportDocumentsWithReader(ctx, repo, reporteID, actor)
+}
+
+func (s *Service) getAdminReportDocumentsWithReader(ctx context.Context, reader adminReportsReader, reporteID, actor uuid.UUID) (*AdminReportDocumentsDTO, error) {
+	out, err := reader.getAdminReportDocuments(ctx, reporteID, actor)
+	if err != nil {
+		return nil, err
+	}
+	if out.Evidencias == nil {
+		out.Evidencias = make([]AdminReportEvidenceDTO, 0)
+	}
+	if out.Descargos == nil {
+		out.Descargos = make([]AdminReportDefenseDTO, 0)
+	}
+	for i := range out.Evidencias {
+		out.Evidencias[i].Archivo = s.presignInlineOrDownloadKey(ctx, out.Evidencias[i].Archivo)
+	}
+	for i := range out.Descargos {
+		if out.Descargos[i].Evidencias == nil {
+			out.Descargos[i].Evidencias = make([]string, 0)
 		}
-		for j := range items[i].Descargos {
-			for k := range items[i].Descargos[j].Evidencias {
-				items[i].Descargos[j].Evidencias[k] = s.presignDownloadKey(ctx, items[i].Descargos[j].Evidencias[k])
-			}
+		for j := range out.Descargos[i].Evidencias {
+			out.Descargos[i].Evidencias[j] = s.presignInlineOrDownloadKey(ctx, out.Descargos[i].Evidencias[j])
 		}
 	}
-	return items, nil
+	return out, nil
 }
 
 func (r *Repository) listAdminReports(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]AdminReportDTO, error) {
@@ -563,6 +673,115 @@ func (r *Repository) listAdminReports(ctx context.Context, statuses []string, sc
 	}
 
 	return list, nil
+}
+
+func (r *Repository) getAdminReportDocuments(ctx context.Context, reporteID, actor uuid.UUID) (*AdminReportDocumentsDTO, error) {
+	var foundID uuid.UUID
+	var responsableID *uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+		SELECT rep.id, inv.responsable_id
+		FROM reporte rep
+		LEFT JOIN investigacion inv ON inv.reporte_id = rep.id
+		WHERE rep.id = $1`, reporteID).Scan(&foundID, &responsableID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.NotFound("El reporte no existe.")
+	}
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+
+	if responsableID == nil || *responsableID != actor {
+		isAdmin, roleErr := r.userHasExactRole(ctx, r.pool, actor, "admin")
+		if roleErr != nil {
+			return nil, db.MapPgError(roleErr)
+		}
+		if !isAdmin {
+			return nil, httpx.Forbidden("Este reclamo esta asignado a otro revisor.")
+		}
+	}
+
+	evidencias := make([]AdminReportEvidenceDTO, 0)
+	evRows, err := r.pool.Query(ctx, `
+		SELECT id, archivo, tipo_archivo, descripcion, created_at
+		FROM reporte_evidencia
+		WHERE reporte_id = $1
+		ORDER BY created_at ASC, id ASC`, reporteID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	for evRows.Next() {
+		var ev AdminReportEvidenceDTO
+		if err := evRows.Scan(&ev.ID, &ev.Archivo, &ev.TipoArchivo, &ev.Descripcion, &ev.CreatedAt); err != nil {
+			evRows.Close()
+			return nil, db.MapPgError(err)
+		}
+		evidencias = append(evidencias, ev)
+	}
+	evErr := evRows.Err()
+	evRows.Close()
+	if evErr != nil {
+		return nil, db.MapPgError(evErr)
+	}
+
+	descargos := make([]AdminReportDefenseDTO, 0)
+	descargoIdx := make(map[uuid.UUID]int)
+	descargoIDs := make([]uuid.UUID, 0)
+	defRows, err := r.pool.Query(ctx, `
+		SELECT id, usuario_id, mensaje, presentado_at
+		FROM descargo
+		WHERE reporte_id = $1
+		ORDER BY presentado_at ASC, id ASC`, reporteID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	for defRows.Next() {
+		var def AdminReportDefenseDTO
+		if err := defRows.Scan(&def.ID, &def.UsuarioID, &def.Mensaje, &def.PresentadoAt); err != nil {
+			defRows.Close()
+			return nil, db.MapPgError(err)
+		}
+		def.Evidencias = make([]string, 0)
+		descargoIdx[def.ID] = len(descargos)
+		descargos = append(descargos, def)
+		descargoIDs = append(descargoIDs, def.ID)
+	}
+	defErr := defRows.Err()
+	defRows.Close()
+	if defErr != nil {
+		return nil, db.MapPgError(defErr)
+	}
+
+	if len(descargoIDs) > 0 {
+		deRows, err := r.pool.Query(ctx, `
+			SELECT descargo_id, archivo
+			FROM descargo_evidencia
+			WHERE descargo_id = ANY($1)
+			ORDER BY created_at ASC, id ASC`, descargoIDs)
+		if err != nil {
+			return nil, db.MapPgError(err)
+		}
+		for deRows.Next() {
+			var dID uuid.UUID
+			var archivo string
+			if err := deRows.Scan(&dID, &archivo); err != nil {
+				deRows.Close()
+				return nil, db.MapPgError(err)
+			}
+			if pos, ok := descargoIdx[dID]; ok {
+				descargos[pos].Evidencias = append(descargos[pos].Evidencias, archivo)
+			}
+		}
+		deErr := deRows.Err()
+		deRows.Close()
+		if deErr != nil {
+			return nil, db.MapPgError(deErr)
+		}
+	}
+
+	return &AdminReportDocumentsDTO{
+		Evidencias: evidencias,
+		Descargos:  descargos,
+	}, nil
 }
 
 func (s *Service) reviewAdminReport(ctx context.Context, reporteID, actor uuid.UUID, req AdminReviewReportReq) (map[string]any, error) {

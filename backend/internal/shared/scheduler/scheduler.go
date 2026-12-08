@@ -27,6 +27,7 @@ const (
 	DefaultTrackingPollInterval     = 60 * time.Second
 	DefaultGPSRetentionPollInterval = 60 * time.Minute
 	DefaultGPSRetentionDays         = 30
+	DefaultMaxIdleInterval          = 15 * time.Minute
 
 	configKeyGPSRetentionDays = "gps.retencion_dias"
 )
@@ -140,55 +141,60 @@ func (r *Runner) Start(ctx context.Context) {
 	r.wg.Add(5)
 	r.mu.Unlock()
 
-	go r.runWorker(ctx, "expire_requests_and_holds", r.opts.HoldPollInterval, func(c context.Context) error {
+	go r.runWorker(ctx, "expire_requests_and_holds", r.opts.HoldPollInterval, DefaultMaxIdleInterval, func(c context.Context) (bool, error) {
 		reqCount, holdCount, err := r.ExpireRequestsAndHoldsOnce(c)
 		if err == nil && (reqCount > 0 || holdCount > 0) {
 			r.logger.Info("scheduler expired requests and holds",
 				slog.Int("expired_requests", reqCount),
 				slog.Int("expired_holds", holdCount),
 			)
+			return true, nil
 		}
-		return err
+		return false, err
 	})
 
-	go r.runWorker(ctx, "release_scheduled_credits", r.opts.CreditsPollInterval, func(c context.Context) error {
+	go r.runWorker(ctx, "release_scheduled_credits", r.opts.CreditsPollInterval, DefaultMaxIdleInterval, func(c context.Context) (bool, error) {
 		released, err := r.ReleaseScheduledCreditsOnce(c)
 		if err == nil && released > 0 {
 			r.logger.Info("scheduler released scheduled credits",
 				slog.Int("released", released),
 			)
+			return true, nil
 		}
-		return err
+		return false, err
 	})
 
-	go r.runWorker(ctx, "publish_delayed_ratings", r.opts.RatingsPollInterval, func(c context.Context) error {
+	go r.runWorker(ctx, "publish_delayed_ratings", r.opts.RatingsPollInterval, DefaultMaxIdleInterval, func(c context.Context) (bool, error) {
 		published, err := r.PublishDelayedRatingsOnce(c)
 		if err == nil && published > 0 {
 			r.logger.Info("scheduler published delayed ratings",
 				slog.Int("published", published),
 			)
+			return true, nil
 		}
-		return err
+		return false, err
 	})
 
-	go r.runWorker(ctx, "deactivate_expired_tracking_links", r.opts.TrackingPollInterval, func(c context.Context) error {
+	go r.runWorker(ctx, "deactivate_expired_tracking_links", r.opts.TrackingPollInterval, DefaultMaxIdleInterval, func(c context.Context) (bool, error) {
 		deactivated, err := r.DeactivateExpiredTrackingLinksOnce(c)
 		if err == nil && deactivated > 0 {
 			r.logger.Info("scheduler deactivated expired tracking links",
 				slog.Int("deactivated", deactivated),
 			)
+			return true, nil
 		}
-		return err
+		return false, err
 	})
 
-	go r.runWorker(ctx, "purge_old_gps_points", r.opts.GPSRetentionPollInterval, func(c context.Context) error {
+	go r.runWorker(ctx, "purge_old_gps_points", r.opts.GPSRetentionPollInterval, DefaultMaxIdleInterval, func(c context.Context) (bool, error) {
 		deleted, err := r.PurgeOldGPSPointsOnce(c)
 		if err == nil && deleted > 0 {
 			r.logger.Info("scheduler purged old gps points",
 				slog.Int64("deleted", deleted),
 			)
+			return true, nil
 		}
-		return err
+		return false, err
 	})
 }
 
@@ -197,13 +203,39 @@ func (r *Runner) Wait() {
 	r.wg.Wait()
 }
 
-func (r *Runner) runWorker(ctx context.Context, name string, interval time.Duration, fn func(context.Context) error) {
+// NextPollInterval computes the next adaptive polling interval for a worker.
+// It resets to base when worked is true, and doubles current up to max(base, maxIdle) when false.
+func NextPollInterval(current, base, maxIdle time.Duration, worked bool) time.Duration {
+	if base <= 0 {
+		base = time.Second
+	}
+	if maxIdle < base {
+		maxIdle = base
+	}
+	if worked {
+		return base
+	}
+	if current <= 0 {
+		current = base
+	}
+	if current >= maxIdle {
+		return maxIdle
+	}
+	next := current * 2
+	if next > maxIdle || next < current {
+		return maxIdle
+	}
+	return next
+}
+
+func (r *Runner) runWorker(ctx context.Context, name string, interval time.Duration, maxIdle time.Duration, fn func(context.Context) (bool, error)) {
 	defer r.wg.Done()
 	if ctx.Err() != nil {
 		return
 	}
 
-	ticker := time.NewTicker(interval)
+	current := interval
+	ticker := time.NewTicker(current)
 	defer ticker.Stop()
 
 	for {
@@ -214,11 +246,17 @@ func (r *Runner) runWorker(ctx context.Context, name string, interval time.Durat
 			if ctx.Err() != nil {
 				return
 			}
-			if err := fn(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			worked, err := fn(ctx)
+			if err != nil && !errors.Is(err, context.Canceled) {
 				r.logger.Error("scheduler worker iteration failed",
 					slog.String("worker", name),
 					slog.String("error", err.Error()),
 				)
+			}
+			next := NextPollInterval(current, interval, maxIdle, worked)
+			if next != current {
+				current = next
+				ticker.Reset(current)
 			}
 		}
 	}
@@ -258,6 +296,7 @@ func (r *Runner) ExpireRequestsAndHoldsOnce(ctx context.Context) (expiredRequest
 			WHERE estado = 'pendiente'
 			  AND expira_at IS NOT NULL
 			  AND expira_at <= NOW()
+			LIMIT 100
 			FOR UPDATE SKIP LOCKED
 		`)
 		if qErr != nil {
@@ -322,6 +361,7 @@ func (r *Runner) ExpireRequestsAndHoldsOnce(ctx context.Context) (expiredRequest
 			WHERE estado = 'esperando_pasajero'
 			  AND hold_expira_at IS NOT NULL
 			  AND hold_expira_at <= NOW()
+			LIMIT 100
 			FOR UPDATE SKIP LOCKED
 		`)
 		if qErr != nil {
@@ -433,6 +473,7 @@ func (r *Runner) ReleaseScheduledCreditsOnce(ctx context.Context) (int, error) {
 			WHERE re.estado = 'programado'
 			  AND re.disponible_at IS NOT NULL
 			  AND re.disponible_at <= NOW()
+			LIMIT 100
 			FOR UPDATE OF re SKIP LOCKED
 		`)
 		if qErr != nil {
@@ -527,6 +568,7 @@ func (r *Runner) PublishDelayedRatingsOnce(ctx context.Context) (int, error) {
 			WHERE publicada = FALSE
 			  AND publicar_at IS NOT NULL
 			  AND publicar_at <= NOW()
+			LIMIT 100
 			FOR UPDATE SKIP LOCKED
 		`)
 		if qErr != nil {
@@ -606,6 +648,7 @@ func (r *Runner) DeactivateExpiredTrackingLinksOnce(ctx context.Context) (int, e
 			FROM enlace_seguimiento
 			WHERE activo = TRUE
 			  AND expira_at <= NOW()
+			LIMIT 100
 			FOR UPDATE SKIP LOCKED
 		`)
 		if qErr != nil {
@@ -661,11 +704,15 @@ func (r *Runner) PurgeOldGPSPointsOnce(ctx context.Context) (int64, error) {
 		retentionDays := readRetentionDays(ctx, tx, r.logger)
 
 		tag, dErr := tx.Exec(ctx, `
-			DELETE FROM viaje_ubicacion_gps g
-			USING viaje v
-			WHERE g.viaje_id = v.id
-			  AND v.estado IN ('completado', 'cancelado')
-			  AND g.registrado_at < NOW() - make_interval(days => $1)
+			DELETE FROM viaje_ubicacion_gps
+			WHERE id IN (
+				SELECT g.id
+				FROM viaje_ubicacion_gps g
+				JOIN viaje v ON g.viaje_id = v.id
+				WHERE v.estado IN ('completado', 'cancelado')
+				  AND g.registrado_at < NOW() - make_interval(days => $1)
+				LIMIT 500
+			)
 		`, retentionDays)
 		if dErr != nil {
 			return fmt.Errorf("scheduler: purge old gps points: %w", dErr)

@@ -70,6 +70,135 @@ func (r *Repository) InsertGPSPoint(ctx context.Context, q db.DBTX, p gpsInsertP
 	return true, nil
 }
 
+type tripGPSMeta struct {
+	ConductorID        uuid.UUID
+	Estado             string
+	FraccionAvanceRuta float64
+	DesvioMaximoKm     float64
+	HasRoute           bool
+}
+
+const tripGPSMetaSQL = `
+SELECT conductor_id,
+       estado,
+       fraccion_avance_ruta::double precision,
+       desvio_maximo_km::double precision,
+       (ruta_operativa IS NOT NULL)
+FROM viaje
+WHERE id = $1`
+
+// TripGPSMeta lee los metadatos minimos del viaje para ingestar GPS sin
+// serializar ruta_operativa a texto EWKT.
+func (r *Repository) TripGPSMeta(ctx context.Context, q db.DBTX, viajeID uuid.UUID) (*tripGPSMeta, error) {
+	var out tripGPSMeta
+	err := q.QueryRow(ctx, tripGPSMetaSQL, viajeID).Scan(
+		&out.ConductorID,
+		&out.Estado,
+		&out.FraccionAvanceRuta,
+		&out.DesvioMaximoKm,
+		&out.HasRoute,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, db.MapPgError(err)
+	}
+	return &out, nil
+}
+
+const projectPointOnTripRouteSQL = `
+SELECT ST_LineLocatePoint(v.ruta_operativa::geometry, ST_GeogFromText($2)::geometry)::double precision,
+       (ST_Distance(v.ruta_operativa, ST_GeogFromText($2)) / 1000.0)::double precision
+FROM viaje v
+WHERE v.id = $1 AND v.ruta_operativa IS NOT NULL`
+
+// ProjectPointOnTripRoute proyecta un punto GPS directamente en PostGIS sobre
+// viaje.ruta_operativa sin leer la polilinea completa hacia Go.
+func (r *Repository) ProjectPointOnTripRoute(ctx context.Context, q db.DBTX, viajeID uuid.UUID, p geo.Point) (geo.Projection, error) {
+	var proj geo.Projection
+	err := q.QueryRow(ctx, projectPointOnTripRouteSQL, viajeID, geo.PointToEWKT(p)).Scan(
+		&proj.Fraction,
+		&proj.DetourKm,
+	)
+	if err != nil {
+		return geo.Projection{}, db.MapPgError(err)
+	}
+	return proj, nil
+}
+
+const insertGPSPointsBatchSQL = `
+INSERT INTO viaje_ubicacion_gps
+	(viaje_id, conductor_id, client_event_id, ubicacion, precision_metros,
+	 velocidad_kmh, rumbo, nivel_bateria, es_sincronizacion_offline, registrado_at)
+SELECT $1, $2, cid, ST_GeogFromText(wkt), prec, vel, rmb, bat, off, reg
+FROM UNNEST(
+	$3::uuid[],
+	$4::text[],
+	$5::double precision[],
+	$6::double precision[],
+	$7::double precision[],
+	$8::int[],
+	$9::boolean[],
+	$10::timestamptz[]
+) AS t(cid, wkt, prec, vel, rmb, bat, off, reg)
+ON CONFLICT (client_event_id) DO NOTHING
+RETURNING id`
+
+// InsertGPSPointsBatch persiste un lote completo de muestras GPS en una sola
+// consulta SQL usando UNNEST y manteniendo idempotencia por client_event_id.
+func (r *Repository) InsertGPSPointsBatch(ctx context.Context, q db.DBTX, params []gpsInsertParams) (inserted int, duplicates int, err error) {
+	if len(params) == 0 {
+		return 0, 0, nil
+	}
+
+	viajeID := params[0].ViajeID
+	conductorID := params[0].ConductorID
+
+	cids := make([]uuid.UUID, len(params))
+	wkts := make([]string, len(params))
+	precs := make([]*float64, len(params))
+	vels := make([]*float64, len(params))
+	rmbs := make([]*float64, len(params))
+	bats := make([]*int, len(params))
+	offs := make([]bool, len(params))
+	regs := make([]time.Time, len(params))
+
+	for i, p := range params {
+		cids[i] = p.ClientEventID
+		wkts[i] = geo.PointToEWKT(p.Punto)
+		precs[i] = p.Precision
+		vels[i] = p.Velocidad
+		rmbs[i] = p.Rumbo
+		bats[i] = p.Bateria
+		offs[i] = p.Offline
+		regs[i] = p.RegistradoAt
+	}
+
+	rows, err := q.Query(ctx, insertGPSPointsBatchSQL,
+		viajeID, conductorID,
+		cids, wkts, precs, vels, rmbs, bats, offs, regs,
+	)
+	if err != nil {
+		return 0, 0, db.MapPgError(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int64
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			return 0, 0, db.MapPgError(scanErr)
+		}
+		inserted++
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return 0, 0, db.MapPgError(rowsErr)
+	}
+
+	duplicates = len(params) - inserted
+	return inserted, duplicates, nil
+}
+
 const lastLocationSQL = `
 SELECT COALESCE(ST_Y(v.ultima_ubicacion::geometry), 0)::double precision,
        COALESCE(ST_X(v.ultima_ubicacion::geometry), 0)::double precision,

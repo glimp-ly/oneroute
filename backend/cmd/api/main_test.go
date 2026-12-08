@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -437,4 +439,92 @@ func TestAllSixModulesMountedAndSafetyPresignProtected(t *testing.T) {
 			t.Errorf("[%s] %s %s devolvio %d (ruta faltante o colision)", tc.module, tc.method, tc.path, rec.Code)
 		}
 	}
+}
+
+func TestHealthz_CacheAndRateLimit_AndRESTGzip(t *testing.T) {
+	t.Run("caches /healthz for 30s and enforces 20 req/min rate limit", func(t *testing.T) {
+		var dbCalls atomic.Int32
+		var storageCalls atomic.Int32
+
+		deps := AppDependencies{
+			Config: newTestConfig(),
+			Logger: newTestLogger(),
+			DBHealthCheck: func(context.Context) (string, error) {
+				dbCalls.Add(1)
+				return "3.4", nil
+			},
+			Storage: storageHealthSpy{check: func(context.Context) error {
+				storageCalls.Add(1)
+				return nil
+			}},
+		}
+
+		router := NewRouter(deps)
+
+		for i := 0; i < 20; i++ {
+			req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+			req.RemoteAddr = "198.51.100.10:1234"
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("request %d status = %d, want 200", i, rec.Code)
+			}
+		}
+
+		if dbCalls.Load() != 1 || storageCalls.Load() != 1 {
+			t.Fatalf("expected 1 DB and 1 Storage check due to 30s cache, got db=%d storage=%d", dbCalls.Load(), storageCalls.Load())
+		}
+
+		req21 := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req21.RemoteAddr = "198.51.100.10:1234"
+		rec21 := httptest.NewRecorder()
+		router.ServeHTTP(rec21, req21)
+		if rec21.Code != http.StatusTooManyRequests {
+			t.Fatalf("21st /healthz status = %d, want 429", rec21.Code)
+		}
+	})
+
+	t.Run("REST /api/v1 compresses with gzip while /api/v1/ws is excluded", func(t *testing.T) {
+		router := NewRouter(AppDependencies{
+			Logger:         newTestLogger(),
+			Hub:            realtime.NewHub(newTestLogger()),
+			AuthMiddleware: auth.NewMiddleware(nil, nil),
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("Content-Encoding = %q, want gzip", got)
+		}
+
+		gr, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatalf("gzip.NewReader: %v", err)
+		}
+		defer gr.Close()
+		var body struct {
+			Error *httpx.ErrorBody `json:"error"`
+		}
+		if err := json.NewDecoder(gr).Decode(&body); err != nil || body.Error == nil || body.Error.Code != "UNAUTHORIZED" {
+			t.Fatalf("expected gunzipped UNAUTHORIZED body, got %+v (err=%v)", body, err)
+		}
+
+		// /api/v1/ws must not be gzip-wrapped.
+		wsReq := httptest.NewRequest(http.MethodGet, "/api/v1/ws", nil)
+		wsReq.Header.Set("Accept-Encoding", "gzip")
+		wsRec := httptest.NewRecorder()
+		router.ServeHTTP(wsRec, wsReq)
+		if wsRec.Code != http.StatusUnauthorized {
+			t.Fatalf("ws status = %d, want 401", wsRec.Code)
+		}
+		if got := wsRec.Header().Get("Content-Encoding"); got != "" {
+			t.Fatalf("ws Content-Encoding = %q, want empty", got)
+		}
+	})
 }

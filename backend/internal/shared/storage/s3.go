@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	_ StorageProvider  = (*S3Storage)(nil)
-	_ PresignedStorage = (*S3Storage)(nil)
+	_ StorageProvider        = (*S3Storage)(nil)
+	_ PresignedStorage       = (*S3Storage)(nil)
+	_ InlinePresignedStorage = (*S3Storage)(nil)
 )
 
 // S3Config holds connection settings for Neon Object Storage or any S3-compatible endpoint.
@@ -175,6 +176,16 @@ func (s *S3Storage) GeneratePresignedUploadURL(ctx context.Context, req Presigne
 // GeneratePresignedDownloadURL creates a time-limited GET URL strictly for the private documents bucket,
 // enforcing a 1-5 minute TTL and Content-Disposition: attachment.
 func (s *S3Storage) GeneratePresignedDownloadURL(ctx context.Context, key, downloadFilename string, ttl time.Duration) (string, error) {
+	return s.presignPrivateGetURL(ctx, key, formatAttachmentDisposition(downloadFilename), ttl)
+}
+
+// GeneratePresignedInlineURL creates a time-limited GET URL strictly for the private documents bucket,
+// enforcing a 1-5 minute TTL and Content-Disposition: inline.
+func (s *S3Storage) GeneratePresignedInlineURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
+	return s.presignPrivateGetURL(ctx, key, formatInlineDisposition(filename), ttl)
+}
+
+func (s *S3Storage) presignPrivateGetURL(ctx context.Context, key, disposition string, ttl time.Duration) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -189,7 +200,6 @@ func (s *S3Storage) GeneratePresignedDownloadURL(ctx context.Context, key, downl
 		return "", err
 	}
 
-	disposition := formatAttachmentDisposition(downloadFilename)
 	presigned, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket:                     aws.String(s.privateBucket),
 		Key:                        aws.String(cleanKey),

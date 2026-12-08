@@ -1,6 +1,8 @@
 package com.oneroute.feature.trips
 
 import android.Manifest
+import android.location.Location
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.AvatarBadge
 import com.oneroute.core.components.CallButton
@@ -88,6 +93,7 @@ import kotlin.math.roundToInt
 @Composable
 fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val trackingController = LocalTrackingController.current
     val messagingController = LocalMessagingController.current
     val coroutineScope = rememberCoroutineScope()
@@ -126,26 +132,48 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     var lastGpsStatus by remember { mutableStateOf<String?>(null) }
 
     // Bucle real de telemetria GPS cada 8 segundos para el conductor autenticado.
-    LaunchedEffect(targetTripId, isDriver, state.isAuthenticated, hasLocationPermission, trackingController) {
+    LaunchedEffect(targetTripId, isDriver, state.isAuthenticated, hasLocationPermission, trackingController, lifecycleOwner) {
         if (isDriver && state.isAuthenticated && trackingController != null) {
-            while (true) {
-                if (DeviceLocationHelper.hasLocationPermission(context)) {
-                    val loc = DeviceLocationHelper.getLastLocation(context)
-                    if (loc != null) {
-                        trackingController.sendGps(
-                            tripId = targetTripId,
-                            lat = loc.first,
-                            lng = loc.second,
-                            onError = { msg -> lastGpsStatus = msg }
-                        )
-                        lastGpsStatus = "GPS enviado: %.5f, %.5f".format(loc.first, loc.second)
+            var lastSentLat: Double? = null
+            var lastSentLng: Double? = null
+            var lastSentAtMs = 0L
+            val distanceBuffer = FloatArray(1)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    if (DeviceLocationHelper.hasLocationPermission(context)) {
+                        val loc = DeviceLocationHelper.getFreshLocation(context)
+                        if (loc != null) {
+                            val nowMs = SystemClock.elapsedRealtime()
+                            val prevLat = lastSentLat
+                            val prevLng = lastSentLng
+                            val isDuplicate = if (prevLat != null && prevLng != null) {
+                                Location.distanceBetween(prevLat, prevLng, loc.first, loc.second, distanceBuffer)
+                                distanceBuffer[0] < 15f && (nowMs - lastSentAtMs) < 30_000L
+                            } else {
+                                false
+                            }
+                            if (isDuplicate) {
+                                lastGpsStatus = "GPS sin cambios: %.5f, %.5f".format(loc.first, loc.second)
+                            } else {
+                                trackingController.sendGps(
+                                    tripId = targetTripId,
+                                    lat = loc.first,
+                                    lng = loc.second,
+                                    onError = { msg -> lastGpsStatus = msg }
+                                )
+                                lastSentLat = loc.first
+                                lastSentLng = loc.second
+                                lastSentAtMs = nowMs
+                                lastGpsStatus = "GPS enviado: %.5f, %.5f".format(loc.first, loc.second)
+                            }
+                        } else {
+                            lastGpsStatus = "Esperando ubicacion GPS del dispositivo"
+                        }
                     } else {
-                        lastGpsStatus = "Esperando ubicacion GPS del dispositivo"
+                        lastGpsStatus = "Otorga permiso de ubicacion para transmitir GPS"
                     }
-                } else {
-                    lastGpsStatus = "Otorga permiso de ubicacion para transmitir GPS"
+                    delay(8_000L)
                 }
-                delay(8_000L)
             }
         }
     }

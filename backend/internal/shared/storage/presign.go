@@ -90,6 +90,12 @@ type PresignedStorage interface {
 	BuildPublicURL(key string) (string, error)
 }
 
+// InlinePresignedStorage is an optional capability for generating private GET URLs
+// with Content-Disposition: inline for in-app document and image viewers.
+type InlinePresignedStorage interface {
+	GeneratePresignedInlineURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error)
+}
+
 func validateUploadRequest(req PresignedUploadRequest) (normalizedMIME string, ext string, ttl time.Duration, err error) {
 	var allowed map[string]string
 	var maxBytes int64
@@ -153,10 +159,10 @@ func generateSafeObjectKey(prefix, ext string) (string, error) {
 	return path.Join(cleanPrefix, id), nil
 }
 
-func formatAttachmentDisposition(filename string) string {
+func formatContentDisposition(dispositionType, filename string) string {
 	clean := strings.TrimSpace(filename)
 	if clean == "" {
-		return "attachment"
+		return dispositionType
 	}
 	// Strip path components and unsafe header characters.
 	clean = path.Base(strings.ReplaceAll(clean, "\\", "/"))
@@ -168,7 +174,15 @@ func formatAttachmentDisposition(filename string) string {
 	}
 	safe := strings.Trim(b.String(), ".")
 	if safe == "" {
-		return "attachment"
+		return dispositionType
 	}
-	return fmt.Sprintf(`attachment; filename="%s"`, safe)
+	return fmt.Sprintf(`%s; filename="%s"`, dispositionType, safe)
+}
+
+func formatAttachmentDisposition(filename string) string {
+	return formatContentDisposition("attachment", filename)
+}
+
+func formatInlineDisposition(filename string) string {
+	return formatContentDisposition("inline", filename)
 }

@@ -2,13 +2,17 @@ package authidentity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type adminSummaryDTO struct {
@@ -91,6 +95,42 @@ type adminDriverRequestDTO struct {
 	Identidad     *adminDriverIdentitySummaryDTO `json:"identidad,omitempty"`
 	Documentos    []docStatus                    `json:"documentos"`
 }
+
+type adminIdentityDocumentsDTO struct {
+	Documentos []docStatus `json:"documentos"`
+}
+
+type adminDriverDocumentsDTO struct {
+	Documentos          []docStatus `json:"documentos"`
+	IdentidadDocumentos []docStatus `json:"identidad_documentos"`
+}
+
+type adminReviewReader interface {
+	listAdminIdentityRequests(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]adminIdentityRequestDTO, error)
+	listAdminDriverRequests(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]adminDriverRequestDTO, error)
+	getAdminIdentityRequestDocuments(ctx context.Context, id, actor uuid.UUID) (*adminIdentityDocumentsDTO, error)
+	getAdminDriverRequestDocuments(ctx context.Context, solicitudID, actor uuid.UUID) (*adminDriverDocumentsDTO, error)
+}
+
+const (
+	adminIdentityDocsBatchSQL = `
+		SELECT verificacion_identidad_id, id, tipo_documento, estado, archivo_cifrado
+		FROM documento_privado
+		WHERE verificacion_identidad_id = ANY($1)
+		ORDER BY created_at, id`
+
+	adminDriverDocsBatchSQL = `
+		SELECT solicitud_conductor_id, id, tipo, estado, archivo_cifrado
+		FROM documento_conductor
+		WHERE solicitud_conductor_id = ANY($1)
+		ORDER BY created_at, id`
+
+	adminDriverLatestIdentityBatchSQL = `
+		SELECT DISTINCT ON (usuario_id) id, usuario_id, estado, numero_documento
+		FROM verificacion_identidad
+		WHERE usuario_id = ANY($1)
+		ORDER BY usuario_id, created_at DESC, id DESC`
+)
 
 func normalizeAdminStatusFilter(raw string) ([]string, error) {
 	clean := strings.ToLower(strings.TrimSpace(raw))
@@ -246,6 +286,44 @@ func (h *Handler) listAdminDriverRequests(w http.ResponseWriter, r *http.Request
 	respond(w, data, err)
 }
 
+func (h *Handler) getAdminIdentityRequestDocuments(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil || h.service.repo == nil || h.service.repo.pool == nil {
+		httpx.WriteError(w, unavailable())
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteError(w, httpx.BadRequest("Identificador de verificacion invalido."))
+		return
+	}
+	actor, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.Unauthorized("Token de autorizacion requerido."))
+		return
+	}
+	data, err := h.service.getAdminIdentityRequestDocuments(r.Context(), id, actor)
+	respond(w, data, err)
+}
+
+func (h *Handler) getAdminDriverRequestDocuments(w http.ResponseWriter, r *http.Request) {
+	if h.service == nil || h.service.repo == nil || h.service.repo.pool == nil {
+		httpx.WriteError(w, unavailable())
+		return
+	}
+	solicitudID, err := uuid.Parse(chi.URLParam(r, "solicitud_id"))
+	if err != nil {
+		httpx.WriteError(w, httpx.BadRequest("Identificador de solicitud invalido."))
+		return
+	}
+	actor, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.Unauthorized("Token de autorizacion requerido."))
+		return
+	}
+	data, err := h.service.getAdminDriverRequestDocuments(r.Context(), solicitudID, actor)
+	respond(w, data, err)
+}
+
 func (r *Repository) getAdminSummary(ctx context.Context, actor uuid.UUID) (*adminSummaryDTO, error) {
 	var out adminSummaryDTO
 	err := r.pool.QueryRow(ctx, `
@@ -289,45 +367,114 @@ func (r *Repository) getAdminSummary(ctx context.Context, actor uuid.UUID) (*adm
 	return &out, nil
 }
 
-func (s *Service) signOptionalDownloads(ctx context.Context, docs []docStatus) {
-	if s.storage == nil {
-		return
+func clearDocURLs(docs []docStatus) {
+	for i := range docs {
+		docs[i].URL = ""
+	}
+}
+
+func (s *Service) signOptionalDocs(ctx context.Context, docs []docStatus, preferInline bool) {
+	var inlineStore storage.InlinePresignedStorage
+	if preferInline && s.storage != nil {
+		inlineStore, _ = s.storage.(storage.InlinePresignedStorage)
 	}
 	for i := range docs {
 		if docs[i].URL == "" || strings.HasPrefix(docs[i].URL, "http://") || strings.HasPrefix(docs[i].URL, "https://") {
 			continue
 		}
+		if s.storage == nil {
+			docs[i].URL = ""
+			continue
+		}
 		filename := downloadFilenameForDoc(docs[i].ID, docs[i].URL)
-		signed, err := s.storage.GeneratePresignedDownloadURL(ctx, docs[i].URL, filename, 5*time.Minute)
+		var (
+			signed string
+			err    error
+		)
+		if inlineStore != nil {
+			signed, err = inlineStore.GeneratePresignedInlineURL(ctx, docs[i].URL, filename, 5*time.Minute)
+		} else {
+			signed, err = s.storage.GeneratePresignedDownloadURL(ctx, docs[i].URL, filename, 5*time.Minute)
+		}
 		if err == nil && signed != "" {
 			docs[i].URL = signed
+		} else {
+			docs[i].URL = ""
 		}
 	}
 }
 
+func (s *Service) signOptionalDownloads(ctx context.Context, docs []docStatus) {
+	s.signOptionalDocs(ctx, docs, false)
+}
+
 func (s *Service) listAdminIdentityRequests(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]adminIdentityRequestDTO, error) {
-	items, err := s.repo.listAdminIdentityRequests(ctx, statuses, scope, actor)
+	return s.listAdminIdentityRequestsWithReader(ctx, s.repo, statuses, scope, actor)
+}
+
+func (s *Service) listAdminIdentityRequestsWithReader(ctx context.Context, reader adminReviewReader, statuses []string, scope string, actor uuid.UUID) ([]adminIdentityRequestDTO, error) {
+	items, err := reader.listAdminIdentityRequests(ctx, statuses, scope, actor)
 	if err != nil {
 		return nil, err
 	}
 	for i := range items {
-		s.signOptionalDownloads(ctx, items[i].Documentos)
+		clearDocURLs(items[i].Documentos)
 	}
 	return items, nil
 }
 
 func (s *Service) listAdminDriverRequests(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]adminDriverRequestDTO, error) {
-	items, err := s.repo.listAdminDriverRequests(ctx, statuses, scope, actor)
+	return s.listAdminDriverRequestsWithReader(ctx, s.repo, statuses, scope, actor)
+}
+
+func (s *Service) listAdminDriverRequestsWithReader(ctx context.Context, reader adminReviewReader, statuses []string, scope string, actor uuid.UUID) ([]adminDriverRequestDTO, error) {
+	items, err := reader.listAdminDriverRequests(ctx, statuses, scope, actor)
 	if err != nil {
 		return nil, err
 	}
 	for i := range items {
-		s.signOptionalDownloads(ctx, items[i].Documentos)
+		clearDocURLs(items[i].Documentos)
 		if items[i].Identidad != nil {
-			s.signOptionalDownloads(ctx, items[i].Identidad.Documentos)
+			clearDocURLs(items[i].Identidad.Documentos)
 		}
 	}
 	return items, nil
+}
+
+func (s *Service) getAdminIdentityRequestDocuments(ctx context.Context, id, actor uuid.UUID) (*adminIdentityDocumentsDTO, error) {
+	return s.getAdminIdentityRequestDocumentsWithReader(ctx, s.repo, id, actor)
+}
+
+func (s *Service) getAdminIdentityRequestDocumentsWithReader(ctx context.Context, reader adminReviewReader, id, actor uuid.UUID) (*adminIdentityDocumentsDTO, error) {
+	out, err := reader.getAdminIdentityRequestDocuments(ctx, id, actor)
+	if err != nil {
+		return nil, err
+	}
+	if out.Documentos == nil {
+		out.Documentos = make([]docStatus, 0)
+	}
+	s.signOptionalDocs(ctx, out.Documentos, true)
+	return out, nil
+}
+
+func (s *Service) getAdminDriverRequestDocuments(ctx context.Context, solicitudID, actor uuid.UUID) (*adminDriverDocumentsDTO, error) {
+	return s.getAdminDriverRequestDocumentsWithReader(ctx, s.repo, solicitudID, actor)
+}
+
+func (s *Service) getAdminDriverRequestDocumentsWithReader(ctx context.Context, reader adminReviewReader, solicitudID, actor uuid.UUID) (*adminDriverDocumentsDTO, error) {
+	out, err := reader.getAdminDriverRequestDocuments(ctx, solicitudID, actor)
+	if err != nil {
+		return nil, err
+	}
+	if out.Documentos == nil {
+		out.Documentos = make([]docStatus, 0)
+	}
+	if out.IdentidadDocumentos == nil {
+		out.IdentidadDocumentos = make([]docStatus, 0)
+	}
+	s.signOptionalDocs(ctx, out.Documentos, true)
+	s.signOptionalDocs(ctx, out.IdentidadDocumentos, true)
+	return out, nil
 }
 
 func buildAssignee(id *uuid.UUID, nombres, apellidos, correo *string, asignadoAt *time.Time) *adminAssigneeDTO {
@@ -367,6 +514,8 @@ func (r *Repository) listAdminIdentityRequests(ctx context.Context, statuses []s
 	defer rows.Close()
 
 	items := make([]adminIdentityRequestDTO, 0)
+	idxByID := make(map[uuid.UUID]int)
+	ids := make([]uuid.UUID, 0)
 	for rows.Next() {
 		var item adminIdentityRequestDTO
 		var aID *uuid.UUID
@@ -384,36 +533,35 @@ func (r *Repository) listAdminIdentityRequests(ctx context.Context, statuses []s
 		}
 		item.AsignadoA = buildAssignee(aID, aNombres, aApellidos, aCorreo, aAt)
 		item.Documentos = make([]docStatus, 0)
+		idxByID[item.ID] = len(items)
+		ids = append(ids, item.ID)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if len(ids) == 0 {
+		return items, nil
+	}
 
-	for i := range items {
-		docRows, err := r.pool.Query(ctx, `
-			SELECT id, tipo_documento, estado, archivo_cifrado
-			FROM documento_privado
-			WHERE verificacion_identidad_id=$1
-			ORDER BY created_at, id`, items[i].ID)
-		if err != nil {
+	docRows, err := r.pool.Query(ctx, adminIdentityDocsBatchSQL, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer docRows.Close()
+
+	for docRows.Next() {
+		var verifID uuid.UUID
+		var d docStatus
+		if err := docRows.Scan(&verifID, &d.ID, &d.Tipo, &d.Estado, &d.URL); err != nil {
 			return nil, err
 		}
-		docs := make([]docStatus, 0)
-		for docRows.Next() {
-			var d docStatus
-			if err := docRows.Scan(&d.ID, &d.Tipo, &d.Estado, &d.URL); err != nil {
-				docRows.Close()
-				return nil, err
-			}
-			docs = append(docs, d)
+		if idx, ok := idxByID[verifID]; ok {
+			items[idx].Documentos = append(items[idx].Documentos, d)
 		}
-		docErr := docRows.Err()
-		docRows.Close()
-		if docErr != nil {
-			return nil, docErr
-		}
-		items[i].Documentos = docs
+	}
+	if err := docRows.Err(); err != nil {
+		return nil, err
 	}
 	return items, nil
 }
@@ -443,6 +591,11 @@ func (r *Repository) listAdminDriverRequests(ctx context.Context, statuses []str
 	defer rows.Close()
 
 	items := make([]adminDriverRequestDTO, 0)
+	idxBySolicitudID := make(map[uuid.UUID]int)
+	solicitudIDs := make([]uuid.UUID, 0)
+	indicesByUserID := make(map[uuid.UUID][]int)
+	userIDs := make([]uuid.UUID, 0)
+
 	for rows.Next() {
 		var item adminDriverRequestDTO
 		var aID *uuid.UUID
@@ -477,59 +630,215 @@ func (r *Repository) listAdminDriverRequests(ctx context.Context, statuses []str
 			}
 		}
 		item.Documentos = make([]docStatus, 0)
+		idx := len(items)
+		idxBySolicitudID[item.ID] = idx
+		solicitudIDs = append(solicitudIDs, item.ID)
+		if _, seen := indicesByUserID[item.Solicitante.UsuarioID]; !seen {
+			userIDs = append(userIDs, item.Solicitante.UsuarioID)
+		}
+		indicesByUserID[item.Solicitante.UsuarioID] = append(indicesByUserID[item.Solicitante.UsuarioID], idx)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if len(solicitudIDs) == 0 {
+		return items, nil
+	}
 
-	for i := range items {
-		docRows, err := r.pool.Query(ctx, `
-			SELECT id, tipo, estado, archivo_cifrado
-			FROM documento_conductor
-			WHERE solicitud_conductor_id=$1
-			ORDER BY created_at, id`, items[i].ID)
-		if err != nil {
+	docRows, err := r.pool.Query(ctx, adminDriverDocsBatchSQL, solicitudIDs)
+	if err != nil {
+		return nil, err
+	}
+	for docRows.Next() {
+		var solID uuid.UUID
+		var d docStatus
+		if err := docRows.Scan(&solID, &d.ID, &d.Tipo, &d.Estado, &d.URL); err != nil {
+			docRows.Close()
 			return nil, err
 		}
-		docs := make([]docStatus, 0)
-		for docRows.Next() {
-			var d docStatus
-			if err := docRows.Scan(&d.ID, &d.Tipo, &d.Estado, &d.URL); err != nil {
-				docRows.Close()
-				return nil, err
-			}
-			docs = append(docs, d)
-		}
-		docErr := docRows.Err()
-		docRows.Close()
-		if docErr != nil {
-			return nil, docErr
-		}
-		items[i].Documentos = docs
-
-		identidad, err := r.dniStatus(ctx, items[i].Solicitante.UsuarioID)
-		if err != nil {
-			return nil, err
-		}
-		if identidad != nil {
-			var numDoc string
-			if err := r.pool.QueryRow(ctx, `SELECT numero_documento FROM verificacion_identidad WHERE id=$1`, identidad.ID).Scan(&numDoc); err != nil {
-				return nil, err
-			}
-			idDocs := identidad.Documentos
-			if idDocs == nil {
-				idDocs = make([]docStatus, 0)
-			}
-			items[i].Identidad = &adminDriverIdentitySummaryDTO{
-				ID:              identidad.ID,
-				Estado:          identidad.Estado,
-				NumeroDocumento: numDoc,
-				Documentos:      idDocs,
-			}
+		if idx, ok := idxBySolicitudID[solID]; ok {
+			items[idx].Documentos = append(items[idx].Documentos, d)
 		}
 	}
+	docErr := docRows.Err()
+	docRows.Close()
+	if docErr != nil {
+		return nil, docErr
+	}
+
+	idRows, err := r.pool.Query(ctx, adminDriverLatestIdentityBatchSQL, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	verifIDs := make([]uuid.UUID, 0)
+	indicesByVerifID := make(map[uuid.UUID][]int)
+	for idRows.Next() {
+		var viID, userID uuid.UUID
+		var estado, numDoc string
+		if err := idRows.Scan(&viID, &userID, &estado, &numDoc); err != nil {
+			idRows.Close()
+			return nil, err
+		}
+		verifIDs = append(verifIDs, viID)
+		for _, idx := range indicesByUserID[userID] {
+			items[idx].Identidad = &adminDriverIdentitySummaryDTO{
+				ID:              viID,
+				Estado:          estado,
+				NumeroDocumento: numDoc,
+				Documentos:      make([]docStatus, 0),
+			}
+			indicesByVerifID[viID] = append(indicesByVerifID[viID], idx)
+		}
+	}
+	idErr := idRows.Err()
+	idRows.Close()
+	if idErr != nil {
+		return nil, idErr
+	}
+
+	if len(verifIDs) > 0 {
+		privRows, err := r.pool.Query(ctx, adminIdentityDocsBatchSQL, verifIDs)
+		if err != nil {
+			return nil, err
+		}
+		for privRows.Next() {
+			var viID uuid.UUID
+			var d docStatus
+			if err := privRows.Scan(&viID, &d.ID, &d.Tipo, &d.Estado, &d.URL); err != nil {
+				privRows.Close()
+				return nil, err
+			}
+			for _, idx := range indicesByVerifID[viID] {
+				if items[idx].Identidad != nil {
+					items[idx].Identidad.Documentos = append(items[idx].Identidad.Documentos, d)
+				}
+			}
+		}
+		privErr := privRows.Err()
+		privRows.Close()
+		if privErr != nil {
+			return nil, privErr
+		}
+	}
+
 	return items, nil
+}
+
+func (r *Repository) authorizeAssignedRequestAccess(ctx context.Context, asignadoA *uuid.UUID, actor uuid.UUID) error {
+	if asignadoA != nil && *asignadoA == actor {
+		return nil
+	}
+	isAdmin, err := r.userHasRole(ctx, r.pool, actor, "admin")
+	if err != nil {
+		return err
+	}
+	if !isAdmin {
+		return httpx.Forbidden("Esta solicitud esta asignada a otro revisor.")
+	}
+	return nil
+}
+
+func (r *Repository) getAdminIdentityRequestDocuments(ctx context.Context, id, actor uuid.UUID) (*adminIdentityDocumentsDTO, error) {
+	var asignadoA *uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+		SELECT asignado_a
+		FROM verificacion_identidad
+		WHERE id = $1`, id).Scan(&asignadoA)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.NotFound("Solicitud de verificacion no encontrada.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := r.authorizeAssignedRequestAccess(ctx, asignadoA, actor); err != nil {
+		return nil, err
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, tipo_documento, estado, archivo_cifrado
+		FROM documento_privado
+		WHERE verificacion_identidad_id = $1
+		ORDER BY created_at, id`, id)
+	if err != nil {
+		return nil, err
+	}
+	docs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[docStatus])
+	if err != nil {
+		return nil, err
+	}
+	if docs == nil {
+		docs = make([]docStatus, 0)
+	}
+	return &adminIdentityDocumentsDTO{Documentos: docs}, nil
+}
+
+func (r *Repository) getAdminDriverRequestDocuments(ctx context.Context, solicitudID, actor uuid.UUID) (*adminDriverDocumentsDTO, error) {
+	var userID uuid.UUID
+	var asignadoA *uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+		SELECT usuario_id, asignado_a
+		FROM solicitud_conductor
+		WHERE id = $1`, solicitudID).Scan(&userID, &asignadoA)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.NotFound("Solicitud de conductor no encontrada.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := r.authorizeAssignedRequestAccess(ctx, asignadoA, actor); err != nil {
+		return nil, err
+	}
+
+	driverRows, err := r.pool.Query(ctx, `
+		SELECT id, tipo, estado, archivo_cifrado
+		FROM documento_conductor
+		WHERE solicitud_conductor_id = $1
+		ORDER BY created_at, id`, solicitudID)
+	if err != nil {
+		return nil, err
+	}
+	driverDocs, err := pgx.CollectRows(driverRows, pgx.RowToStructByPos[docStatus])
+	if err != nil {
+		return nil, err
+	}
+	if driverDocs == nil {
+		driverDocs = make([]docStatus, 0)
+	}
+
+	identidadDocs := make([]docStatus, 0)
+	var verifID uuid.UUID
+	verifErr := r.pool.QueryRow(ctx, `
+		SELECT id
+		FROM verificacion_identidad
+		WHERE usuario_id = $1
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1`, userID).Scan(&verifID)
+	if verifErr != nil && !errors.Is(verifErr, pgx.ErrNoRows) {
+		return nil, verifErr
+	}
+	if verifErr == nil {
+		privRows, err := r.pool.Query(ctx, `
+			SELECT id, tipo_documento, estado, archivo_cifrado
+			FROM documento_privado
+			WHERE verificacion_identidad_id = $1
+			ORDER BY created_at, id`, verifID)
+		if err != nil {
+			return nil, err
+		}
+		identidadDocs, err = pgx.CollectRows(privRows, pgx.RowToStructByPos[docStatus])
+		if err != nil {
+			return nil, err
+		}
+		if identidadDocs == nil {
+			identidadDocs = make([]docStatus, 0)
+		}
+	}
+
+	return &adminDriverDocumentsDTO{
+		Documentos:          driverDocs,
+		IdentidadDocumentos: identidadDocs,
+	}, nil
 }
 
 func ptrString(s *string) string {

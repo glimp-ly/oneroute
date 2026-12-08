@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.util.LruCache
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,9 +43,11 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Volatile
 private var osmdroidConfigured = false
+private val markerBitmapCache = LruCache<String, Bitmap>(24)
 
 private fun configureOsmdroid(context: Context) {
     if (osmdroidConfigured) return
@@ -60,10 +63,14 @@ private fun configureOsmdroid(context: Context) {
         }
         val legacyCartoDir = File(tileDir, "CartoVoyager")
         if (legacyCartoDir.exists()) {
-            legacyCartoDir.deleteRecursively()
+            Thread {
+                runCatching { legacyCartoDir.deleteRecursively() }
+            }.start()
         }
         cfg.osmdroidBasePath = baseDir
         cfg.osmdroidTileCache = tileDir
+        cfg.tileFileSystemCacheMaxBytes = 48L * 1024L * 1024L
+        cfg.tileFileSystemCacheTrimBytes = 32L * 1024L * 1024L
         osmdroidConfigured = true
     }
 }
@@ -85,6 +92,12 @@ private fun createCircleMarkerDrawable(
     withHalo: Boolean = false
 ): BitmapDrawable {
     val density = context.resources.displayMetrics.density
+    val cacheKey = "$fillColor:$radiusDp:$withHalo:$density"
+    val cached = markerBitmapCache.get(cacheKey)
+    if (cached != null) {
+        return BitmapDrawable(context.resources, cached)
+    }
+
     val outerRadiusPx = if (withHalo) (radiusDp + 6f) * density else (radiusDp + 2f) * density
     val innerRadiusPx = radiusDp * density
     val sizePx = (outerRadiusPx * 2f).toInt().coerceAtLeast(8)
@@ -108,6 +121,7 @@ private fun createCircleMarkerDrawable(
     paint.color = android.graphics.Color.WHITE
     canvas.drawCircle(cx, cy, innerRadiusPx * 0.36f, paint)
 
+    markerBitmapCache.put(cacheKey, bitmap)
     return BitmapDrawable(context.resources, bitmap)
 }
 
@@ -214,6 +228,7 @@ fun OneRouteMapView(
     }
 
     var lastCameraKey by remember { mutableStateOf("") }
+    var lastOverlayKey by remember { mutableStateOf("") }
     var lastRecenterNonce by remember { mutableStateOf(-1) }
 
     val routePoints = remember(resolvedRoute, origin, destination, showRoute, pickerMode) {
@@ -240,84 +255,106 @@ fun OneRouteMapView(
                     view.setOnTouchListener { _, _ -> true }
                 }
 
-                view.overlays.clear()
-
-                if (markers.isNotEmpty()) {
-                    markers.forEach { pin ->
-                        val marker = Marker(view).apply {
-                            position = GeoPoint(pin.point.lat, pin.point.lng)
-                            title = pin.label
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                            infoWindow = null
-                            icon = createCircleMarkerDrawable(
-                                context = context,
-                                fillColor = if (pin.isSelected) primaryBlueDarkInt else primaryBlueInt,
-                                radiusDp = if (pin.isSelected) 9f else 7f,
-                                withHalo = pin.isSelected
-                            )
-                            setOnMarkerClickListener { _, _ ->
-                                currentOnMarkerClick?.invoke(pin.id)
-                                true
-                            }
+                val quantizedProgress = (progress.coerceIn(0f, 1f) / 0.005f).roundToInt()
+                val desiredOverlayKey = when {
+                    markers.isNotEmpty() -> {
+                        val markerSig = markers.joinToString(";") {
+                            "${it.id}:${it.label}:${it.point.lat},${it.point.lng}:${it.isSelected}"
                         }
-                        view.overlays.add(marker)
+                        "markers:$markerSig"
                     }
-                } else if (routePoints.size >= 2) {
-                    val geoPoints = routePoints.map { GeoPoint(it.lat, it.lng) }
-                    val polyline = Polyline(view).apply {
-                        setPoints(geoPoints)
-                        outlinePaint.color = primaryBlueInt
-                        outlinePaint.strokeWidth = 10f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    routePoints.size >= 2 -> {
+                        "route:${routePoints.size}:${routePoints.first().lat},${routePoints.first().lng}:${routePoints.last().lat},${routePoints.last().lng}:${routePoints.hashCode()}:p=$quantizedProgress"
                     }
-                    view.overlays.add(polyline)
+                    !pickerMode -> {
+                        val singlePoint = centerTarget ?: origin
+                        "single:${singlePoint.lat},${singlePoint.lng}"
+                    }
+                    else -> "picker"
+                }
 
-                    val startMarker = Marker(view).apply {
-                        position = geoPoints.first()
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        infoWindow = null
-                        icon = createCircleMarkerDrawable(context, primaryBlueInt, radiusDp = 6.5f)
-                    }
-                    view.overlays.add(startMarker)
+                if (desiredOverlayKey != lastOverlayKey) {
+                    lastOverlayKey = desiredOverlayKey
+                    view.overlays.clear()
 
-                    val endMarker = Marker(view).apply {
-                        position = geoPoints.last()
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        infoWindow = null
-                        icon = createCircleMarkerDrawable(context, dangerRedInt, radiusDp = 6.5f)
-                    }
-                    view.overlays.add(endMarker)
+                    if (markers.isNotEmpty()) {
+                        markers.forEach { pin ->
+                            val marker = Marker(view).apply {
+                                position = GeoPoint(pin.point.lat, pin.point.lng)
+                                title = pin.label
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                infoWindow = null
+                                icon = createCircleMarkerDrawable(
+                                    context = context,
+                                    fillColor = if (pin.isSelected) primaryBlueDarkInt else primaryBlueInt,
+                                    radiusDp = if (pin.isSelected) 9f else 7f,
+                                    withHalo = pin.isSelected
+                                )
+                                setOnMarkerClickListener { _, _ ->
+                                    currentOnMarkerClick?.invoke(pin.id)
+                                    true
+                                }
+                            }
+                            view.overlays.add(marker)
+                        }
+                    } else if (routePoints.size >= 2) {
+                        val geoPoints = routePoints.map { GeoPoint(it.lat, it.lng) }
+                        val polyline = Polyline(view).apply {
+                            setPoints(geoPoints)
+                            outlinePaint.color = primaryBlueInt
+                            outlinePaint.strokeWidth = 10f
+                            outlinePaint.strokeCap = Paint.Cap.ROUND
+                            outlinePaint.strokeJoin = Paint.Join.ROUND
+                        }
+                        view.overlays.add(polyline)
 
-                    if (progress in 0.01f..0.99f) {
-                        val activePos = interpolatePointAlongRoute(routePoints, progress)
-                        val activeMarker = Marker(view).apply {
-                            position = GeoPoint(activePos.lat, activePos.lng)
+                        val startMarker = Marker(view).apply {
+                            position = geoPoints.first()
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            infoWindow = null
+                            icon = createCircleMarkerDrawable(context, primaryBlueInt, radiusDp = 6.5f)
+                        }
+                        view.overlays.add(startMarker)
+
+                        val endMarker = Marker(view).apply {
+                            position = geoPoints.last()
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            infoWindow = null
+                            icon = createCircleMarkerDrawable(context, dangerRedInt, radiusDp = 6.5f)
+                        }
+                        view.overlays.add(endMarker)
+
+                        if (progress in 0.01f..0.99f) {
+                            val activePos = interpolatePointAlongRoute(routePoints, progress)
+                            val activeMarker = Marker(view).apply {
+                                position = GeoPoint(activePos.lat, activePos.lng)
+                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                infoWindow = null
+                                icon = createCircleMarkerDrawable(
+                                    context = context,
+                                    fillColor = primaryBlueDarkInt,
+                                    radiusDp = 7.5f,
+                                    withHalo = true
+                                )
+                            }
+                            view.overlays.add(activeMarker)
+                        }
+                    } else if (!pickerMode) {
+                        val singlePoint = centerTarget ?: origin
+                        val marker = Marker(view).apply {
+                            position = GeoPoint(singlePoint.lat, singlePoint.lng)
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                             infoWindow = null
                             icon = createCircleMarkerDrawable(
                                 context = context,
-                                fillColor = primaryBlueDarkInt,
-                                radiusDp = 7.5f,
+                                fillColor = primaryBlueInt,
+                                radiusDp = 8f,
                                 withHalo = true
                             )
                         }
-                        view.overlays.add(activeMarker)
+                        view.overlays.add(marker)
                     }
-                } else if (!pickerMode) {
-                    val singlePoint = centerTarget ?: origin
-                    val marker = Marker(view).apply {
-                        position = GeoPoint(singlePoint.lat, singlePoint.lng)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        infoWindow = null
-                        icon = createCircleMarkerDrawable(
-                            context = context,
-                            fillColor = primaryBlueInt,
-                            radiusDp = 8f,
-                            withHalo = true
-                        )
-                    }
-                    view.overlays.add(marker)
+                    view.invalidate()
                 }
 
                 val desiredCameraKey = when {
@@ -353,8 +390,6 @@ fun OneRouteMapView(
                         }
                     }
                 }
-
-                view.invalidate()
             }
         )
         content()

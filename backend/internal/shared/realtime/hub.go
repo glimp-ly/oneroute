@@ -14,12 +14,25 @@ import (
 )
 
 const (
-	defaultWriteWait      = 10 * time.Second
-	defaultPongWait       = 60 * time.Second
-	defaultPingPeriod     = (defaultPongWait * 9) / 10
-	defaultMaxMessageSize = 64 * 1024
-	defaultSendBufferSize = 256
+	defaultWriteWait               = 10 * time.Second
+	defaultPongWait                = 60 * time.Second
+	defaultPingPeriod              = (defaultPongWait * 9) / 10
+	defaultMaxMessageSize          = 64 * 1024
+	defaultSendBufferSize          = 256
+	defaultMaxConnections          = 500
+	defaultMaxConnectionsPerUser   = 5
+	defaultMaxInboundMsgsPerWindow = 20
+	defaultInboundRateWindow       = 10 * time.Second
+	defaultMaxInboundViolations    = 3
 )
+
+// HubOptions configures connection and inbound rate limits for Hub.
+type HubOptions struct {
+	MaxConnections          int
+	MaxConnectionsPerUser   int
+	MaxInboundMsgsPerWindow int
+	InboundRateWindow       time.Duration
+}
 
 // EventEnvelope wraps all server-to-client WebSocket messages.
 type EventEnvelope struct {
@@ -182,8 +195,8 @@ func (c *Client) writePump() {
 func (c *Client) readPump(ctx context.Context, authorizer RoomAuthorizer, onMessage ClientMessageHandler) {
 	defer func() {
 		c.hub.wg.Done()
+		// unregisterClient closes c.send; writePump drains pending frames (such as RATE_LIMITED) before closing conn.
 		c.hub.unregisterClient(c)
-		_ = c.conn.Close()
 	}()
 
 	c.conn.SetReadLimit(c.hub.maxMessageSize)
@@ -191,6 +204,12 @@ func (c *Client) readPump(ctx context.Context, authorizer RoomAuthorizer, onMess
 	c.conn.SetPongHandler(func(string) error {
 		return c.conn.SetReadDeadline(time.Now().Add(c.hub.pongWait))
 	})
+
+	var (
+		windowStart time.Time
+		msgCount    int
+		violations  int
+	)
 
 	for {
 		_, raw, err := c.conn.ReadMessage()
@@ -204,6 +223,26 @@ func (c *Client) readPump(ctx context.Context, authorizer RoomAuthorizer, onMess
 			return
 		}
 		_ = c.conn.SetReadDeadline(time.Now().Add(c.hub.pongWait))
+
+		now := time.Now()
+		if windowStart.IsZero() || !now.Before(windowStart.Add(c.hub.inboundRateWindow)) {
+			windowStart = now
+			msgCount = 1
+		} else {
+			msgCount++
+		}
+		if msgCount > c.hub.maxInboundMsgsPerWindow {
+			violations++
+			c.hub.logger.Warn("websocket client inbound rate limit exceeded",
+				slog.String("user_id", c.userID.String()),
+				slog.Int("violations", violations),
+			)
+			c.sendError("", "RATE_LIMITED", "too many inbound messages")
+			if violations >= c.hub.maxInboundViolations {
+				return
+			}
+			continue
+		}
 
 		var msg ClientMessage
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -261,30 +300,58 @@ func (c *Client) handleMessage(ctx context.Context, msg ClientMessage, authorize
 type Hub struct {
 	logger *slog.Logger
 
-	mu      sync.RWMutex
-	clients map[*Client]struct{}
-	rooms   map[string]map[*Client]struct{}
-	closed  bool
+	mu        sync.RWMutex
+	clients   map[*Client]struct{}
+	userConns map[uuid.UUID]int
+	rooms     map[string]map[*Client]struct{}
+	closed    bool
 
 	wg sync.WaitGroup
 
-	upgrader       websocket.Upgrader
-	writeWait      time.Duration
-	pongWait       time.Duration
-	pingPeriod     time.Duration
-	maxMessageSize int64
-	sendBufferSize int
+	upgrader                websocket.Upgrader
+	writeWait               time.Duration
+	pongWait                time.Duration
+	pingPeriod              time.Duration
+	maxMessageSize          int64
+	sendBufferSize          int
+	maxConnections          int
+	maxConnectionsPerUser   int
+	maxInboundMsgsPerWindow int
+	inboundRateWindow       time.Duration
+	maxInboundViolations    int
 }
 
-// NewHub constructs a new WebSocket Hub with default keepalive and buffer settings.
+// NewHub constructs a new WebSocket Hub with default keepalive, limits, and buffer settings.
 func NewHub(logger *slog.Logger) *Hub {
+	return NewHubWithOptions(logger, HubOptions{})
+}
+
+// NewHubWithOptions constructs a new WebSocket Hub applying safe defaults for unset options.
+func NewHubWithOptions(logger *slog.Logger, opts HubOptions) *Hub {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	maxConns := opts.MaxConnections
+	if maxConns <= 0 {
+		maxConns = defaultMaxConnections
+	}
+	maxPerUser := opts.MaxConnectionsPerUser
+	if maxPerUser <= 0 {
+		maxPerUser = defaultMaxConnectionsPerUser
+	}
+	maxInbound := opts.MaxInboundMsgsPerWindow
+	if maxInbound <= 0 {
+		maxInbound = defaultMaxInboundMsgsPerWindow
+	}
+	rateWindow := opts.InboundRateWindow
+	if rateWindow <= 0 {
+		rateWindow = defaultInboundRateWindow
+	}
 	return &Hub{
-		logger:  logger,
-		clients: make(map[*Client]struct{}),
-		rooms:   make(map[string]map[*Client]struct{}),
+		logger:    logger,
+		clients:   make(map[*Client]struct{}),
+		userConns: make(map[uuid.UUID]int),
+		rooms:     make(map[string]map[*Client]struct{}),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  1024,
 			WriteBufferSize: 4096,
@@ -292,11 +359,16 @@ func NewHub(logger *slog.Logger) *Hub {
 				return true
 			},
 		},
-		writeWait:      defaultWriteWait,
-		pongWait:       defaultPongWait,
-		pingPeriod:     defaultPingPeriod,
-		maxMessageSize: defaultMaxMessageSize,
-		sendBufferSize: defaultSendBufferSize,
+		writeWait:               defaultWriteWait,
+		pongWait:                defaultPongWait,
+		pingPeriod:              defaultPingPeriod,
+		maxMessageSize:          defaultMaxMessageSize,
+		sendBufferSize:          defaultSendBufferSize,
+		maxConnections:          maxConns,
+		maxConnectionsPerUser:   maxPerUser,
+		maxInboundMsgsPerWindow: maxInbound,
+		inboundRateWindow:       rateWindow,
+		maxInboundViolations:    defaultMaxInboundViolations,
 	}
 }
 
@@ -322,6 +394,7 @@ func (h *Hub) shutdown() {
 		client.roomsMu.Unlock()
 	}
 	clear(h.clients)
+	clear(h.userConns)
 	clear(h.rooms)
 	h.mu.Unlock()
 
@@ -337,13 +410,33 @@ func (h *Hub) isClosed() bool {
 	return closed
 }
 
+func (h *Hub) checkConnectionLimitLocked(userID uuid.UUID) (int, string, string) {
+	if h.closed {
+		return http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "realtime hub is shutting down"
+	}
+	if len(h.clients) >= h.maxConnections {
+		return http.StatusTooManyRequests, "RATE_LIMITED", "too many active websocket connections"
+	}
+	if h.userConns[userID] >= h.maxConnectionsPerUser {
+		return http.StatusTooManyRequests, "RATE_LIMITED", "too many active websocket connections for user"
+	}
+	return 0, "", ""
+}
+
+func (h *Hub) canAcceptConnection(userID uuid.UUID) (int, string, string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.checkConnectionLimitLocked(userID)
+}
+
 func (h *Hub) registerClient(client *Client, initialRooms ...string) bool {
 	h.mu.Lock()
-	if h.closed {
+	if status, _, _ := h.checkConnectionLimitLocked(client.userID); status != 0 {
 		h.mu.Unlock()
 		return false
 	}
 	h.clients[client] = struct{}{}
+	h.userConns[client.userID]++
 	for _, room := range initialRooms {
 		if room == "" {
 			continue
@@ -368,7 +461,14 @@ func (h *Hub) unregisterClient(client *Client) {
 		return
 	}
 	h.mu.Lock()
-	delete(h.clients, client)
+	if _, ok := h.clients[client]; ok {
+		delete(h.clients, client)
+		if count := h.userConns[client.userID]; count <= 1 {
+			delete(h.userConns, client.userID)
+		} else {
+			h.userConns[client.userID] = count - 1
+		}
+	}
 	client.roomsMu.Lock()
 	for room := range client.rooms {
 		if subs, ok := h.rooms[room]; ok {
@@ -437,21 +537,6 @@ func (h *Hub) Publish(room string, event string, payload any) {
 	if room == "" || event == "" {
 		return
 	}
-	env := EventEnvelope{
-		Type:      event,
-		Room:      room,
-		Payload:   payload,
-		Timestamp: time.Now().UTC(),
-	}
-	data, err := json.Marshal(env)
-	if err != nil {
-		h.logger.Error("failed to marshal websocket event",
-			slog.String("room", room),
-			slog.String("event", event),
-			slog.String("error", err.Error()),
-		)
-		return
-	}
 
 	h.mu.RLock()
 	if h.closed {
@@ -468,6 +553,22 @@ func (h *Hub) Publish(room string, event string, payload any) {
 		targets = append(targets, client)
 	}
 	h.mu.RUnlock()
+
+	env := EventEnvelope{
+		Type:      event,
+		Room:      room,
+		Payload:   payload,
+		Timestamp: time.Now().UTC(),
+	}
+	data, err := json.Marshal(env)
+	if err != nil {
+		h.logger.Error("failed to marshal websocket event",
+			slog.String("room", room),
+			slog.String("event", event),
+			slog.String("error", err.Error()),
+		)
+		return
+	}
 
 	for _, client := range targets {
 		if !client.trySend(data) {
@@ -506,6 +607,11 @@ func (h *Hub) ServeWS(validator TokenValidator, authorizer RoomAuthorizer, onMes
 				slog.Any("error", err),
 			)
 			writeHTTPError(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid or expired token")
+			return
+		}
+
+		if status, code, msg := h.canAcceptConnection(userID); status != 0 {
+			writeHTTPError(w, status, code, msg)
 			return
 		}
 

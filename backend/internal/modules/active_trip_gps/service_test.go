@@ -6,11 +6,13 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
@@ -1006,4 +1008,242 @@ func TestMockPaymentOutcomeIgnoradoEnProduccion(t *testing.T) {
 	if got := mockPaymentHeader(req); got != "" {
 		t.Fatalf("el header mock debia ignorarse en produccion, se obtuvo %q", got)
 	}
+}
+
+type fastFakeRepo struct {
+	*fakeRepo
+	meta       *tripGPSMeta
+	projection geo.Projection
+	projErr    error
+	metaCalls  int
+	batchCalls int
+	projCalls  int
+}
+
+func (f *fastFakeRepo) TripGPSMeta(_ context.Context, _ db.DBTX, _ uuid.UUID) (*tripGPSMeta, error) {
+	f.metaCalls++
+	return f.meta, nil
+}
+
+func (f *fastFakeRepo) ProjectPointOnTripRoute(_ context.Context, _ db.DBTX, _ uuid.UUID, _ geo.Point) (geo.Projection, error) {
+	f.projCalls++
+	if f.projErr != nil {
+		return geo.Projection{}, f.projErr
+	}
+	return f.projection, nil
+}
+
+func (f *fastFakeRepo) InsertGPSPointsBatch(_ context.Context, _ db.DBTX, params []gpsInsertParams) (int, int, error) {
+	f.batchCalls++
+	if f.puntos == nil {
+		f.puntos = make(map[uuid.UUID]bool)
+	}
+	inserted := 0
+	for _, p := range params {
+		if !f.puntos[p.ClientEventID] {
+			f.puntos[p.ClientEventID] = true
+			inserted++
+		}
+	}
+	return inserted, len(params) - inserted, nil
+}
+
+type failingTripGet struct {
+	*fakeTrip
+}
+
+func (f *failingTripGet) GetTripForBooking(_ context.Context, _ uuid.UUID) (*contracts.TripSnapshot, error) {
+	return nil, errors.New("GetTripForBooking no debe llamarse en ruta rapida GPS")
+}
+
+func TestIngestGPSFastPathBatchYProyeccionSQL(t *testing.T) {
+	t.Run("usa TripGPSMeta, InsertGPSPointsBatch y ProjectPointOnTripRoute sin GetTripForBooking", func(t *testing.T) {
+		repo := &fastFakeRepo{
+			fakeRepo: &fakeRepo{
+				ultima: GpsPointDTO{Lat: -12.06, Lng: -77.04, FraccionAvance: 0.42, RegistradoAt: time.Now().UTC()},
+			},
+			meta: &tripGPSMeta{
+				ConductorID:        idConductorPrueba,
+				Estado:             "en_curso",
+				FraccionAvanceRuta: 0.1,
+				DesvioMaximoKm:     1.5,
+				HasRoute:           true,
+			},
+			projection: geo.Projection{Fraction: 0.42, DetourKm: 0.12},
+		}
+		trip := &failingTripGet{fakeTrip: &fakeTrip{snap: &contracts.TripSnapshot{ViajeID: idViajePrueba}}}
+		svc := NewService(nil, Dependencies{Trip: trip, Hub: &fakeHub{}})
+		svc.repo = repo
+
+		dupID := uuid.New()
+		resp, err := svc.IngestGPS(context.Background(), idConductorPrueba, idViajePrueba, GpsBatchRequest{
+			Puntos: []GpsPointInput{
+				{ClientEventID: dupID, Lat: -12.05, Lng: -77.04, RegistradoAt: time.Now().UTC()},
+				{ClientEventID: dupID, Lat: -12.06, Lng: -77.04, RegistradoAt: time.Now().UTC()},
+			},
+		})
+		if err != nil {
+			t.Fatalf("IngestGPS devolvio error: %v", err)
+		}
+		if repo.metaCalls != 1 || repo.batchCalls != 1 || repo.projCalls != 1 {
+			t.Fatalf("llamadas esperadas (1,1,1), obtenidas (%d,%d,%d)", repo.metaCalls, repo.batchCalls, repo.projCalls)
+		}
+		if resp.Insertados != 1 || resp.Duplicados != 1 || !resp.GPSConfiable {
+			t.Fatalf("respuesta inesperada: %+v", resp)
+		}
+		if trip.progresos != 1 || trip.ultimaFraccion != 0.42 {
+			t.Fatalf("progreso esperado 0.42 (1 llamada), obtenido %v (%d llamadas)", trip.ultimaFraccion, trip.progresos)
+		}
+	})
+
+	t.Run("desvio mayor a desvio_maximo_km marca gps no confiable y omite UpdateGPSProgress", func(t *testing.T) {
+		repo := &fastFakeRepo{
+			fakeRepo: &fakeRepo{
+				ultima: GpsPointDTO{Lat: -12.06, Lng: -77.04, FraccionAvance: 0.1, RegistradoAt: time.Now().UTC()},
+			},
+			meta: &tripGPSMeta{
+				ConductorID:        idConductorPrueba,
+				Estado:             "en_curso",
+				FraccionAvanceRuta: 0.1,
+				DesvioMaximoKm:     0.5,
+				HasRoute:           true,
+			},
+			projection: geo.Projection{Fraction: 0.9, DetourKm: 2.0},
+		}
+		trip := &failingTripGet{fakeTrip: &fakeTrip{snap: &contracts.TripSnapshot{ViajeID: idViajePrueba}}}
+		svc := NewService(nil, Dependencies{Trip: trip, Hub: &fakeHub{}})
+		svc.repo = repo
+
+		resp, err := svc.IngestGPS(context.Background(), idConductorPrueba, idViajePrueba, GpsBatchRequest{
+			Puntos: []GpsPointInput{
+				{ClientEventID: uuid.New(), Lat: -12.06, Lng: -77.04, RegistradoAt: time.Now().UTC()},
+			},
+		})
+		if err != nil {
+			t.Fatalf("IngestGPS devolvio error: %v", err)
+		}
+		if resp.GPSConfiable || trip.progresos != 0 {
+			t.Fatalf("esperaba gps_confiable=false y 0 progresos, obtenido confiable=%v progresos=%d", resp.GPSConfiable, trip.progresos)
+		}
+	})
+}
+
+type sqlSpyRow struct {
+	scanFn func(dest ...any) error
+}
+
+func (r sqlSpyRow) Scan(dest ...any) error {
+	return r.scanFn(dest...)
+}
+
+type sqlSpyRows struct {
+	pgx.Rows
+	ids []int64
+	idx int
+}
+
+func (r *sqlSpyRows) Next() bool {
+	if r.idx >= len(r.ids) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *sqlSpyRows) Scan(dest ...any) error {
+	*(dest[0].(*int64)) = r.ids[r.idx-1]
+	return nil
+}
+
+func (r *sqlSpyRows) Err() error { return nil }
+func (r *sqlSpyRows) Close()     {}
+
+type sqlSpyDB struct {
+	lastSQL  string
+	lastArgs []any
+	row      pgx.Row
+	rows     pgx.Rows
+}
+
+func (s *sqlSpyDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (s *sqlSpyDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	s.lastSQL = sql
+	s.lastArgs = args
+	return s.rows, nil
+}
+
+func (s *sqlSpyDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	s.lastSQL = sql
+	s.lastArgs = args
+	return s.row
+}
+
+func TestRepositoryBatchAndDirectProjectionSQL(t *testing.T) {
+	repo := NewRepository(nil)
+	ctx := context.Background()
+
+	t.Run("TripGPSMeta omite ST_AsEWKT", func(t *testing.T) {
+		spy := &sqlSpyDB{
+			row: sqlSpyRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = idConductorPrueba
+				*(dest[1].(*string)) = "en_curso"
+				*(dest[2].(*float64)) = 0.25
+				*(dest[3].(*float64)) = 1.5
+				*(dest[4].(*bool)) = true
+				return nil
+			}},
+		}
+		meta, err := repo.TripGPSMeta(ctx, spy, idViajePrueba)
+		if err != nil {
+			t.Fatalf("TripGPSMeta error: %v", err)
+		}
+		if strings.Contains(spy.lastSQL, "ST_AsEWKT") {
+			t.Fatalf("TripGPSMeta no debe usar ST_AsEWKT: %s", spy.lastSQL)
+		}
+		if !meta.HasRoute || meta.ConductorID != idConductorPrueba || meta.DesvioMaximoKm != 1.5 {
+			t.Fatalf("meta inesperado: %+v", meta)
+		}
+	})
+
+	t.Run("ProjectPointOnTripRoute consulta viaje.ruta_operativa directamente", func(t *testing.T) {
+		spy := &sqlSpyDB{
+			row: sqlSpyRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*float64)) = 0.6
+				*(dest[1].(*float64)) = 0.2
+				return nil
+			}},
+		}
+		proj, err := repo.ProjectPointOnTripRoute(ctx, spy, idViajePrueba, geo.Point{Lat: -12.1, Lng: -77.03})
+		if err != nil {
+			t.Fatalf("ProjectPointOnTripRoute error: %v", err)
+		}
+		if !strings.Contains(spy.lastSQL, "v.ruta_operativa") || !strings.Contains(spy.lastSQL, "ST_LineLocatePoint") {
+			t.Fatalf("SQL inesperado: %s", spy.lastSQL)
+		}
+		if proj.Fraction != 0.6 || proj.DetourKm != 0.2 {
+			t.Fatalf("proyeccion inesperada: %+v", proj)
+		}
+	})
+
+	t.Run("InsertGPSPointsBatch usa UNNEST y cuenta duplicados", func(t *testing.T) {
+		spy := &sqlSpyDB{rows: &sqlSpyRows{ids: []int64{101, 102}}}
+		now := time.Now().UTC()
+		ins, dup, err := repo.InsertGPSPointsBatch(ctx, spy, []gpsInsertParams{
+			{ViajeID: idViajePrueba, ConductorID: idConductorPrueba, ClientEventID: uuid.New(), Punto: geo.Point{Lat: -12.1, Lng: -77.03}, RegistradoAt: now},
+			{ViajeID: idViajePrueba, ConductorID: idConductorPrueba, ClientEventID: uuid.New(), Punto: geo.Point{Lat: -12.2, Lng: -77.04}, RegistradoAt: now},
+			{ViajeID: idViajePrueba, ConductorID: idConductorPrueba, ClientEventID: uuid.New(), Punto: geo.Point{Lat: -12.3, Lng: -77.05}, RegistradoAt: now},
+		})
+		if err != nil {
+			t.Fatalf("InsertGPSPointsBatch error: %v", err)
+		}
+		if !strings.Contains(spy.lastSQL, "UNNEST") || !strings.Contains(spy.lastSQL, "ON CONFLICT (client_event_id) DO NOTHING") {
+			t.Fatalf("SQL batch inesperado: %s", spy.lastSQL)
+		}
+		if ins != 2 || dup != 1 {
+			t.Fatalf("conteos esperados (2, 1), obtenidos (%d, %d)", ins, dup)
+		}
+	})
 }

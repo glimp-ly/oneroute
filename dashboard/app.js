@@ -1,4 +1,5 @@
 const STORAGE_KEY = "oneroute_reviewer_session_v1";
+const DOC_CACHE_TTL_MS = 120000;
 
 const state = {
   apiBase: "",
@@ -17,7 +18,10 @@ const state = {
   reportRequests: [],
   reviewers: [],
   selectedId: null,
-  busy: false
+  busy: false,
+  loadController: null,
+  docCache: new Map(),
+  docLoadingKey: null
 };
 
 const els = {
@@ -100,6 +104,12 @@ function saveSession() {
 }
 
 function clearSession() {
+  if (state.loadController) {
+    state.loadController.abort();
+    state.loadController = null;
+  }
+  state.docCache.clear();
+  state.docLoadingKey = null;
   state.accessToken = "";
   state.refreshToken = "";
   state.user = null;
@@ -113,6 +123,60 @@ function clearSession() {
   state.selectedId = null;
   state.scopeFilter = "mine";
   localStorage.removeItem(STORAGE_KEY);
+}
+
+function getDocCacheKey(kind, id) {
+  return `${kind}:${id}`;
+}
+
+function getCachedDocs(kind, id) {
+  const key = getDocCacheKey(kind, id);
+  const entry = state.docCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    state.docCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCachedDocs(kind, id, data) {
+  const key = getDocCacheKey(kind, id);
+  state.docCache.set(key, {
+    expiresAt: Date.now() + DOC_CACHE_TTL_MS,
+    data
+  });
+}
+
+function clearOtherTabQueues(activeTab) {
+  if (activeTab !== "driver") state.driverRequests = [];
+  if (activeTab !== "identity") state.identityRequests = [];
+  if (activeTab !== "reports") state.reportRequests = [];
+}
+
+async function loadItemDocuments(kind, id) {
+  const key = getDocCacheKey(kind, id);
+  if (state.docLoadingKey === key) return;
+  state.docLoadingKey = key;
+  renderInspector();
+  showFeedback("");
+  try {
+    const endpoint =
+      kind === "driver"
+        ? `/admin/driver/requests/${encodeURIComponent(id)}/documents`
+        : kind === "identity"
+          ? `/admin/identity/requests/${encodeURIComponent(id)}/documents`
+          : `/admin/reports/${encodeURIComponent(id)}/documents`;
+    const data = await apiRequest(endpoint);
+    setCachedDocs(kind, id, data || {});
+  } catch (err) {
+    showFeedback(err.message || "No se pudieron cargar los documentos privados.", "error");
+  } finally {
+    if (state.docLoadingKey === key) {
+      state.docLoadingKey = null;
+    }
+    renderInspector();
+  }
 }
 
 function hasReviewerRole(roles) {
@@ -160,7 +224,8 @@ async function apiRequest(path, options = {}, allowRefresh = true) {
   }
   const resp = await fetch(`${base}${path}`, {
     ...options,
-    headers
+    headers,
+    signal: options.signal
   });
 
   if (resp.status === 401 && allowRefresh && state.refreshToken) {
@@ -463,8 +528,8 @@ function renderQueue() {
   els.queueTbody.replaceChildren();
   els.queueEmpty.hidden = items.length > 0;
 
-  if (!items.some((i) => i.id === state.selectedId)) {
-    state.selectedId = items[0]?.id || null;
+  if (state.selectedId && !items.some((i) => i.id === state.selectedId)) {
+    state.selectedId = null;
   }
 
   for (const item of items) {
@@ -554,41 +619,48 @@ function buildDocumentCard(doc) {
   );
   card.append(head);
 
+  if (doc.descripcion) {
+    card.append(createEl("div", "muted-text", doc.descripcion));
+  } else if (doc.created_at) {
+    card.append(createEl("div", "muted-text", `Subido: ${formatDate(doc.created_at)}`));
+  }
+
   if (doc.url) {
-    const previewBtn = createEl("button", "doc-thumb-btn");
+    const actions = createEl("div", "doc-card-actions");
+    const previewBtn = createEl("button", "btn btn-secondary", "Previsualizar");
     previewBtn.type = "button";
     previewBtn.addEventListener("click", () => openDocumentModal(doc));
-    if (isPdfUrl(doc.url)) {
-      previewBtn.textContent = "Documento PDF - Clic para inspeccionar";
-    } else {
-      const img = document.createElement("img");
-      img.src = doc.url;
-      img.alt = formatDocType(doc.tipo);
-      img.loading = "lazy";
-      img.addEventListener("error", () => {
-        previewBtn.replaceChildren(createEl("span", "muted-text", "Vista previa no disponible - abrir enlace"));
-      });
-      previewBtn.append(img);
-    }
-    card.append(previewBtn);
-
-    const actions = createEl("div", "doc-card-actions");
-    const zoomBtn = createEl("button", "btn btn-secondary", "Ampliar");
-    zoomBtn.type = "button";
-    zoomBtn.addEventListener("click", () => openDocumentModal(doc));
 
     const extLink = createEl("a", "btn btn-ghost", "Abrir R2");
     extLink.href = doc.url;
     extLink.target = "_blank";
     extLink.rel = "noopener noreferrer";
 
-    actions.append(zoomBtn, extLink);
+    actions.append(previewBtn, extLink);
     card.append(actions);
   } else {
     card.append(createEl("div", "muted-text", "Sin URL firmada disponible"));
   }
 
   return card;
+}
+
+function buildOnDemandDocsBox(kind, itemId, summaryText, buttonLabel) {
+  const box = createEl("div", "doc-card");
+  const loading = state.docLoadingKey === getDocCacheKey(kind, itemId);
+  box.append(createEl("div", "muted-text", summaryText));
+  const actions = createEl("div", "doc-card-actions");
+  const loadBtn = createEl(
+    "button",
+    "btn btn-primary",
+    loading ? "Cargando desde R2..." : buttonLabel
+  );
+  loadBtn.type = "button";
+  loadBtn.disabled = loading || state.busy;
+  loadBtn.addEventListener("click", () => loadItemDocuments(kind, itemId));
+  actions.append(loadBtn);
+  box.append(actions);
+  return box;
 }
 
 function buildAdminAssignSection(kind, itemId, currentAssigneeId, isOpen) {
@@ -639,6 +711,7 @@ function buildAdminAssignSection(kind, itemId, currentAssigneeId, isOpen) {
         body: JSON.stringify({ revisor_id: val || null })
       });
       showFeedback(val ? "Asignacion actualizada correctamente." : "Devuelto a la cola sin asignar.", "success");
+      state.docCache.delete(getDocCacheKey(kind, itemId));
       await loadDashboardData();
     } catch (err) {
       showFeedback(err.message || "No se pudo reasignar el caso.", "error");
@@ -711,9 +784,39 @@ function renderReportInspector(item) {
 
   const evSec = createEl("section", "inspector-section");
   evSec.append(createEl("h4", "section-title", "Evidencias del reporte (Cloudflare R2)"));
-  const evidences = item.evidencias || [];
-  if (evidences.length === 0) {
+  const cachedDocs = getCachedDocs("reports", item.id);
+  const evidences = Array.isArray(cachedDocs?.evidencias) ? cachedDocs.evidencias : (item.evidencias || []);
+  const descargos = Array.isArray(cachedDocs?.descargos) ? cachedDocs.descargos : (item.descargos || []);
+  const descargoAttachmentCount = descargos.reduce(
+    (acc, d) => acc + (Array.isArray(d.evidencias) ? d.evidencias.length : 0),
+    0
+  );
+  const hasLoadedEvidences =
+    Boolean(cachedDocs) ||
+    evidences.some((ev) => Boolean(ev.archivo)) ||
+    descargos.some((d) => Array.isArray(d.evidencias) && d.evidencias.some((u) => Boolean(u)));
+
+  if (evidences.length === 0 && descargoAttachmentCount === 0) {
     evSec.append(createEl("div", "muted-text", "No se adjuntaron evidencias en este reclamo."));
+  } else if (!hasLoadedEvidences) {
+    const parts = [];
+    if (evidences.length > 0) {
+      const typesSummary = evidences.map((ev) => ev.tipo_archivo || "Evidencia").join(", ");
+      parts.push(`${evidences.length} evidencia(s) del reporte (${typesSummary})`);
+    }
+    if (descargoAttachmentCount > 0) {
+      parts.push(`${descargoAttachmentCount} adjunto(s) en descargos`);
+    }
+    evSec.append(
+      buildOnDemandDocsBox(
+        "reports",
+        item.id,
+        `${parts.join(" y ")} disponible(s) bajo demanda.`,
+        "Cargar evidencias privadas (R2)"
+      )
+    );
+  } else if (evidences.length === 0) {
+    evSec.append(createEl("div", "muted-text", "Sin evidencias iniciales en el reporte (revisa adjuntos en descargos)."));
   } else {
     const grid = createEl("div", "docs-grid");
     for (const ev of evidences) {
@@ -721,7 +824,9 @@ function renderReportInspector(item) {
         id: ev.id,
         tipo: ev.tipo_archivo || "Evidencia",
         estado: "vigente",
-        url: ev.archivo
+        url: ev.archivo,
+        descripcion: ev.descripcion,
+        created_at: ev.created_at
       }));
     }
     evSec.append(grid);
@@ -731,21 +836,41 @@ function renderReportInspector(item) {
   const defSec = createEl("section", "inspector-section");
   defSec.append(createEl("h4", "section-title", "Descargos y comunicaciones"));
   const thread = createEl("div", "thread-list");
-  for (const d of item.descargos || []) {
+  for (const d of descargos) {
     const card = createEl("div", "thread-item");
     const head = createEl("div", "thread-item-head");
     head.append(createEl("strong", "", "Descargo del usuario reportado"), createEl("span", "", formatDate(d.presentado_at)));
     card.append(head, createEl("p", "", d.mensaje));
     if (Array.isArray(d.evidencias) && d.evidencias.length > 0) {
-      const links = createEl("div", "doc-card-actions");
-      d.evidencias.forEach((url, idx) => {
-        const a = createEl("a", "btn btn-ghost", `Adjunto descargo #${idx + 1}`);
-        a.href = url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        links.append(a);
-      });
-      card.append(links);
+      const signedUrls = d.evidencias.filter((url) => Boolean(url));
+      if (signedUrls.length > 0) {
+        const links = createEl("div", "doc-card-actions");
+        signedUrls.forEach((url, idx) => {
+          const previewBtn = createEl("button", "btn btn-secondary", `Previsualizar #${idx + 1}`);
+          previewBtn.type = "button";
+          previewBtn.addEventListener("click", () =>
+            openDocumentModal({
+              tipo: `Adjunto descargo #${idx + 1}`,
+              estado: "vigente",
+              url
+            })
+          );
+          const a = createEl("a", "btn btn-ghost", `Abrir R2 #${idx + 1}`);
+          a.href = url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          links.append(previewBtn, a);
+        });
+        card.append(links);
+      } else {
+        card.append(
+          createEl(
+            "div",
+            "muted-text",
+            `${d.evidencias.length} adjunto(s) privado(s) disponible(s) al cargar evidencias (R2).`
+          )
+        );
+      }
     }
     thread.append(card);
   }
@@ -896,10 +1021,16 @@ function renderInspector() {
 
     const docsSec = createEl("section", "inspector-section");
     docsSec.append(createEl("h4", "section-title", "Documentos privados (Cloudflare R2)"));
-    const allDocs = [
-      ...((item.identidad && item.identidad.documentos) || []),
-      ...(item.documentos || [])
-    ];
+    const cachedDocs = getCachedDocs("driver", item.id);
+    const identDocs = Array.isArray(cachedDocs?.identidad_documentos)
+      ? cachedDocs.identidad_documentos
+      : (item.identidad?.documentos || []);
+    const driverDocs = Array.isArray(cachedDocs?.documentos)
+      ? cachedDocs.documentos
+      : (item.documentos || []);
+    const allDocs = [...identDocs, ...driverDocs];
+    const hasLoadedDocs = Boolean(cachedDocs) || allDocs.some((d) => Boolean(d.url));
+
     if (item.identidad) {
       docsSec.append(
         createEl(
@@ -914,6 +1045,18 @@ function renderInspector() {
     }
     if (allDocs.length === 0) {
       docsSec.append(createEl("div", "muted-text", "No hay documentos adjuntos."));
+    } else if (!hasLoadedDocs) {
+      const summaryTypes = allDocs
+        .map((d) => `${formatDocType(d.tipo)} (${formatStatusLabel(d.estado || "vigente")})`)
+        .join(", ");
+      docsSec.append(
+        buildOnDemandDocsBox(
+          "driver",
+          item.id,
+          `${allDocs.length} documento(s) disponible(s): ${summaryTypes}.`,
+          "Cargar documentos privados (R2)"
+        )
+      );
     } else {
       const docsGrid = createEl("div", "docs-grid");
       for (const doc of allDocs) {
@@ -935,9 +1078,26 @@ function renderInspector() {
     sp.style.height = "10px";
     idSec.append(sp);
 
-    const docs = item.documentos || [];
+    const cachedDocs = getCachedDocs("identity", item.id);
+    const docs = Array.isArray(cachedDocs?.documentos)
+      ? cachedDocs.documentos
+      : (item.documentos || []);
+    const hasLoadedDocs = Boolean(cachedDocs) || docs.some((d) => Boolean(d.url));
+
     if (docs.length === 0) {
       idSec.append(createEl("div", "muted-text", "Sin archivos adjuntos."));
+    } else if (!hasLoadedDocs) {
+      const summaryTypes = docs
+        .map((d) => `${formatDocType(d.tipo)} (${formatStatusLabel(d.estado || "vigente")})`)
+        .join(", ");
+      idSec.append(
+        buildOnDemandDocsBox(
+          "identity",
+          item.id,
+          `${docs.length} documento(s) disponible(s): ${summaryTypes}.`,
+          "Cargar documentos privados (R2)"
+        )
+      );
     } else {
       const docsGrid = createEl("div", "docs-grid");
       for (const doc of docs) {
@@ -1090,6 +1250,7 @@ async function submitDecision(requestId, estado, noteRaw) {
         : "Solicitud rechazada y notificada en su estado.",
       "success"
     );
+    state.docCache.delete(getDocCacheKey(state.activeTab === "driver" ? "driver" : "identity", requestId));
     await loadDashboardData();
   } catch (err) {
     showFeedback(err.message || "No se pudo registrar la decision.", "error");
@@ -1117,6 +1278,7 @@ async function submitReportDecision(reporteId, estado, conclusionRaw, notaRaw) {
       })
     });
     showFeedback(`Reclamo actualizado a estado "${formatStatusLabel(estado)}".`, "success");
+    state.docCache.delete(getDocCacheKey("reports", reporteId));
     await loadDashboardData();
   } catch (err) {
     showFeedback(err.message || "No se pudo actualizar el reclamo.", "error");
@@ -1127,56 +1289,106 @@ async function submitReportDecision(reporteId, estado, conclusionRaw, notaRaw) {
 
 async function loadDashboardData() {
   if (!state.accessToken) return;
+  if (state.loadController) {
+    state.loadController.abort();
+  }
+  const controller = new AbortController();
+  state.loadController = controller;
+  const { signal } = controller;
+
   syncRoleControls();
   const scope = isAdmin() ? state.scopeFilter : "mine";
+  const activeTab = state.activeTab;
+  const reqOpts = { signal };
+
   const reqs = [
-    apiRequest("/admin/summary"),
-    apiRequest("/admin/availability"),
-    apiRequest(`/admin/reports?estado=${encodeURIComponent(reportsFilterQueryValue())}&scope=${encodeURIComponent(scope)}`)
+    apiRequest("/admin/summary", reqOpts),
+    apiRequest("/admin/availability", reqOpts)
   ];
 
-  const loadDrivers = canInspectIdentityAndDrivers();
-  const loadRev = isAdmin();
-
-  if (loadDrivers) {
-    reqs.push(apiRequest(`/admin/driver/requests?estado=${encodeURIComponent(state.statusFilter)}&scope=${encodeURIComponent(scope)}`));
-    reqs.push(apiRequest(`/admin/identity/requests?estado=${encodeURIComponent(state.statusFilter)}&scope=${encodeURIComponent(scope)}`));
+  let activeKind = null;
+  if (activeTab === "driver" && canInspectIdentityAndDrivers()) {
+    activeKind = "driver";
+    reqs.push(
+      apiRequest(
+        `/admin/driver/requests?estado=${encodeURIComponent(state.statusFilter)}&scope=${encodeURIComponent(scope)}`,
+        reqOpts
+      )
+    );
+  } else if (activeTab === "identity" && canInspectIdentityAndDrivers()) {
+    activeKind = "identity";
+    reqs.push(
+      apiRequest(
+        `/admin/identity/requests?estado=${encodeURIComponent(state.statusFilter)}&scope=${encodeURIComponent(scope)}`,
+        reqOpts
+      )
+    );
+  } else if (activeTab === "reports") {
+    activeKind = "reports";
+    reqs.push(
+      apiRequest(
+        `/admin/reports?estado=${encodeURIComponent(reportsFilterQueryValue())}&scope=${encodeURIComponent(scope)}`,
+        reqOpts
+      )
+    );
   }
+
+  const loadRev = isAdmin() && (activeTab === "team" || state.reviewers.length === 0);
   if (loadRev) {
-    reqs.push(apiRequest("/admin/reviewers"));
+    reqs.push(apiRequest("/admin/reviewers", reqOpts));
   }
 
-  const results = await Promise.all(reqs);
-  let idx = 0;
-  state.summary = results[idx++];
-  state.availability = results[idx++];
-  const reportsList = results[idx++];
-  state.reportRequests = Array.isArray(reportsList) ? reportsList : [];
+  try {
+    const results = await Promise.all(reqs);
+    if (signal.aborted || state.loadController !== controller) {
+      return;
+    }
 
-  if (loadDrivers) {
-    const driverList = results[idx++];
-    const identityList = results[idx++];
-    state.driverRequests = Array.isArray(driverList) ? driverList : [];
-    state.identityRequests = Array.isArray(identityList) ? identityList : [];
-  } else {
-    state.driverRequests = [];
-    state.identityRequests = [];
+    let idx = 0;
+    state.summary = results[idx++];
+    state.availability = results[idx++];
+
+    if (activeKind === "driver") {
+      const driverList = results[idx++];
+      state.driverRequests = Array.isArray(driverList) ? driverList : [];
+    } else if (activeKind === "identity") {
+      const identityList = results[idx++];
+      state.identityRequests = Array.isArray(identityList) ? identityList : [];
+    } else if (activeKind === "reports") {
+      const reportsList = results[idx++];
+      state.reportRequests = Array.isArray(reportsList) ? reportsList : [];
+    }
+
+    if (!canInspectIdentityAndDrivers()) {
+      state.driverRequests = [];
+      state.identityRequests = [];
+    }
+
+    if (loadRev) {
+      const revList = results[idx++];
+      state.reviewers = Array.isArray(revList) ? revList : [];
+    } else if (!isAdmin()) {
+      state.reviewers = [];
+    }
+
+    renderSummary();
+    renderQueue();
+    renderInspector();
+    renderTeam();
+  } catch (err) {
+    if (err?.name === "AbortError" || signal.aborted) {
+      return;
+    }
+    throw err;
+  } finally {
+    if (state.loadController === controller) {
+      state.loadController = null;
+    }
   }
-
-  if (loadRev) {
-    const revList = results[idx++];
-    state.reviewers = Array.isArray(revList) ? revList : [];
-  } else {
-    state.reviewers = [];
-  }
-
-  renderSummary();
-  renderQueue();
-  renderInspector();
-  renderTeam();
 }
 
 function openDocumentModal(doc) {
+  if (!doc?.url) return;
   els.modalDocTitle.textContent = formatDocType(doc.tipo);
   els.modalDocMeta.textContent = `Estado: ${formatStatusLabel(doc.estado)} (URL temporal firmada de R2)`;
   els.modalDocExternal.href = doc.url;
@@ -1198,6 +1410,9 @@ function openDocumentModal(doc) {
 
 function closeDocumentModal() {
   els.docModal.hidden = true;
+  for (const el of els.modalDocBody.querySelectorAll("img, iframe")) {
+    el.src = el.tagName === "IFRAME" ? "about:blank" : "";
+  }
   els.modalDocBody.replaceChildren();
 }
 
@@ -1260,6 +1475,7 @@ els.availabilityToggleBtn.addEventListener("click", async () => {
     } else {
       showFeedback(next ? "Disponibilidad activada para recibir nuevas solicitudes." : "Cola en pausa. No recibiras nuevas asignaciones automaticas.", "success");
     }
+    state.docCache.clear();
     await loadDashboardData();
   } catch (err) {
     showFeedback(err.message || "No se pudo cambiar tu disponibilidad.", "error");
@@ -1325,13 +1541,20 @@ els.logoutBtn.addEventListener("click", async () => {
 });
 
 for (const btn of els.tabButtons) {
-  btn.addEventListener("click", () => {
-    state.activeTab = btn.dataset.tab;
+  btn.addEventListener("click", async () => {
+    const nextTab = btn.dataset.tab;
+    if (nextTab === state.activeTab) return;
+    state.activeTab = nextTab;
     state.selectedId = null;
     syncRoleControls();
     renderQueue();
     renderInspector();
     renderTeam();
+    try {
+      await loadDashboardData();
+    } catch (err) {
+      showFeedback(err.message || "Error al cargar pestana.", "error");
+    }
   });
 }
 
@@ -1339,7 +1562,9 @@ for (const btn of els.scopeButtons) {
   btn.addEventListener("click", async () => {
     state.scopeFilter = btn.dataset.scope;
     state.selectedId = null;
+    clearOtherTabQueues(state.activeTab);
     syncRoleControls();
+    renderInspector();
     try {
       await loadDashboardData();
     } catch (err) {
@@ -1352,9 +1577,11 @@ for (const btn of els.filterButtons) {
   btn.addEventListener("click", async () => {
     state.statusFilter = btn.dataset.status;
     state.selectedId = null;
+    clearOtherTabQueues(state.activeTab);
     for (const other of els.filterButtons) {
       other.classList.toggle("active", other === btn);
     }
+    renderInspector();
     try {
       await loadDashboardData();
     } catch (err) {

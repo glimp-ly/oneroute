@@ -4,12 +4,18 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestNormalizeAdminStatusFilter(t *testing.T) {
@@ -95,7 +101,15 @@ func TestAdminDashboardRoutesRequireAuth(t *testing.T) {
 	r.Route("/api/v1", func(api chi.Router) {
 		h.RegisterRoutes(api, auth.NewMiddleware(nil, nil))
 	})
-	for _, path := range []string{"/api/v1/admin/summary", "/api/v1/admin/availability", "/api/v1/admin/reviewers", "/api/v1/admin/identity/requests", "/api/v1/admin/driver/requests"} {
+	for _, path := range []string{
+		"/api/v1/admin/summary",
+		"/api/v1/admin/availability",
+		"/api/v1/admin/reviewers",
+		"/api/v1/admin/identity/requests",
+		"/api/v1/admin/identity/requests/123/documents",
+		"/api/v1/admin/driver/requests",
+		"/api/v1/admin/driver/requests/123/documents",
+	} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != http.StatusUnauthorized {
@@ -150,4 +164,324 @@ func TestNormalizeCreateReviewerReq(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected error for non-staff role")
 	}
+}
+
+type spyInlineStorage struct {
+	storage.PresignedStorage
+	inlineKeys      []string
+	inlineFilenames []string
+	downloadKeys    []string
+	inlineErr       error
+}
+
+func (s *spyInlineStorage) GeneratePresignedInlineURL(_ context.Context, key, filename string, _ time.Duration) (string, error) {
+	s.inlineKeys = append(s.inlineKeys, key)
+	s.inlineFilenames = append(s.inlineFilenames, filename)
+	if s.inlineErr != nil {
+		return "", s.inlineErr
+	}
+	return "https://inline.example.invalid/" + filename, nil
+}
+
+func (s *spyInlineStorage) GeneratePresignedDownloadURL(_ context.Context, key, downloadFilename string, _ time.Duration) (string, error) {
+	s.downloadKeys = append(s.downloadKeys, key)
+	return "https://download.example.invalid/" + downloadFilename, nil
+}
+
+type fakeAdminReviewReader struct {
+	identityItems []adminIdentityRequestDTO
+	driverItems   []adminDriverRequestDTO
+	identityDocs  *adminIdentityDocumentsDTO
+	driverDocs    *adminDriverDocumentsDTO
+	err           error
+}
+
+func (f *fakeAdminReviewReader) listAdminIdentityRequests(_ context.Context, _ []string, _ string, _ uuid.UUID) ([]adminIdentityRequestDTO, error) {
+	return f.identityItems, f.err
+}
+
+func (f *fakeAdminReviewReader) listAdminDriverRequests(_ context.Context, _ []string, _ string, _ uuid.UUID) ([]adminDriverRequestDTO, error) {
+	return f.driverItems, f.err
+}
+
+func (f *fakeAdminReviewReader) getAdminIdentityRequestDocuments(_ context.Context, _, _ uuid.UUID) (*adminIdentityDocumentsDTO, error) {
+	return f.identityDocs, f.err
+}
+
+func (f *fakeAdminReviewReader) getAdminDriverRequestDocuments(_ context.Context, _, _ uuid.UUID) (*adminDriverDocumentsDTO, error) {
+	return f.driverDocs, f.err
+}
+
+func TestAdminBatchQueriesUseAnyArray(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{"identity_docs", adminIdentityDocsBatchSQL, []string{"FROM documento_privado", "verificacion_identidad_id = ANY($1)", "ORDER BY created_at, id"}},
+		{"driver_docs", adminDriverDocsBatchSQL, []string{"FROM documento_conductor", "solicitud_conductor_id = ANY($1)", "ORDER BY created_at, id"}},
+		{"driver_identity", adminDriverLatestIdentityBatchSQL, []string{"DISTINCT ON (usuario_id)", "FROM verificacion_identidad", "usuario_id = ANY($1)", "ORDER BY usuario_id, created_at DESC, id DESC"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, frag := range tc.want {
+				if !strings.Contains(tc.sql, frag) {
+					t.Fatalf("%s SQL missing %q", tc.name, frag)
+				}
+			}
+		})
+	}
+}
+
+func TestListAdminIdentityRequestsClearsURLsWithoutSigning(t *testing.T) {
+	spy := &spyInlineStorage{}
+	svc := NewService(nil, nil, Dependencies{Storage: spy})
+	reader := &fakeAdminReviewReader{
+		identityItems: []adminIdentityRequestDTO{
+			{
+				ID: uuid.New(),
+				Documentos: []docStatus{
+					{ID: uuid.New(), Tipo: "dni_frente", Estado: "vigente", URL: "private/user/frente.jpg"},
+					{ID: uuid.New(), Tipo: "dni_reverso", Estado: "vigente", URL: "private/user/reverso.pdf"},
+				},
+			},
+		},
+	}
+
+	got, err := svc.listAdminIdentityRequestsWithReader(context.Background(), reader, []string{"pendiente"}, "mine", uuid.New())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(spy.inlineKeys) != 0 || len(spy.downloadKeys) != 0 {
+		t.Fatalf("listAdminIdentityRequests must not sign URLs, got inline=%v download=%v", spy.inlineKeys, spy.downloadKeys)
+	}
+	if len(got) != 1 || len(got[0].Documentos) != 2 {
+		t.Fatalf("expected metadata length preserved, got %+v", got)
+	}
+	for i, d := range got[0].Documentos {
+		if d.URL != "" {
+			t.Fatalf("doc[%d].URL = %q, want empty string", i, d.URL)
+		}
+	}
+}
+
+func TestListAdminDriverRequestsClearsURLsWithoutSigning(t *testing.T) {
+	spy := &spyInlineStorage{}
+	svc := NewService(nil, nil, Dependencies{Storage: spy})
+	reader := &fakeAdminReviewReader{
+		driverItems: []adminDriverRequestDTO{
+			{
+				ID: uuid.New(),
+				Documentos: []docStatus{
+					{ID: uuid.New(), Tipo: "licencia", Estado: "pendiente", URL: "private/driver/licencia.pdf"},
+				},
+				Identidad: &adminDriverIdentitySummaryDTO{
+					ID:     uuid.New(),
+					Estado: "aprobado",
+					Documentos: []docStatus{
+						{ID: uuid.New(), Tipo: "dni_frente", Estado: "vigente", URL: "private/driver/dni.jpg"},
+					},
+				},
+			},
+			{
+				ID: uuid.New(),
+				Documentos: []docStatus{
+					{ID: uuid.New(), Tipo: "soat", Estado: "pendiente", URL: "private/driver/soat.pdf"},
+				},
+				Identidad: nil,
+			},
+		},
+	}
+
+	got, err := svc.listAdminDriverRequestsWithReader(context.Background(), reader, []string{"pendiente"}, "mine", uuid.New())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(spy.inlineKeys) != 0 || len(spy.downloadKeys) != 0 {
+		t.Fatalf("listAdminDriverRequests must not sign URLs, got inline=%v download=%v", spy.inlineKeys, spy.downloadKeys)
+	}
+	if got[0].Documentos[0].URL != "" || got[0].Identidad.Documentos[0].URL != "" || got[1].Documentos[0].URL != "" {
+		t.Fatalf("expected all document URLs cleared in driver listing, got %+v", got)
+	}
+}
+
+func TestGetAdminDocumentsSignsOnDemandWithInlineAndFallback(t *testing.T) {
+	docID1 := uuid.New()
+	docID2 := uuid.New()
+	idDocID := uuid.New()
+
+	t.Run("prefers InlinePresignedStorage for identity documents", func(t *testing.T) {
+		spy := &spyInlineStorage{}
+		svc := NewService(nil, nil, Dependencies{Storage: spy})
+		reader := &fakeAdminReviewReader{
+			identityDocs: &adminIdentityDocumentsDTO{
+				Documentos: []docStatus{
+					{ID: docID1, Tipo: "dni_frente", Estado: "vigente", URL: "private/u1/frente.jpg"},
+				},
+			},
+		}
+		got, err := svc.getAdminIdentityRequestDocumentsWithReader(context.Background(), reader, uuid.New(), uuid.New())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(spy.inlineKeys) != 1 || len(spy.downloadKeys) != 0 {
+			t.Fatalf("expected inline presign only, got inline=%v download=%v", spy.inlineKeys, spy.downloadKeys)
+		}
+		if !strings.HasPrefix(got.Documentos[0].URL, "https://inline.example.invalid/") {
+			t.Fatalf("unexpected inline URL %q", got.Documentos[0].URL)
+		}
+	})
+
+	t.Run("falls back to GeneratePresignedDownloadURL when InlinePresignedStorage is absent", func(t *testing.T) {
+		spy := &spyDownloadStorage{}
+		svc := NewService(nil, nil, Dependencies{Storage: spy})
+		reader := &fakeAdminReviewReader{
+			driverDocs: &adminDriverDocumentsDTO{
+				Documentos: []docStatus{
+					{ID: docID2, Tipo: "licencia", Estado: "pendiente", URL: "private/u1/lic.pdf"},
+				},
+				IdentidadDocumentos: []docStatus{
+					{ID: idDocID, Tipo: "dni_frente", Estado: "vigente", URL: "private/u1/dni.png"},
+				},
+			},
+		}
+		got, err := svc.getAdminDriverRequestDocumentsWithReader(context.Background(), reader, uuid.New(), uuid.New())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(spy.keys) != 2 {
+			t.Fatalf("expected 2 fallback download signs, got %v", spy.keys)
+		}
+		if !strings.HasPrefix(got.Documentos[0].URL, "https://signed.example.invalid/") ||
+			!strings.HasPrefix(got.IdentidadDocumentos[0].URL, "https://signed.example.invalid/") {
+			t.Fatalf("expected signed fallback URLs, got %+v", got)
+		}
+	})
+
+	t.Run("handles nil identidad docs slice cleanly and propagates 404/403", func(t *testing.T) {
+		svc := NewService(nil, nil, Dependencies{})
+		reader := &fakeAdminReviewReader{
+			driverDocs: &adminDriverDocumentsDTO{
+				Documentos:          []docStatus{{ID: docID2, Tipo: "soat", Estado: "pendiente", URL: "private/u1/soat.pdf"}},
+				IdentidadDocumentos: nil,
+			},
+		}
+		got, err := svc.getAdminDriverRequestDocumentsWithReader(context.Background(), reader, uuid.New(), uuid.New())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.IdentidadDocumentos == nil || len(got.IdentidadDocumentos) != 0 {
+			t.Fatalf("expected non-nil empty IdentidadDocumentos, got %#v", got.IdentidadDocumentos)
+		}
+		if got.Documentos[0].URL != "" {
+			t.Fatalf("expected raw key cleared when storage is nil, got %q", got.Documentos[0].URL)
+		}
+
+		errReader := &fakeAdminReviewReader{err: httpx.NotFound("no existe")}
+		if _, err := svc.getAdminIdentityRequestDocumentsWithReader(context.Background(), errReader, uuid.New(), uuid.New()); err == nil {
+			t.Fatal("expected 404 error propagated")
+		}
+	})
+}
+
+type fakeAuthRow struct {
+	val bool
+	err error
+}
+
+func (r fakeAuthRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	if len(dest) > 0 {
+		if b, ok := dest[0].(*bool); ok {
+			*b = r.val
+		}
+	}
+	return nil
+}
+
+type fakeAuthDB struct {
+	roles []string
+}
+
+func (db *fakeAuthDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (db *fakeAuthDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, nil
+}
+
+func (db *fakeAuthDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "FROM usuario_rol") && len(args) >= 2 {
+		if required, ok := args[1].([]string); ok {
+			for _, role := range db.roles {
+				if slices.Contains(required, role) {
+					return fakeAuthRow{val: true}
+				}
+			}
+			return fakeAuthRow{val: false}
+		}
+	}
+	return fakeAuthRow{val: true}
+}
+
+func TestAdminDocumentRoutesEnforceRolesAndValidateUUID(t *testing.T) {
+	mgr, err := auth.NewManager("test-secret-for-unit-tests-32-bytes", "test-refresh-secret-for-tests-32b", time.Minute*5, time.Hour)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	uid := uuid.New()
+	sid := uuid.New()
+
+	t.Run("rejects pasajero role with 403", func(t *testing.T) {
+		token, err := mgr.GenerateAccessToken(uid, sid, []string{"pasajero"}, true, false)
+		if err != nil {
+			t.Fatalf("GenerateAccessToken: %v", err)
+		}
+		r := chi.NewRouter()
+		h := NewHandler(NewService(NewRepository(nil), mgr, Dependencies{}))
+		r.Route("/api/v1", func(api chi.Router) {
+			h.RegisterRoutes(api, auth.NewMiddleware(mgr, &fakeAuthDB{roles: []string{"pasajero"}}))
+		})
+		for _, path := range []string{
+			"/api/v1/admin/identity/requests/" + uuid.NewString() + "/documents",
+			"/api/v1/admin/driver/requests/" + uuid.NewString() + "/documents",
+		} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("%s returned %d, want 403", path, w.Code)
+			}
+		}
+	})
+
+	t.Run("allows admin and moderador past role middleware", func(t *testing.T) {
+		for _, role := range []string{"admin", "moderador"} {
+			token, err := mgr.GenerateAccessToken(uid, sid, []string{role}, true, false)
+			if err != nil {
+				t.Fatalf("GenerateAccessToken: %v", err)
+			}
+			r := chi.NewRouter()
+			h := NewHandler(NewService(NewRepository(nil), mgr, Dependencies{}))
+			r.Route("/api/v1", func(api chi.Router) {
+				h.RegisterRoutes(api, auth.NewMiddleware(mgr, &fakeAuthDB{roles: []string{role}}))
+			})
+			for _, path := range []string{
+				"/api/v1/admin/identity/requests/not-a-uuid/documents",
+				"/api/v1/admin/driver/requests/not-a-uuid/documents",
+			} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("Authorization", "Bearer "+token)
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				// Repository pool is nil in unit test, so handler returns 503 after passing RequireRoles.
+				if w.Code != http.StatusServiceUnavailable {
+					t.Fatalf("role=%s %s returned %d, want 503", role, path, w.Code)
+				}
+			}
+		}
+	})
 }

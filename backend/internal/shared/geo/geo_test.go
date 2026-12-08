@@ -436,7 +436,7 @@ func TestOSRMProvider_ComputeRoute(t *testing.T) {
 		if capturedPath != wantPath {
 			t.Fatalf("request path = %q, want %q", capturedPath, wantPath)
 		}
-		if !strings.Contains(capturedQuery, "overview=full") ||
+		if !strings.Contains(capturedQuery, "overview=simplified") ||
 			!strings.Contains(capturedQuery, "geometries=geojson") ||
 			!strings.Contains(capturedQuery, "steps=false") {
 			t.Fatalf("unexpected query params: %q", capturedQuery)

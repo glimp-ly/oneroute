@@ -288,3 +288,39 @@ func (w *syncWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	return w.buf.Write(p)
 }
+
+func TestAdaptivePollIntervalBackoff(t *testing.T) {
+	base := 5 * time.Second
+	maxIdle := scheduler.DefaultMaxIdleInterval
+
+	// Idle ticks double up to DefaultMaxIdleInterval (15m).
+	cur := base
+	expected := []time.Duration{
+		10 * time.Second,
+		20 * time.Second,
+		40 * time.Second,
+		80 * time.Second,
+		160 * time.Second,
+		320 * time.Second,
+		640 * time.Second,
+		15 * time.Minute,
+		15 * time.Minute,
+	}
+	for i, want := range expected {
+		cur = scheduler.NextPollInterval(cur, base, maxIdle, false)
+		if cur != want {
+			t.Fatalf("step %d: got %v, want %v", i, cur, want)
+		}
+	}
+
+	// Processing >= 1 record resets back to base interval.
+	if reset := scheduler.NextPollInterval(cur, base, maxIdle, true); reset != base {
+		t.Fatalf("reset on work: got %v, want %v", reset, base)
+	}
+
+	// Base interval larger than maxIdle (e.g. 60m GPS retention) is preserved.
+	gpsBase := 60 * time.Minute
+	if gpsNext := scheduler.NextPollInterval(gpsBase, gpsBase, maxIdle, false); gpsNext != gpsBase {
+		t.Fatalf("gps retention interval shrunk: got %v, want %v", gpsNext, gpsBase)
+	}
+}

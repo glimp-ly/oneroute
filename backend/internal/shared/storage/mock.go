@@ -16,7 +16,10 @@ const (
 	defaultMockPrivateBucket = "private-docs"
 )
 
-var _ StorageProvider = (*MockStorage)(nil)
+var (
+	_ StorageProvider        = (*MockStorage)(nil)
+	_ InlinePresignedStorage = (*MockStorage)(nil)
+)
 
 type objectID struct {
 	bucket string
@@ -165,6 +168,26 @@ func (m *MockStorage) PresignedGetURL(ctx context.Context, key string, ttl time.
 	}
 	q := url.Values{}
 	q.Set("X-Amz-Expires", fmt.Sprintf("%d", int64(effectiveTTL.Seconds())))
+	q.Set("mock-sig", "true")
+	return buildPublicURL(m.publicURL, m.privateBucket, cleanKey) + "?" + q.Encode(), nil
+}
+
+// GeneratePresignedInlineURL returns a deterministic signed-style URL with inline Content-Disposition.
+func (m *MockStorage) GeneratePresignedInlineURL(ctx context.Context, key, filename string, ttl time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	cleanKey, err := sanitizeKey(key)
+	if err != nil {
+		return "", err
+	}
+	effectiveTTL, err := validateDownloadTTL(ttl)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{}
+	q.Set("X-Amz-Expires", fmt.Sprintf("%d", int64(effectiveTTL.Seconds())))
+	q.Set("response-content-disposition", formatInlineDisposition(filename))
 	q.Set("mock-sig", "true")
 	return buildPublicURL(m.publicURL, m.privateBucket, cleanKey) + "?" + q.Encode(), nil
 }

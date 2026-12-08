@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,9 @@ const (
 	defaultRESTTimeout       = 15 * time.Second
 	defaultShutdownTimeout   = 10 * time.Second
 	defaultReadHeaderTimeout = 10 * time.Second
+	defaultIdleTimeout       = 60 * time.Second
+	defaultMaxHeaderBytes    = 1 << 16
+	healthCacheTTL           = 30 * time.Second
 )
 
 // AppDependencies groups initialized shared infrastructure and providers.
@@ -82,7 +86,8 @@ func NewRouter(deps AppDependencies) http.Handler {
 	r.Use(httpx.CORS(allowedOrigins))
 
 	r.Get("/livez", livenessHandler)
-	r.With(httpx.Timeout(defaultRESTTimeout)).Get("/healthz", healthHandler(deps, timezone))
+	healthLimiter := httpx.NewRateLimiter(20, time.Minute, nil)
+	r.With(healthLimiter.Middleware, httpx.Timeout(defaultRESTTimeout)).Get("/healthz", healthHandler(deps, timezone))
 
 	r.Route("/api/v1", func(api chi.Router) {
 		// The GPS and chat WebSocket handlers are assigned once their services are built below.
@@ -104,7 +109,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 			))
 		}
 
+		restLimiter := httpx.NewRateLimiter(180, time.Minute, nil)
 		api.Group(func(rest chi.Router) {
+			rest.Use(restLimiter.Middleware)
+			rest.Use(httpx.Gzip)
 			rest.Use(httpx.Timeout(defaultRESTTimeout))
 
 			// Module mount hooks (each module owns its routes.go and wires here with coordination):
@@ -231,13 +239,33 @@ func livenessHandler(w http.ResponseWriter, _ *http.Request) {
 }
 
 func healthHandler(deps AppDependencies, timezone string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
+	var (
+		mu         sync.Mutex
+		cachedAt   time.Time
+		cachedCode int
+		cachedBody map[string]any
+	)
 
+	return func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		mu.Lock()
+		if cachedBody != nil && now.Sub(cachedAt) < healthCacheTTL {
+			code := cachedCode
+			body := cachedBody
+			mu.Unlock()
+			httpx.WriteJSON(w, code, body, nil)
+			return
+		}
+
+		ctx := r.Context()
 		postgisVersion, dbErr := checkDatabaseHealth(ctx, deps)
 		storageStatus := "ok"
 		storageErr := checkStorageHealth(ctx, deps.Storage)
 
+		var (
+			code int
+			body map[string]any
+		)
 		if dbErr != nil || storageErr != nil {
 			errParts := make([]string, 0, 2)
 			dbStatus := postgisVersion
@@ -249,22 +277,32 @@ func healthHandler(deps AppDependencies, timezone string) http.HandlerFunc {
 				storageStatus = "error"
 				errParts = append(errParts, "storage: check failed")
 			}
-			httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
+			code = http.StatusServiceUnavailable
+			body = map[string]any{
 				"status":   "unhealthy",
 				"postgis":  dbStatus,
 				"storage":  storageStatus,
 				"timezone": timezone,
 				"details":  strings.Join(errParts, "; "),
-			}, nil)
-			return
+			}
+		} else {
+			code = http.StatusOK
+			body = map[string]any{
+				"status":   "ok",
+				"postgis":  postgisVersion,
+				"storage":  storageStatus,
+				"timezone": timezone,
+			}
 		}
 
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":   "ok",
-			"postgis":  postgisVersion,
-			"storage":  storageStatus,
-			"timezone": timezone,
-		}, nil)
+		if ctx.Err() == nil {
+			cachedAt = time.Now()
+			cachedCode = code
+			cachedBody = body
+		}
+		mu.Unlock()
+
+		httpx.WriteJSON(w, code, body, nil)
 	}
 }
 
@@ -466,6 +504,8 @@ func run() error {
 		Addr:              fmt.Sprintf(":%d", cfg.App.Port),
 		Handler:           NewRouter(*deps),
 		ReadHeaderTimeout: defaultReadHeaderTimeout,
+		IdleTimeout:       defaultIdleTimeout,
+		MaxHeaderBytes:    defaultMaxHeaderBytes,
 	}
 
 	errCh := make(chan error, 1)

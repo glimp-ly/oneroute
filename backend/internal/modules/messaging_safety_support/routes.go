@@ -41,6 +41,7 @@ func RegisterRoutes(r chi.Router, h *Handler, authMw *auth.Middleware) {
 
 		// Reviewer Dashboard - Reports Queue
 		api.With(authMw.RequireRoles("admin", "moderador", "soporte")).Get("/admin/reports", h.AdminListReports)
+		api.With(authMw.RequireRoles("admin", "moderador", "soporte")).Get("/admin/reports/{id}/documents", h.AdminGetReportDocuments)
 		api.With(authMw.RequireRoles("admin", "moderador", "soporte")).Post("/admin/reports/{id}/review", h.AdminReviewReport)
 		api.With(authMw.RequireRoles("admin")).Patch("/admin/reports/{id}/assign", h.AdminAssignReport)
 	})

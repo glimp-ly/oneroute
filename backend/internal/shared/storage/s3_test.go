@@ -246,6 +246,58 @@ func TestS3Storage_GeneratePresignedDownloadURL(t *testing.T) {
 	})
 }
 
+func TestS3Storage_GeneratePresignedInlineURL(t *testing.T) {
+	store := newTestS3Storage(t)
+	ctx := context.Background()
+
+	var inlineStore storage.InlinePresignedStorage = store
+	if inlineStore == nil {
+		t.Fatal("expected S3Storage to implement InlinePresignedStorage")
+	}
+
+	t.Run("forces inline disposition on private bucket within 1-5m TTL", func(t *testing.T) {
+		signedURL, err := store.GeneratePresignedInlineURL(ctx, "dni/doc-123.pdf", "../unsafe\\mi_dni.pdf", 2*time.Minute)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		parsed, err := url.Parse(signedURL)
+		if err != nil {
+			t.Fatalf("parse URL: %v", err)
+		}
+		if !strings.Contains(parsed.Path, "/private-docs/dni/doc-123.pdf") {
+			t.Errorf("expected private-docs path-style URL, got %q", parsed.Path)
+		}
+		disp := parsed.Query().Get("response-content-disposition")
+		if disp != `inline; filename="mi_dni.pdf"` {
+			t.Errorf("response-content-disposition = %q, want inline; filename=\"mi_dni.pdf\"", disp)
+		}
+	})
+
+	t.Run("falls back to bare inline when filename is empty or unsafe", func(t *testing.T) {
+		signedURL, err := store.GeneratePresignedInlineURL(ctx, "dni/doc-123.pdf", "///", 0)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		parsed, err := url.Parse(signedURL)
+		if err != nil {
+			t.Fatalf("parse URL: %v", err)
+		}
+		disp := parsed.Query().Get("response-content-disposition")
+		if disp != "inline" {
+			t.Errorf("response-content-disposition = %q, want inline", disp)
+		}
+	})
+
+	t.Run("rejects TTL outside 1-5 minute bounds", func(t *testing.T) {
+		if _, err := store.GeneratePresignedInlineURL(ctx, "dni/doc.pdf", "doc.pdf", 30*time.Second); !errors.Is(err, storage.ErrInvalidTTL) {
+			t.Fatalf("err = %v, want ErrInvalidTTL for <1m", err)
+		}
+		if _, err := store.GeneratePresignedInlineURL(ctx, "dni/doc.pdf", "doc.pdf", 10*time.Minute); !errors.Is(err, storage.ErrInvalidTTL) {
+			t.Fatalf("err = %v, want ErrInvalidTTL for >5m", err)
+		}
+	})
+}
+
 func TestS3Storage_BuildPublicURL(t *testing.T) {
 	t.Run("path-style endpoint when PublicURL equals Endpoint includes bucket", func(t *testing.T) {
 		store := newTestS3Storage(t)

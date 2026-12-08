@@ -11,7 +11,9 @@ import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.PresignedFileUploader
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 val LocalMessagingController = staticCompositionLocalOf<MessagingController?> { null }
@@ -510,7 +512,10 @@ class MessagingController(
         contexto: String
     ): Result<String?> {
         if (uri == null || context == null) return Result.success(null)
-        val localFile = PresignedFileUploader.readUri(context, uri).getOrElse { err ->
+        val appContext = context.applicationContext ?: context
+        val localFile = withContext(Dispatchers.IO) {
+            PresignedFileUploader.readAndPrepareUri(appContext, uri)
+        }.getOrElse { err ->
             return Result.failure(err)
         }
         val presign = repository.presignUpload(
