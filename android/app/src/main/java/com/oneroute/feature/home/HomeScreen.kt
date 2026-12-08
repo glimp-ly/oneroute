@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,7 +90,10 @@ import com.oneroute.core.theme.WarningContainer
 fun HomeScreen(state: AppState, nav: AppNavigator) {
     val authController = LocalAuthController.current
     val bookingsController = LocalBookingsController.current
-    val primaryRemoteVehicle = authController?.driverStatus?.parsedVehicles()?.firstOrNull()
+    val driverStatus = authController?.driverStatus
+    val primaryRemoteVehicle = remember(driverStatus) {
+        driverStatus?.parsedVehicles()?.firstOrNull()
+    }
     var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
     var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
     val schedules = listOf("Hoy, 18:30", "Hoy, 19:00", "Mañana, 07:30")

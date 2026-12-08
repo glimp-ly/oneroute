@@ -238,7 +238,7 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(supportQuickReplies) { reply ->
+                        items(supportQuickReplies, key = { it }) { reply ->
                             Surface(
                                 onClick = { if (!isBusy) sendTextOrAttachment(reply, clearDraft = false) },
                                 color = SoftContainer,

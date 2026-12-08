@@ -137,7 +137,7 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(quickReplies) { reply ->
+                            items(quickReplies, key = { it }) { reply ->
                                 Surface(
                                     onClick = {
                                         if (messagingController != null && state.isAuthenticated) {

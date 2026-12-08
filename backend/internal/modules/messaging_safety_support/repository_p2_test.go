@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -283,5 +284,30 @@ func TestRepositoryGetChatMessagesEnforcesLimitCeiling(t *testing.T) {
 				t.Fatalf("offset arg = %d, want %d", gotOffset, tc.wantOffset)
 			}
 		})
+	}
+}
+
+func TestLimaLocationCachesPointer(t *testing.T) {
+	first := limaLocation()
+	if first == nil {
+		t.Fatal("limaLocation() returned nil")
+	}
+
+	const workers = 16
+	results := make([]*time.Location, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = limaLocation()
+		}(i)
+	}
+	wg.Wait()
+
+	for i, loc := range results {
+		if loc != first {
+			t.Fatalf("worker %d got pointer %p, want cached pointer %p", i, loc, first)
+		}
 	}
 }

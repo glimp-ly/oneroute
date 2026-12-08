@@ -1,8 +1,11 @@
 package httpx_test
 
 import (
+	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -218,6 +221,234 @@ func TestGzipMiddleware(t *testing.T) {
 
 		if !flushed || !rec.Flushed {
 			t.Fatalf("expected Flush to propagate (flushed=%v rec.Flushed=%v)", flushed, rec.Flushed)
+		}
+	})
+}
+
+func TestLimitRequestBody(t *testing.T) {
+	t.Run("rejects request exceeding limit with 413 in DecodeJSON", func(t *testing.T) {
+		h := httpx.LimitRequestBody(64)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Text string `json:"text"`
+			}
+			if err := httpx.DecodeJSON(r, &payload); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			httpx.WriteJSON(w, http.StatusOK, payload, nil)
+		}))
+
+		oversized := `{"text":"` + strings.Repeat("a", 80) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/test", strings.NewReader(oversized))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+
+		var env struct {
+			Success bool             `json:"success"`
+			Error   *httpx.ErrorBody `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatalf("unmarshal error envelope: %v", err)
+		}
+		if env.Success || env.Error == nil || env.Error.Code != "PAYLOAD_TOO_LARGE" {
+			t.Fatalf("expected PAYLOAD_TOO_LARGE error envelope, got %+v", env)
+		}
+	})
+
+	t.Run("allows request within limit", func(t *testing.T) {
+		h := httpx.LimitRequestBody(64)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Text string `json:"text"`
+			}
+			if err := httpx.DecodeJSON(r, &payload); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			httpx.WriteJSON(w, http.StatusOK, payload, nil)
+		}))
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/test", strings.NewReader(`{"text":"lima"}`))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("defaults to 1 MiB when maxBytes <= 0 and ignores nil body", func(t *testing.T) {
+		h := httpx.LimitRequestBody(0)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body == nil {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			var payload struct {
+				Text string `json:"text"`
+			}
+			if err := httpx.DecodeJSON(r, &payload, httpx.WithMaxBytes(2<<20)); err != nil {
+				httpx.WriteError(w, err)
+				return
+			}
+			httpx.WriteJSON(w, http.StatusOK, payload, nil)
+		}))
+
+		nilReq := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
+		nilReq.Body = nil
+		nilRec := httptest.NewRecorder()
+		h.ServeHTTP(nilRec, nilReq)
+		if nilRec.Code != http.StatusNoContent {
+			t.Fatalf("nil body status = %d, want 204", nilRec.Code)
+		}
+
+		oversized := `{"text":"` + strings.Repeat("x", (1<<20)+32) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/test", strings.NewReader(oversized))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("default limit status = %d, want %d", rec.Code, http.StatusRequestEntityTooLarge)
+		}
+	})
+}
+
+func TestRecoverer_ReusesResponseRecorder(t *testing.T) {
+	t.Run("does not nest a second responseRecorder under StructuredLogger", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
+
+		origRec := httptest.NewRecorder()
+		h := httpx.StructuredLogger(logger)(httpx.Recoverer(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+			if !ok {
+				t.Fatalf("expected ResponseWriter to implement Unwrap(), got %T", w)
+			}
+			if unwrapper.Unwrap() != origRec {
+				t.Fatalf("expected single responseRecorder wrapping origRec directly, got %T", unwrapper.Unwrap())
+			}
+			panic("boom before headers")
+		})))
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/panic", nil)
+		h.ServeHTTP(origRec, req)
+
+		if origRec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", origRec.Code)
+		}
+
+		var env struct {
+			Success bool             `json:"success"`
+			Error   *httpx.ErrorBody `json:"error"`
+		}
+		if err := json.Unmarshal(origRec.Body.Bytes(), &env); err != nil {
+			t.Fatalf("unmarshal 500 envelope: %v", err)
+		}
+		if env.Success || env.Error == nil || env.Error.Code != "INTERNAL_ERROR" {
+			t.Fatalf("expected INTERNAL_ERROR envelope, got %+v", env)
+		}
+
+		logs := buf.String()
+		if !strings.Contains(logs, `"msg":"panic_recovered"`) {
+			t.Fatalf("expected panic_recovered log, got %s", logs)
+		}
+		if !strings.Contains(logs, `"msg":"http_request"`) || !strings.Contains(logs, `"status":500`) {
+			t.Fatalf("expected StructuredLogger status=500 log, got %s", logs)
+		}
+	})
+
+	t.Run("does not overwrite headers if panic happens after WriteHeader", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
+
+		origRec := httptest.NewRecorder()
+		h := httpx.StructuredLogger(logger)(httpx.Recoverer(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte("partial"))
+			panic("boom after headers")
+		})))
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/partial", nil)
+		h.ServeHTTP(origRec, req)
+
+		if origRec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202", origRec.Code)
+		}
+		if origRec.Body.String() != "partial" {
+			t.Fatalf("body = %q, want partial", origRec.Body.String())
+		}
+	})
+
+	t.Run("works standalone without StructuredLogger", func(t *testing.T) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		h := httpx.Recoverer(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			panic("standalone boom")
+		}))
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/standalone", nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d, want 500", rec.Code)
+		}
+	})
+}
+
+func TestStructuredLogger_LivezSilencesInfoOnly(t *testing.T) {
+	t.Run("omits INFO log on /livez 200", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+		h := httpx.StructuredLogger(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/livez", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("expected no log output for /livez 200, got %s", buf.String())
+		}
+	})
+
+	t.Run("logs WARN and ERROR on /livez >= 400 and INFO on normal routes", func(t *testing.T) {
+		cases := []struct {
+			name      string
+			path      string
+			status    int
+			wantLevel string
+		}{
+			{name: "livez 400 logs WARN", path: "/livez", status: http.StatusBadRequest, wantLevel: "WARN"},
+			{name: "livez 503 logs ERROR", path: "/livez", status: http.StatusServiceUnavailable, wantLevel: "ERROR"},
+			{name: "normal route 200 logs INFO", path: "/api/v1/trips", status: http.StatusOK, wantLevel: "INFO"},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var buf bytes.Buffer
+				logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+				h := httpx.StructuredLogger(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(tc.status)
+				}))
+
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+
+				var entry map[string]any
+				if err := json.Unmarshal(buf.Bytes(), &entry); err != nil {
+					t.Fatalf("expected JSON log line, got %q (err=%v)", buf.String(), err)
+				}
+				if gotLevel, _ := entry["level"].(string); gotLevel != tc.wantLevel {
+					t.Fatalf("level = %q, want %q (entry=%v)", gotLevel, tc.wantLevel, entry)
+				}
+				if gotPath, _ := entry["path"].(string); gotPath != tc.path {
+					t.Fatalf("path = %q, want %q", gotPath, tc.path)
+				}
+			})
 		}
 	})
 }

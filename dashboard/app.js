@@ -1,5 +1,13 @@
 const STORAGE_KEY = "oneroute_reviewer_session_v1";
 const DOC_CACHE_TTL_MS = 120000;
+const limaDateFormatter = new Intl.DateTimeFormat("es-PE", {
+  timeZone: "America/Lima",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit"
+});
 
 const state = {
   apiBase: "",
@@ -358,14 +366,7 @@ function formatDate(iso) {
   if (!iso) return "-";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("es-PE", {
-    timeZone: "America/Lima",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
+  return limaDateFormatter.format(d);
 }
 
 function formatStatusLabel(status) {
@@ -1207,7 +1208,7 @@ function renderInspector() {
 }
 
 function renderTeam() {
-  if (!isAdmin()) return;
+  if (state.activeTab !== "team" || els.teamPane.hidden || !isAdmin()) return;
   const list = state.reviewers || [];
   els.teamCount.textContent = String(list.length);
   els.teamTbody.replaceChildren();

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -79,12 +80,21 @@ func (r *Repository) SetReviewerQueue(q contracts.ReviewerQueuePort) {
 	r.reviewerQueue = q
 }
 
+var (
+	limaLocOnce   sync.Once
+	cachedLimaLoc *time.Location
+)
+
 func limaLocation() *time.Location {
-	loc, err := time.LoadLocation("America/Lima")
-	if err != nil {
-		return time.FixedZone("PET", -5*3600)
-	}
-	return loc
+	limaLocOnce.Do(func() {
+		loc, err := time.LoadLocation("America/Lima")
+		if err != nil {
+			cachedLimaLoc = time.FixedZone("PET", -5*3600)
+			return
+		}
+		cachedLimaLoc = loc
+	})
+	return cachedLimaLoc
 }
 
 func computeDiasRestantes(notificadoAt *time.Time, now time.Time, plazoDias int) int {

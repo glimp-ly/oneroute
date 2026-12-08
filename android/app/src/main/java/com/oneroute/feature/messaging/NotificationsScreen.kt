@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,20 +84,24 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
     }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
     val all = state.notifications
-    val tripsCount = all.count { it.category == NotificationCategory.TRIPS }
-    val payCount = all.count { it.category == NotificationCategory.PAYMENTS }
-    val sysCount = all.count { it.category == NotificationCategory.SYSTEM }
-    val chips = listOf("Todos ${all.size}", "Viajes $tripsCount", "Pagos $payCount", "Sistema $sysCount")
+    val chips = remember(all) {
+        val tripsCount = all.count { it.category == NotificationCategory.TRIPS }
+        val payCount = all.count { it.category == NotificationCategory.PAYMENTS }
+        val sysCount = all.count { it.category == NotificationCategory.SYSTEM }
+        listOf("Todos ${all.size}", "Viajes $tripsCount", "Pagos $payCount", "Sistema $sysCount")
+    }
 
-    val filtered = all.filter { n ->
-        when (filterIndex) {
-            1 -> n.category == NotificationCategory.TRIPS
-            2 -> n.category == NotificationCategory.PAYMENTS
-            3 -> n.category == NotificationCategory.SYSTEM
-            else -> true
+    val filtered = remember(all, filterIndex) {
+        all.filter { n ->
+            when (filterIndex) {
+                1 -> n.category == NotificationCategory.TRIPS
+                2 -> n.category == NotificationCategory.PAYMENTS
+                3 -> n.category == NotificationCategory.SYSTEM
+                else -> true
+            }
         }
     }
-    val grouped = filtered.groupBy { it.group }
+    val grouped = remember(filtered) { filtered.groupBy { it.group } }
 
     Scaffold(
         topBar = {
@@ -143,8 +149,8 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(chips.indices.toList()) { idx ->
-                        SelectChip(chips[idx], filterIndex == idx, { filterIndex = idx })
+                    itemsIndexed(chips, key = { idx, _ -> idx }) { idx, label ->
+                        SelectChip(label, filterIndex == idx, { filterIndex = idx })
                     }
                 }
             }

@@ -108,6 +108,22 @@ func (rw *responseRecorder) Flush() {
 	}
 }
 
+// LimitRequestBody caps the request body size using http.MaxBytesReader,
+// defaulting to defaultMaxBodyBytes when maxBytes <= 0.
+func LimitRequestBody(maxBytes int64) func(http.Handler) http.Handler {
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxBodyBytes
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // StructuredLogger logs HTTP requests in structured slog fields.
 func StructuredLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 	if logger == nil {
@@ -118,6 +134,10 @@ func StructuredLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			start := time.Now()
 			rec := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
+
+			if r.URL.Path == "/livez" && rec.status < http.StatusBadRequest {
+				return
+			}
 
 			duration := time.Since(start)
 			attrs := []slog.Attr{
@@ -149,7 +169,10 @@ func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rec := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
+			rec, ok := w.(*responseRecorder)
+			if !ok {
+				rec = &responseRecorder{ResponseWriter: w, status: http.StatusOK}
+			}
 			defer func() {
 				if rv := recover(); rv != nil {
 					if rv == http.ErrAbortHandler {

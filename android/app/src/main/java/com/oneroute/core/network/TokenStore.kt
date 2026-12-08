@@ -37,15 +37,28 @@ class InMemoryTokenStore(initial: TokenPair? = null) : TokenStore {
  * keeping volatile in-memory tokens otherwise.
  */
 class SharedPreferencesTokenStore(context: Context) : TokenStore {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+
+    private val prefs by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     @Volatile
-    private var cached: TokenPair? = loadFromPrefs()
+    private var cached: TokenPair? = null
 
-    override fun getTokens(): TokenPair? = cached
+    @Volatile
+    private var loaded: Boolean = false
+
+    override fun getTokens(): TokenPair? {
+        if (!loaded) {
+            ensureLoaded()
+        }
+        return cached
+    }
 
     @Synchronized
     override fun saveTokens(tokens: TokenPair, persist: Boolean) {
+        ensureLoaded()
         cached = tokens
         if (persist) {
             prefs.edit()
@@ -59,8 +72,17 @@ class SharedPreferencesTokenStore(context: Context) : TokenStore {
 
     @Synchronized
     override fun clear() {
+        ensureLoaded()
         cached = null
         prefs.edit().clear().apply()
+    }
+
+    @Synchronized
+    private fun ensureLoaded() {
+        if (!loaded) {
+            cached = loadFromPrefs()
+            loaded = true
+        }
     }
 
     private fun loadFromPrefs(): TokenPair? {

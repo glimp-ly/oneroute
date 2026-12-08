@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -113,15 +114,17 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
         }
     }
 
-    val filteredTrips = state.availableTrips
-        .filter { it.seatsLeft >= passengers }
-        .let { list ->
-            when (selectedSort) {
-                0 -> list.sortedBy { it.price }
-                1 -> list.sortedBy { it.departure }
-                else -> list.filter { it.driver.rating >= 4.8 }.sortedByDescending { it.driver.rating }
+    val filteredTrips = remember(state.availableTrips, passengers, selectedSort) {
+        state.availableTrips
+            .filter { it.seatsLeft >= passengers }
+            .let { list ->
+                when (selectedSort) {
+                    0 -> list.sortedBy { it.price }
+                    1 -> list.sortedBy { it.departure }
+                    else -> list.filter { it.driver.rating >= 4.8 }.sortedByDescending { it.driver.rating }
+                }
             }
-        }
+    }
 
     Scaffold(
         topBar = {
@@ -161,14 +164,18 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         if (showMapView) {
-            val selectedTrip = filteredTrips.firstOrNull { it.id == selectedMapTripId } ?: filteredTrips.firstOrNull()
-            val pins = filteredTrips.map { t ->
-                MapPin(
-                    id = t.id,
-                    label = "${t.origin} - S/ ${t.price}",
-                    point = LimaCoordinates.resolve(t.origin),
-                    isSelected = selectedTrip?.id == t.id
-                )
+            val selectedTrip = remember(filteredTrips, selectedMapTripId) {
+                filteredTrips.firstOrNull { it.id == selectedMapTripId } ?: filteredTrips.firstOrNull()
+            }
+            val pins = remember(filteredTrips, selectedTrip?.id) {
+                filteredTrips.map { t ->
+                    MapPin(
+                        id = t.id,
+                        label = "${t.origin} - S/ ${t.price}",
+                        point = LimaCoordinates.resolve(t.origin),
+                        isSelected = selectedTrip?.id == t.id
+                    )
+                }
             }
             Box(Modifier.fillMaxSize().padding(padding)) {
                 OneRouteMapView(
@@ -265,9 +272,9 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(sortOptions.indices.toList()) { idx ->
+                    itemsIndexed(sortOptions, key = { _, option -> option }) { idx, option ->
                         SelectChip(
-                            text = sortOptions[idx],
+                            text = option,
                             selected = selectedSort == idx,
                             onClick = { selectedSort = idx }
                         )

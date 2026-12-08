@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,10 +75,12 @@ import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.data.remote.auth.parsedVehicles
+import kotlinx.coroutines.launch
 
 @Composable
 fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val authController = LocalAuthController.current
     val identityStatus = authController?.identityStatus
     val driverStatus = authController?.driverStatus
@@ -90,8 +93,15 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
         }
     }
 
-    val remoteVehicles = driverStatus?.parsedVehicles().orEmpty()
-    val primaryVehicle = remoteVehicles.firstOrNull()
+    val remoteVehicles = remember(driverStatus) {
+        driverStatus?.parsedVehicles().orEmpty()
+    }
+    val primaryVehicle = remember(remoteVehicles) {
+        remoteVehicles.firstOrNull()
+    }
+    val expedienteDocs = remember(identityStatus, driverStatus) {
+        identityStatus?.documentos.orEmpty() + driverStatus?.documentos.orEmpty()
+    }
     val driverEstado = when {
         state.driverApproved || driverStatus?.estado == "aprobado" -> "aprobado"
         else -> driverStatus?.estado.orEmpty()
@@ -140,31 +150,46 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
     val dniFrontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             dniFrontUri = uri
-            dniFrontName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (dniFrontUri == uri) dniFrontName = name
+            }
         }
     }
     val dniBackPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             dniBackUri = uri
-            dniBackName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (dniBackUri == uri) dniBackName = name
+            }
         }
     }
     val licensePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             licenseUri = uri
-            licenseName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (licenseUri == uri) licenseName = name
+            }
         }
     }
     val soatPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             soatUri = uri
-            soatName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (soatUri == uri) soatName = name
+            }
         }
     }
     val propertyCardPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             propertyCardUri = uri
-            propertyCardName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (propertyCardUri == uri) propertyCardName = name
+            }
         }
     }
 
@@ -291,7 +316,6 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                     }
                 }
 
-                val expedienteDocs = (identityStatus?.documentos.orEmpty() + driverStatus?.documentos.orEmpty())
                 if (expedienteDocs.isNotEmpty()) {
                     item {
                         SectionHeader("Documentos de tu Postulación")

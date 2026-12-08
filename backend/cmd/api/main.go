@@ -112,6 +112,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 		restLimiter := httpx.NewRateLimiter(180, time.Minute, nil)
 		api.Group(func(rest chi.Router) {
 			rest.Use(restLimiter.Middleware)
+			rest.Use(httpx.LimitRequestBody(0))
 			rest.Use(httpx.Gzip)
 			rest.Use(httpx.Timeout(defaultRESTTimeout))
 

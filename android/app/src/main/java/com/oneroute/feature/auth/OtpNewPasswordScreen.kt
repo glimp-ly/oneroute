@@ -83,20 +83,12 @@ fun OtpNewPasswordScreen(contact: String, nav: AppNavigator) {
     val context = LocalContext.current
     val authController = LocalAuthController.current
     var otp by rememberSaveable { mutableStateOf("") }
-    var secondsLeft by rememberSaveable { mutableIntStateOf(30) }
     var newPassword by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var showPass by rememberSaveable { mutableStateOf(false) }
     var closeOtherSessions by rememberSaveable { mutableStateOf(true) }
     var localError by rememberSaveable { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(secondsLeft) {
-        if (secondsLeft > 0) {
-            delay(1000L)
-            secondsLeft--
-        }
-    }
 
     val hasLength = newPassword.length >= 8
     val hasNumAndUpper = newPassword.any { it.isDigit() } && newPassword.any { it.isUpperCase() }
@@ -166,31 +158,21 @@ fun OtpNewPasswordScreen(contact: String, nav: AppNavigator) {
                             }
                         }
 
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
-                                Text("Reenviar en 00:${"%02d".format(secondsLeft)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                            Text(
-                                "Reenviar código",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (secondsLeft == 0) PrimaryBlue else TextMuted,
-                                modifier = Modifier.clickable(enabled = secondsLeft == 0) {
-                                    secondsLeft = 30
-                                    if (authController != null) {
-                                        authController.sendRecoveryOtp(
-                                            email = contact,
-                                            onSuccess = {
-                                                Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
-                                            },
-                                            onError = { msg -> localError = msg }
-                                        )
-                                    } else {
-                                        Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
-                                    }
+                        OtpResendCountdownRow(
+                            onResend = {
+                                if (authController != null) {
+                                    authController.sendRecoveryOtp(
+                                        email = contact,
+                                        onSuccess = {
+                                            Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
+                                        },
+                                        onError = { msg -> localError = msg }
+                                    )
+                                } else {
+                                    Toast.makeText(context, "Código reenviado a $contact", Toast.LENGTH_SHORT).show()
                                 }
-                            )
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -294,6 +276,36 @@ fun OtpNewPasswordScreen(contact: String, nav: AppNavigator) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OtpResendCountdownRow(onResend: () -> Unit) {
+    var resendGeneration by rememberSaveable { mutableIntStateOf(0) }
+    var secondsLeft by rememberSaveable { mutableIntStateOf(30) }
+
+    LaunchedEffect(resendGeneration) {
+        while (secondsLeft > 0) {
+            delay(1000L)
+            secondsLeft--
+        }
+    }
+
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+            Text("Reenviar en 00:${"%02d".format(secondsLeft)}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+        Text(
+            "Reenviar código",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (secondsLeft == 0) PrimaryBlue else TextMuted,
+            modifier = Modifier.clickable(enabled = secondsLeft == 0) {
+                secondsLeft = 30
+                resendGeneration++
+                onResend()
+            }
+        )
     }
 }
 

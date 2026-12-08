@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,10 +83,14 @@ import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.remote.auth.DocStatusDto
 import com.oneroute.data.remote.auth.LocalAuthController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val authController = LocalAuthController.current
     val identityStatus = authController?.identityStatus
     val driverStatus = authController?.driverStatus
@@ -109,7 +114,12 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
     ) { uri ->
         if (uri != null) {
             selectedUri = uri
-            selectedFileName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (selectedUri == uri) {
+                    selectedFileName = name
+                }
+            }
         }
     }
     val backDocumentPicker = rememberLauncherForActivityResult(
@@ -117,7 +127,12 @@ fun DocumentVerificationScreen(state: AppState, nav: AppNavigator) {
     ) { uri ->
         if (uri != null) {
             backUri = uri
-            backFileName = resolveDisplayName(context, uri)
+            scope.launch {
+                val name = resolveDisplayNameIO(context, uri)
+                if (backUri == uri) {
+                    backFileName = name
+                }
+            }
         }
     }
 
@@ -450,6 +465,11 @@ internal fun formatDocumentStatusLabel(estado: String, emptyFallback: String): S
     "no_solicitado" -> "No solicitado"
     else -> emptyFallback
 }
+
+internal suspend fun resolveDisplayNameIO(context: Context, uri: Uri): String =
+    withContext(Dispatchers.IO) {
+        resolveDisplayName(context.applicationContext, uri)
+    }
 
 internal fun resolveDisplayName(context: Context, uri: Uri): String {
     val queried = runCatching {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -525,6 +526,43 @@ func TestHealthz_CacheAndRateLimit_AndRESTGzip(t *testing.T) {
 		}
 		if got := wsRec.Header().Get("Content-Encoding"); got != "" {
 			t.Fatalf("ws Content-Encoding = %q, want empty", got)
+		}
+	})
+}
+
+func TestREST_LimitRequestBodyAndLivezLogging(t *testing.T) {
+	t.Run("REST /api/v1 enforces LimitRequestBody 1 MiB", func(t *testing.T) {
+		router := NewRouter(AppDependencies{
+			Logger:         newTestLogger(),
+			AuthMiddleware: auth.NewMiddleware(nil, nil),
+		})
+
+		oversized := `{"correo":"user@example.com","password":"` + strings.Repeat("p", (1<<20)+64) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(oversized))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		}
+	})
+
+	t.Run("/livez does not emit INFO logs", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		router := NewRouter(AppDependencies{
+			Logger: logger,
+		})
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/livez", nil))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("expected /livez 200 to emit no logs, got %s", buf.String())
 		}
 	})
 }

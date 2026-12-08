@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,14 +126,16 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
         }
     }
 
-    val activeRequest = activeRequestId?.let { id ->
-        state.rideRequests.firstOrNull { it.id == id } ?: run {
-            val tripRequests = state.rideRequests.filter { it.tripId == tripId && !it.isIncomingForDriver }
-            tripRequests.firstOrNull { it.status == RideRequestStatus.ACEPTADA_HOLD }
-                ?: tripRequests.firstOrNull { it.status == RideRequestStatus.PENDIENTE }
-                ?: tripRequests.firstOrNull {
-                    it.status == RideRequestStatus.RECHAZADA || it.status == RideRequestStatus.EXPIRADA
-                }
+    val activeRequest = remember(activeRequestId, state.rideRequests, tripId) {
+        activeRequestId?.let { id ->
+            state.rideRequests.firstOrNull { it.id == id } ?: run {
+                val tripRequests = state.rideRequests.filter { it.tripId == tripId && !it.isIncomingForDriver }
+                tripRequests.firstOrNull { it.status == RideRequestStatus.ACEPTADA_HOLD }
+                    ?: tripRequests.firstOrNull { it.status == RideRequestStatus.PENDIENTE }
+                    ?: tripRequests.firstOrNull {
+                        it.status == RideRequestStatus.RECHAZADA || it.status == RideRequestStatus.EXPIRADA
+                    }
+            }
         }
     }
     val attemptsUsed = trip?.let { state.attemptsUsedForTrip(it.id) } ?: 0
@@ -209,20 +212,16 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
     if (activeRequest != null) {
         when (activeRequest.status) {
             RideRequestStatus.PENDIENTE -> {
-                var secondsLeft by remember(activeRequest.id) { mutableIntStateOf(activeRequest.remainingSeconds.coerceIn(1, 60)) }
-                LaunchedEffect(activeRequest.id) {
-                    while (secondsLeft > 0) {
-                        delay(1000L)
-                        secondsLeft--
-                    }
-                    state.expireRideRequest(activeRequest.id)
-                }
                 AlertDialog(
                     onDismissRequest = {},
                     title = {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Esperando al conductor", style = MaterialTheme.typography.titleLarge)
-                            StatusPill("${secondsLeft}s", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Timer)
+                            PendingRequestCountdownPill(
+                                requestId = activeRequest.id,
+                                initialSeconds = activeRequest.remainingSeconds,
+                                onExpired = { state.expireRideRequest(activeRequest.id) }
+                            )
                         }
                     },
                     text = {
@@ -486,4 +485,24 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
             }
         }
     }
+}
+
+@Composable
+private fun PendingRequestCountdownPill(
+    requestId: String,
+    initialSeconds: Int,
+    onExpired: () -> Unit
+) {
+    val currentOnExpired by rememberUpdatedState(onExpired)
+    var secondsLeft by remember(requestId) { mutableIntStateOf(initialSeconds.coerceIn(1, 60)) }
+
+    LaunchedEffect(requestId) {
+        while (secondsLeft > 0) {
+            delay(1000L)
+            secondsLeft--
+        }
+        currentOnExpired()
+    }
+
+    StatusPill("${secondsLeft}s", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Timer)
 }

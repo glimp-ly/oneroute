@@ -79,7 +79,10 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
     val draft = state.tripDraft
     val vehicle = state.vehicle
     val authController = LocalAuthController.current
-    val primaryRemoteVehicle = authController?.driverStatus?.parsedVehicles()?.firstOrNull()
+    val driverStatus = authController?.driverStatus
+    val primaryRemoteVehicle = remember(driverStatus) {
+        driverStatus?.parsedVehicles()?.firstOrNull()
+    }
     val routes = LocalRoutesController.current
     // Con backend, el saldo de comisiones lo valida el servidor (COMMISSION_BALANCE_LOW).
     val canPublish = if (routes != null) !state.routesBusy else state.canPublishTrip()

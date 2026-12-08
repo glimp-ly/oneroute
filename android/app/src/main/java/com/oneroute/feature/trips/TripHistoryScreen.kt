@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -95,32 +96,38 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
         }
     }
 
-    val filters = if (isDriver) {
-        listOf("Como Conductor", "Cancelados")
-    } else {
-        listOf("Todos", "Completados", "Cancelados")
+    val filters = remember(isDriver) {
+        if (isDriver) {
+            listOf("Como Conductor", "Cancelados")
+        } else {
+            listOf("Todos", "Completados", "Cancelados")
+        }
     }
     var selectedFilter by rememberSaveable(isDriver) { mutableIntStateOf(0) }
     var refundDialogText by remember { mutableStateOf<String?>(null) }
 
-    val filtered = state.historyTrips.filter { trip ->
-        if (isDriver) {
-            when (selectedFilter) {
-                0 -> trip.status == HistoryStatus.AS_DRIVER
-                else -> trip.status == HistoryStatus.CANCELLED
-            }
-        } else {
-            trip.status != HistoryStatus.AS_DRIVER && when (selectedFilter) {
-                1 -> trip.status == HistoryStatus.COMPLETED
-                2 -> trip.status == HistoryStatus.CANCELLED
-                else -> true
+    val filtered = remember(state.historyTrips, isDriver, selectedFilter) {
+        state.historyTrips.filter { trip ->
+            if (isDriver) {
+                when (selectedFilter) {
+                    0 -> trip.status == HistoryStatus.AS_DRIVER
+                    else -> trip.status == HistoryStatus.CANCELLED
+                }
+            } else {
+                trip.status != HistoryStatus.AS_DRIVER && when (selectedFilter) {
+                    1 -> trip.status == HistoryStatus.COMPLETED
+                    2 -> trip.status == HistoryStatus.CANCELLED
+                    else -> true
+                }
             }
         }
     }
-    val grouped = filtered.groupBy { it.month }
+    val grouped = remember(filtered) { filtered.groupBy { it.month } }
 
-    val completedTrips = state.historyTrips.filter {
-        if (isDriver) it.status == HistoryStatus.AS_DRIVER else it.status == HistoryStatus.COMPLETED
+    val completedTrips = remember(state.historyTrips, isDriver) {
+        state.historyTrips.filter {
+            if (isDriver) it.status == HistoryStatus.AS_DRIVER else it.status == HistoryStatus.COMPLETED
+        }
     }
     val totalTripsCount = completedTrips.size
     val totalAmountPen = completedTrips.sumOf { it.amount }
@@ -153,8 +160,8 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
         ScreenList(padding) {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(filters.indices.toList()) { idx ->
-                        SelectChip(filters[idx], selectedFilter == idx, { selectedFilter = idx })
+                    itemsIndexed(filters, key = { _, label -> label }) { idx, label ->
+                        SelectChip(label, selectedFilter == idx, { selectedFilter = idx })
                     }
                 }
             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -94,22 +96,26 @@ fun MessagesInboxScreen(state: AppState, nav: AppNavigator) {
     var query by rememberSaveable { mutableStateOf("") }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
 
-    val matching = state.conversations.filter { conv ->
-        val matchesQuery = query.isBlank() || conv.name.contains(query, true) || conv.preview.contains(query, true)
-        val matchesTab = when (filterIndex) {
-            1 -> conv.routeLabel.contains("Hoy", true)
-            2 -> conv.active
-            else -> true
+    val matching = remember(state.conversations, query, filterIndex) {
+        state.conversations.filter { conv ->
+            val matchesQuery = query.isBlank() || conv.name.contains(query, true) || conv.preview.contains(query, true)
+            val matchesTab = when (filterIndex) {
+                1 -> conv.routeLabel.contains("Hoy", true)
+                2 -> conv.active
+                else -> true
+            }
+            matchesQuery && matchesTab
         }
-        matchesQuery && matchesTab
     }
-    val active = matching.filter { it.active }
-    val finished = matching.filter { it.finished }
-    val tabs = listOf(
-        "Todos (${state.conversations.size})",
-        "Viajes de Hoy (${state.conversations.count { it.routeLabel.contains("Hoy", true) }})",
-        "Próximos (${state.conversations.count { it.active }})"
-    )
+    val active = remember(matching) { matching.filter { it.active } }
+    val finished = remember(matching) { matching.filter { it.finished } }
+    val tabs = remember(state.conversations) {
+        listOf(
+            "Todos (${state.conversations.size})",
+            "Viajes de Hoy (${state.conversations.count { it.routeLabel.contains("Hoy", true) }})",
+            "Próximos (${state.conversations.count { it.active }})"
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -161,8 +167,8 @@ fun MessagesInboxScreen(state: AppState, nav: AppNavigator) {
 
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(tabs.indices.toList()) { idx ->
-                        SelectChip(tabs[idx], filterIndex == idx, { filterIndex = idx })
+                    itemsIndexed(tabs, key = { idx, _ -> idx }) { idx, label ->
+                        SelectChip(label, filterIndex == idx, { filterIndex = idx })
                     }
                 }
             }

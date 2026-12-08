@@ -110,8 +110,12 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
     val identityStatus = authController?.identityStatus
     val driverStatus = authController?.driverStatus
     val uploadBusy = authController?.uploadBusy == true
-    val remoteVehicles = driverStatus?.parsedVehicles().orEmpty()
-    val primaryRemoteVehicle = remoteVehicles.firstOrNull()
+    val remoteVehicles = remember(driverStatus) {
+        driverStatus?.parsedVehicles().orEmpty()
+    }
+    val primaryRemoteVehicle = remember(remoteVehicles) {
+        remoteVehicles.firstOrNull()
+    }
 
     LaunchedEffect(state.isAuthenticated, authController) {
         if (state.isAuthenticated && authController != null) {
@@ -309,7 +313,7 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                 SectionHeader("Verificación de Cuenta")
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item {
+                    item(key = "identity_dni") {
                         TrustBadgeCard(
                             icon = Icons.Rounded.VerifiedUser,
                             title = "Identidad DNI",
@@ -319,7 +323,7 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                             onClick = { nav.navigate(Route.DocumentVerification) }
                         )
                     }
-                    item {
+                    item(key = "driver_profile") {
                         TrustBadgeCard(
                             icon = Icons.Rounded.DirectionsCar,
                             title = "Perfil Conductor",

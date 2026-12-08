@@ -32,11 +32,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,17 +89,7 @@ fun IncomingRequestsDialog(
     // Parte del tiempo real que informa el servidor (segundos_restantes); los datos
     // de prueba traen 60 por defecto, asi que sin backend el comportamiento no cambia.
     val serverSeconds = requests.minOfOrNull { it.remainingSeconds } ?: 60
-    var remainingSeconds by remember(requests.size) { mutableIntStateOf(serverSeconds) }
-
-    LaunchedEffect(requests.size) {
-        if (requests.isNotEmpty()) {
-            remainingSeconds = serverSeconds
-            while (remainingSeconds > 0) {
-                delay(1000L)
-                remainingSeconds--
-            }
-        }
-    }
+    var isExpired by remember(requests.size) { mutableStateOf(requests.isNotEmpty() && serverSeconds <= 0) }
 
     if (rejectTargetId != null) {
         AlertDialog(
@@ -136,7 +128,11 @@ fun IncomingRequestsDialog(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Solicitudes Entrantes", style = MaterialTheme.typography.titleLarge)
                 if (requests.isNotEmpty()) {
-                    StatusPill("${remainingSeconds}s", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Timer)
+                    IncomingRequestsCountdownPill(
+                        requestCount = requests.size,
+                        initialSeconds = serverSeconds,
+                        onExpired = { isExpired = true }
+                    )
                 }
             }
         },
@@ -145,7 +141,7 @@ fun IncomingRequestsDialog(
                 if (requests.isEmpty()) {
                     Text("No tienes solicitudes pendientes por responder en este momento.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                 } else {
-                    if (remainingSeconds == 0) {
+                    if (isExpired) {
                         StatusPill("Tiempo límite alcanzado: se marcarán como expiradas", container = DangerContainer, content = DangerRed)
                     }
                     requests.forEach { req ->
@@ -171,7 +167,7 @@ fun IncomingRequestsDialog(
                                     )
                                     PrimaryPillButton(
                                         text = "Aceptar",
-                                        enabled = remainingSeconds > 0,
+                                        enabled = !isExpired,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
                                             if (state.isAuthenticated && routes != null) {
@@ -204,27 +200,27 @@ fun PassengerHoldConfirmationDialog(
 ) {
     val context = LocalContext.current
     val bookingsController = LocalBookingsController.current
-    var secondsLeft by remember(request.id) { mutableIntStateOf(request.remainingSeconds.coerceIn(1, 60)) }
-
-    LaunchedEffect(request.id) {
-        while (secondsLeft > 0) {
-            delay(1000L)
-            secondsLeft--
-        }
-        state.expireRideRequest(request.id)
-    }
+    val secondsState = remember(request.id) { mutableIntStateOf(request.remainingSeconds.coerceIn(1, 60)) }
+    var isExpired by remember(request.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Confirma tu reserva", style = MaterialTheme.typography.titleLarge)
-                StatusPill("${secondsLeft}s", container = if (secondsLeft <= 15) DangerContainer else PrimaryContainer, content = if (secondsLeft <= 15) DangerRed else PrimaryBlueDark, icon = Icons.Rounded.Timer)
+                HoldCountdownPill(
+                    requestId = request.id,
+                    secondsState = secondsState,
+                    onExpired = {
+                        isExpired = true
+                        state.expireRideRequest(request.id)
+                    }
+                )
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                LinearProgressIndicator(progress = { secondsLeft / 60f }, modifier = Modifier.fillMaxWidth(), color = PrimaryBlue)
+                HoldCountdownProgressBar(secondsProvider = { secondsState.intValue })
                 Text(
                     if (request.autoAccepted) "Aceptación automática activada. Confirma antes de que expire la retención."
                     else "${request.driverName} aceptó tu solicitud y reservó temporalmente tu asiento.",
@@ -239,7 +235,7 @@ fun PassengerHoldConfirmationDialog(
                         Text("${request.seatsRequested} asiento(s) • Total: S/ ${request.estimatedPrice}.00 PEN (${request.paymentMethod})", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
                     }
                 }
-                if (secondsLeft == 0) {
+                if (isExpired) {
                     StatusPill("La retención de 60 s expiró (Intento consumido)", container = DangerContainer, content = DangerRed)
                 }
             }
@@ -248,7 +244,7 @@ fun PassengerHoldConfirmationDialog(
             PrimaryPillButton(
                 text = if (state.bookingsBusy) "Confirmando..." else "Confirmar reserva ahora",
                 icon = Icons.Rounded.CheckCircle,
-                enabled = secondsLeft > 0 && !state.bookingsBusy,
+                enabled = !isExpired && !state.bookingsBusy,
                 onClick = {
                     if (bookingsController != null && state.isAuthenticated) {
                         bookingsController.confirmHold(
@@ -480,7 +476,8 @@ fun NoShowWaitDialog(
 ) {
     val context = LocalContext.current
     val trackingController = LocalTrackingController.current
-    var totalSeconds by remember(trip.id) { mutableIntStateOf(5 * 60 + trip.waitExtendedMinutes * 60) }
+    val totalSecondsState = remember(trip.id) { mutableIntStateOf(5 * 60 + trip.waitExtendedMinutes * 60) }
+    var waitExpired by remember(trip.id) { mutableStateOf(false) }
     var observations by remember { mutableStateOf("") }
 
     val reservationId = trip.reservationId.ifBlank { trip.id }
@@ -493,23 +490,17 @@ fun NoShowWaitDialog(
         }
     }
 
-    LaunchedEffect(trip.id, trip.waitExtendedMinutes) {
-        while (totalSeconds > 0) {
-            delay(1000L)
-            totalSeconds--
-        }
-    }
-
-    val mins = totalSeconds / 60
-    val secs = totalSeconds % 60
-    val formatted = "%02d:%02d".format(mins, secs)
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Espera de Abordaje", style = MaterialTheme.typography.titleLarge)
-                StatusPill(formatted, container = if (totalSeconds == 0) DangerContainer else PrimaryContainer, content = if (totalSeconds == 0) DangerRed else PrimaryBlueDark, icon = Icons.Rounded.Schedule)
+                NoShowWaitCountdownPill(
+                    tripId = trip.id,
+                    waitExtendedMinutes = trip.waitExtendedMinutes,
+                    totalSecondsState = totalSecondsState,
+                    onExpiredChange = { waitExpired = it }
+                )
             }
         },
         text = {
@@ -525,15 +516,19 @@ fun NoShowWaitDialog(
                             } else {
                                 state.extendNoShowWait(trip.id, 3)
                             }
-                            totalSeconds += 180
+                            totalSecondsState.intValue += 180
+                            waitExpired = false
                         }
                     )
-                    TextButton(onClick = { totalSeconds = 0 }) {
+                    TextButton(onClick = {
+                        totalSecondsState.intValue = 0
+                        waitExpired = true
+                    }) {
                         Text("Simular vencimiento")
                     }
                 }
                 AppTextField(value = observations, onValueChange = { observations = it }, label = "Observaciones (opcional)")
-                if (totalSeconds == 0) {
+                if (waitExpired) {
                     StatusPill("Espera vencida: ya puedes declarar No-Show sin cobro digital", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Warning)
                 }
             }
@@ -541,7 +536,7 @@ fun NoShowWaitDialog(
         confirmButton = {
             DangerPillButton(
                 text = "Declarar No-Show",
-                enabled = totalSeconds == 0,
+                enabled = waitExpired,
                 onClick = {
                     if (state.isAuthenticated && trackingController != null) {
                         trackingController.declareNoShow(
@@ -635,5 +630,95 @@ fun TrackingLinkDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } }
+    )
+}
+
+@Composable
+private fun IncomingRequestsCountdownPill(
+    requestCount: Int,
+    initialSeconds: Int,
+    onExpired: () -> Unit
+) {
+    val currentOnExpired by rememberUpdatedState(onExpired)
+    var remainingSeconds by remember(requestCount) { mutableIntStateOf(initialSeconds.coerceAtLeast(0)) }
+
+    LaunchedEffect(requestCount) {
+        remainingSeconds = initialSeconds.coerceAtLeast(0)
+        while (remainingSeconds > 0) {
+            delay(1000L)
+            remainingSeconds--
+        }
+        currentOnExpired()
+    }
+
+    StatusPill("${remainingSeconds}s", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Timer)
+}
+
+@Composable
+private fun HoldCountdownPill(
+    requestId: String,
+    secondsState: MutableIntState,
+    onExpired: () -> Unit
+) {
+    val currentOnExpired by rememberUpdatedState(onExpired)
+
+    LaunchedEffect(requestId) {
+        while (secondsState.intValue > 0) {
+            delay(1000L)
+            secondsState.intValue--
+        }
+        currentOnExpired()
+    }
+
+    val secondsLeft = secondsState.intValue
+    StatusPill(
+        "${secondsLeft}s",
+        container = if (secondsLeft <= 15) DangerContainer else PrimaryContainer,
+        content = if (secondsLeft <= 15) DangerRed else PrimaryBlueDark,
+        icon = Icons.Rounded.Timer
+    )
+}
+
+@Composable
+private fun HoldCountdownProgressBar(secondsProvider: () -> Int) {
+    LinearProgressIndicator(
+        progress = { secondsProvider() / 60f },
+        modifier = Modifier.fillMaxWidth(),
+        color = PrimaryBlue
+    )
+}
+
+@Composable
+private fun NoShowWaitCountdownPill(
+    tripId: String,
+    waitExtendedMinutes: Int,
+    totalSecondsState: MutableIntState,
+    onExpiredChange: (Boolean) -> Unit
+) {
+    val currentOnExpiredChange by rememberUpdatedState(onExpiredChange)
+    val totalSeconds = totalSecondsState.intValue
+
+    LaunchedEffect(tripId, waitExtendedMinutes, totalSeconds == 0) {
+        if (totalSeconds > 0) {
+            currentOnExpiredChange(false)
+            while (totalSecondsState.intValue > 0) {
+                delay(1000L)
+                totalSecondsState.intValue--
+            }
+            currentOnExpiredChange(true)
+        } else {
+            currentOnExpiredChange(true)
+        }
+    }
+
+    val mins = totalSeconds / 60
+    val secs = totalSeconds % 60
+    val formatted = "%02d:%02d".format(mins, secs)
+
+    StatusPill(
+        formatted,
+        container = if (totalSeconds == 0) DangerContainer else PrimaryContainer,
+        content = if (totalSeconds == 0) DangerRed else PrimaryBlueDark,
+        icon = Icons.Rounded.Schedule
     )
 }
