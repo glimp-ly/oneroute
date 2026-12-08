@@ -1,691 +1,852 @@
-# Graph Report - oneroute  (2026-12-06)
+# Graph Report - oneroute  (2026-12-08)
 
 ## Corpus Check
-- 290 files · ~286,038 words
+- 318 files · ~356,791 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 25 file(s) not represented in the graph (top: .xml 12, (none) 5, .properties 3)
+- Unclassified: 30 file(s) not represented in the graph (top: .xml 12, (none) 6, .properties 3)
 
 ## Summary
-- 4526 nodes · 17389 edges · 157 communities (115 shown, 42 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 1055 edges (avg confidence: 0.82)
+- 5412 nodes · 20154 edges · 206 communities (142 shown, 64 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 1299 edges (avg confidence: 0.81)
 - Token cost: semantic token counts unavailable
 
 ## Graph Freshness
-- Built from commit: `19efb7f`
+- Built from commit: `7b7615fe`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- Arranque del backend
 - Pantallas de la aplicación
-- Componentes y navegación Compose
-- Transacciones y repositorios SQL
 - Errores y reglas transaccionales
+- Componentes y navegación Compose
+- Repositorios y consultas Go
 - Contratos entre módulos
 - Servicios de mensajería
 - Persistencia de viajes
-- Pruebas de servicios Go
+- Transacciones y repositorios SQL
 - Datos de seguimiento Android
-- Sesiones y acceso Google
-- Servicios de dominio Go
-- Cliente Android de identidad
-- Estado de la aplicación
-- Geometría de rutas
-- Seguimiento por WebSocket
-- Configuración del servidor
-- Contratos HTTP Android
-- Cliente Android de rutas
-- Servicios y pruebas Postgres
-- Reservas y estado Android
+- Pruebas de servicios Go
 - Contratos de mensajería Android
-- Validación de identidad
+- Liquidación y reintentos de pagos
+- Estado de la aplicación
 - Respuestas y errores HTTP
-- Pruebas de repositorios Android
-- Autorización de rutas Go
-- Pantallas de acceso
-- Datos de chats y avisos
-- Diseño funcional histórico
-- Estado de pagos Android
+- Utilidades HTTP y pruebas
+- Cliente Android de identidad
+- Validación de identidad
+- API y middleware de autenticación
 - Navegación y menú Android
-- Esquema principal Postgres
-- Rutas y navegación
-- Documentación técnica central
+- Navegación y pantallas de viajes
+- Recargas y servicios de billetera
+- Administración y pruebas de identidad
 - Mapas y marcadores
-- Red y sesión Android
+- Cliente Android de rutas
+- Pagos, seguridad y documentos
+- Configuración de proveedores Go
+- Servicios y pruebas Postgres
+- Autorización de rutas Go
+- Reservas y estado Android
 - Cliente Android de pagos
-- Publicación de rutas Android
-- Controlador de reservas
-- Pruebas de sesión Android
-- Chat y navegación asistida
-- Modelos Android de reservas
-- Entorno de despliegue Rocky
-- Controlador de identidad Android
-- Servicios de billeteras Go
-- Reglas del repositorio
-- Servidor WebSocket
-- Pruebas de mensajería
-- Handlers de viaje activo
-- Componentes de autenticación
-- Pool y errores Postgres
-- Subida segura de archivos
-- Scheduler y pruebas
-- Controlador de mensajería
-- Tablas de usuarios
-- Tablas de reservas
+- Esquema de rutas y viajes
+- Arquitectura modular del backend
+- Cliente Android de identidad
+- Pruebas de repositorios Android
+- Datos del panel de revisión
 - Geocodificación y mapas públicos
-- Pruebas de navegación
-- Dependencias y salud HTTP
-- Handlers de viajes
-- Contrato REST de Google
-- Contratos de reservas y pagos
-- Google Credential Manager
-- Indicadores de carga
-- Servicios locales auxiliares
-- Firma y sesión JWT
-- Autenticador de tokens Android
-- Búsqueda en Lakebase
-- Verificación del token Google
-- Tablas de viajes
-- Handlers de pagos
-- Infraestructura compartida Go
-- Despliegue en AWS
-- Tablas de billeteras
-- Enlaces privados firmados
-- Contrato REST de mensajería
-- Tablas de reportes
-- Almacenamiento simulado y URLs
-- Sincronización Go Android
-- Servicios de plataforma Neon
-- Capacidad por tramo
-- Cliente S3 de objetos
-- División del sistema
-- Contrato REST de seguimiento
-- Emisión y entrega OTP
-- Salas y concurrencia WebSocket
+- Publicación de rutas Android
+- Almacenamiento S3 y simulación
+- Rutas y navegación
+- Colas de identidad y conductores
+- Composición del enrutador API
+- Estado y reservas Android
+- Estado principal de Android
+- Pool y errores Postgres
+- Pruebas de sesión Android
+- Red y sesión Android
+- Entorno de despliegue Rocky
+- Servidor WebSocket
+- Modelos Android de reservas
 - Controlador Android de rutas
-- Logotipos e iconos
-- Pruebas de mapas Android
-- Pruebas de pagos Android
-- Pagos y reembolsos SQL
-- Pruebas integradas de reservas
-- Pasarela de pagos simulada
-- Conexión Go con Neon
-- Controlador Android de pagos
-- Pruebas de viajes Android
-- Envío OTP por SMTP
+- Optimización Ola P2
+- Interfaz web de revisión
+- Verificación del token Google
+- URLs firmadas y configuración
+- Pruebas de seguimiento Android
+- Inicio de sesión y registro
+- Usuarios, reservas y seguridad
+- Subida segura de archivos
+- Neon y migraciones Goose
+- Perfil y publicación de viajes
+- Pruebas de reconexión WebSocket
+- Documento integral de avance
+- Componentes de autenticación
+- Mensajería y pruebas en tiempo real
+- Errores y límites HTTP
+- Contratos de rutas Go
+- Firma y sesión JWT
+- Pruebas de mensajería
+- Contratos de reservas y pagos
+- Pruebas de navegación
+- Pruebas de integración de identidad
+- Contrato REST de seguimiento
+- Despliegue en AWS
+- Reglas y entorno del proyecto
+- Handlers de viaje activo
+- Optimización Ola P1
+- Optimización Ola P3
+- Controlador de identidad Android
+- Operaciones de seguimiento Android
+- Optimización Ola P0
+- Google Credential Manager
+- Controlador de mensajería
 - Subidas firmadas y pruebas
+- Configuración y pruebas Neon
+- Verificación y migraciones SQL
+- Integraciones externas y producción
+- Contrato REST de Google
+- Autenticador de tokens Android
+- Indicadores de carga
+- Cliente WebSocket de Android
+- Servicios locales auxiliares
+- Reglas de negocio OneRoute
+- Pasarela de pagos Go
+- Búsqueda en Lakebase
+- Reportes administrativos y documentos
+- Cálculo y geometrías de rutas
+- Middleware HTTP compartido
+- Guía de pantallas Android
+- Persistencia de soporte y chat
+- Pruebas de contabilidad de viajes
+- Servicio API en Compose
+- Consultas de viajes del conductor
+- Contrato REST de mensajería
+- Modelos de soporte Android
+- Reconexión WebSocket de Android
+- Controlador de reservas
+- Reportes, evidencias y descargos
+- Perfil y documentos del conductor
+- Scheduler y pruebas
+- Capacidad por tramo
+- Solicitud de conductor Android
+- Billeteras y movimientos SQL
+- Capacidad por segmento de viaje
+- Tareas periódicas del backend
+- Guía del monorepo OneRoute
+- Servicios de plataforma Neon
+- Reglas del repositorio
 - Handlers de identidad
-- Contrato REST de rutas
-- Guía de endpoints Go
+- Pagos y reembolsos SQL
+- Emisión y entrega OTP
+- Caché LRU de Android
+- Dobles de prueba pgx
+- Pruebas de pasarela de pagos
+- Controlador Android de pagos
+- TrackingController.kt
+- Envío OTP por SMTP
+- search_bookings/dto.go
 - Almacenamiento ramificado Neon
 - Acceso S3 desde Go
 - Cómputo Lakebase Postgres
 - Logs y SDK Neon
 - Pruebas integradas de seguimiento
-- Guía de pruebas OneRoute
+- DocumentStatus
+- investigacion
+- Optimización de ingestión GPS y geometrías operativas
+- Estabilidad de Compose y shimmer en fase de dibujo
 - Actividad principal Android
+- mockPublisher
 - URLs públicas de objetos
-- Secretos SOPS y age
-- Consultas espaciales PostGIS
+- dashboard
+- repository_p2_test.go
+- insertDelayedCredit
+- Captura de respuestas HTTP
+- Optimización de renderizado y empaquetado Android
 - Ramas de base Neon
 - Transferencia de datos Postgres
 - Ubicación del dispositivo
+- SharedHttpRuntime.kt
 - Consulta de viajes disponibles
-- Captura de respuestas HTTP
-- Guía de pantallas Android
+- Búsqueda de viajes con PostGIS y predicados indexables
 - Revisión de código
 - Prueba instrumental Android
 - Salud del almacenamiento
-- Proveedores de identidad y OTP
-- Reglas de pagos
-- Tema visual OneRoute
+- Temporizadores en composables hoja
 - Flujo de pruebas TDD
 - Verificación de entorno local
-- Búsqueda con Drizzle
+- sqlSpyRows
 - Tipografía Android
 - Componentes de búsqueda
-- Componentes para publicar
-- Sonda de salud Compose
+- Manager
+- categoria_notificacion
 - Pruebas de errores HTTP
-- Pruebas de correo SMTP
+- Ejecución de migraciones
 - Migraciones y datos base
-- Proyectos reclamables Neon
+- Límites y compresión de HTTP y WebSocket
+- syncBuffer
 - Funciones y eventos Neon
 - SOS y contactos
-- Tablas de soporte
-- Rotación de logs Docker
-- Ejecución de migraciones
+- NewRoutingProvider
+- 20261202000001_add_google_identity.sql
 - Registro y conductores
-- Wrapper de Gradle
+- Debounce, selección incremental y limpieza de sesión del dashboard
+- AuthSnapshot consolidado de 15 segundos
 - Flujo OSRM PostGIS
-- Indicador de rol
+- OneRoute Android logo
 - Respuesta de subida firmada
-- Relaciones de MyTripsScreen
+- .QueryRow
+- stubQueryRower
+- AppConfig
+- sqlSpyRow
+- stubRow
+- quoteRowStub
+- Logotipo de OneRoute baja resolución
+- Icono OneRoute redondeado hdpi
+- Icono OneRoute circular hdpi
+- Icono OneRoute redondeado mdpi
+- Icono OneRoute circular mdpi
+- Icono OneRoute redondeado xhdpi
+- Icono OneRoute circular xhdpi
+- Icono OneRoute redondeado xxhdpi
+- Icono OneRoute circular xxhdpi
+- Icono OneRoute redondeado xxxhdpi
+- Icono OneRoute circular xxxhdpi
 - Relaciones de go
 
 ## God Nodes (most connected - your core abstractions)
-1. `AppState` - 181 edges
-2. `MapPgError()` - 156 edges
+1. `AppState` - 191 edges
+2. `MapPgError()` - 170 edges
 3. `ApiResult` - 130 edges
-4. `DBTX` - 101 edges
-5. `ApiResponse` - 92 edges
-6. `WriteError()` - 90 edges
-7. `StatusPill()` - 88 edges
+4. `DBTX` - 126 edges
+5. `WriteError()` - 107 edges
+6. `ApiResponse` - 92 edges
+7. `StatusPill()` - 90 edges
 8. `safeApiCall()` - 87 edges
 9. `AppNavigator` - 84 edges
-10. `AppCard()` - 77 edges
+10. `WriteJSON()` - 80 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `pgxpool with pooled DATABASE_URL` --references--> `NewPool()`  [INFERRED]
-  .agents/skills/neon-postgres-go/SKILL.md → backend/internal/shared/db/db.go
 - `AWS SDK Go S3 client configuration` --references--> `NewS3Storage()`  [INFERRED]
   .agents/skills/neon-storage-s3-go/SKILL.md → backend/internal/shared/storage/s3.go
-- `Enlace privado de seguimiento` --semantically_similar_to--> `active_trip_gps`  [INFERRED] [semantically similar]
-  graphify-out/converted/RutaCompartida_Documentacion_Avance_f37955a2.md → contexto_OR/03_MODULOS_Y_DIVISION_EQUIPO.md
-- `Route.kt y AppNavHost` --references--> `AppNavHost()`  [EXTRACTED]
-  .agents/skills/android-screen/SKILL.md → android/app/src/main/java/com/oneroute/core/navigation/AppNavHost.kt
-- `AppState y reglas de negocio` --references--> `AppState`  [EXTRACTED]
-  .agents/skills/android-screen/SKILL.md → android/app/src/main/java/com/oneroute/core/navigation/AppState.kt
+- `pgxpool with pooled DATABASE_URL` --references--> `NewPool()`  [INFERRED]
+  .agents/skills/neon-postgres-go/SKILL.md → backend/internal/shared/db/db.go
+- `Handler y envelope HTTP` --references--> `WriteError()`  [EXTRACTED]
+  .agents/skills/backend-module-endpoint/SKILL.md → backend/internal/shared/httpx/errors.go
+- `Servicio transaccional y publicación WebSocket` --references--> `WithTx()`  [EXTRACTED]
+  .agents/skills/backend-module-endpoint/SKILL.md → backend/internal/shared/db/db.go
+- `Puertos entre módulos` --references--> `BookingPort`  [EXTRACTED]
+  .agents/skills/backend-module-endpoint/SKILL.md → backend/internal/shared/contracts/trips_bookings.go
 
 ## Import Cycles
 - 2-file cycle: `backend/internal/shared/scheduler/scheduler_integration_test.go -> backend/internal/shared/scheduler/scheduler_test.go -> backend/internal/shared/scheduler/scheduler_integration_test.go`
 - 2-file cycle: `backend/internal/shared/storage/neon_integration_test.go -> backend/internal/shared/storage/s3_test.go -> backend/internal/shared/storage/neon_integration_test.go`
 - 2-file cycle: `backend/internal/shared/auth/auth_integration_test.go -> backend/internal/shared/auth/auth_test.go -> backend/internal/shared/auth/auth_integration_test.go`
+- 2-file cycle: `backend/internal/shared/httpx/httpx_test.go -> backend/internal/shared/httpx/middleware_test.go -> backend/internal/shared/httpx/httpx_test.go`
 - 2-file cycle: `backend/internal/shared/db/db_integration_test.go -> backend/internal/shared/db/db_test.go -> backend/internal/shared/db/db_integration_test.go`
 - 2-file cycle: `backend/internal/shared/geo/geo_integration_test.go -> backend/internal/shared/geo/geo_test.go -> backend/internal/shared/geo/geo_integration_test.go`
 
 ## Hyperedges (group relationships)
+- **Ingestión GPS optimizada en PostGIS** — contexto_or_optimizaciones_ola_p0_optimizaciones_tripgpsmeta, contexto_or_optimizaciones_ola_p0_optimizaciones_insertgpspointsbatch, contexto_or_optimizaciones_ola_p0_optimizaciones_projectpointontriproute [EXTRACTED 1.00]
+- **Limpieza Android al expirar la sesión** — contexto_or_optimizaciones_ola_p2_optimizaciones_trackingcontroller_resetsession, contexto_or_optimizaciones_ola_p2_optimizaciones_messagingcontroller_resetsession, contexto_or_optimizaciones_ola_p2_optimizaciones_onsessionexpired_en_dispatchers_main_immediate [EXTRACTED 1.00]
 - **Capas para un endpoint Go** — _agents_skills_backend_module_endpoint_skill_dto_con_campos_json, _agents_skills_backend_module_endpoint_skill_repositorio_pgx_con_bloqueo_e_idempotencia, _agents_skills_backend_module_endpoint_skill_servicio_transaccional_y_publicación_websocket, _agents_skills_backend_module_endpoint_skill_handler_y_envelope_http, _agents_skills_backend_module_endpoint_skill_router_chi_y_middlewares_de_autorización [EXTRACTED 1.00]
 - **Flujo vertical entre API y Compose** — _agents_skills_fullstack_feature_sync_skill_contrato_de_dto_entre_go_y_kotlin, _agents_skills_fullstack_feature_sync_skill_retrofit__safeapicall_y_apiresult, _agents_skills_fullstack_feature_sync_skill_estados_y_errores_en_compose [EXTRACTED 1.00]
 
-## Communities (157 total, 42 thin omitted)
+## Communities (206 total, 64 thin omitted)
 
-### Community 0 - "Arranque del backend"
-Cohesion: 0.05
-Nodes (102): mockOutcomeCtxKey, failingRow, AuthStore, claimsCtxKey, googleChallengeResponse, refreshRequest, stubRow, itoa() (+94 more)
+### Community 0 - "Pantallas de la aplicación"
+Cohesion: 0.08
+Nodes (3): LimaCoordinates, OnboardingSlide, TripPassenger
 
-### Community 1 - "Pantallas de la aplicación"
-Cohesion: 0.07
-Nodes (10): MainTab, BUSCAR, INICIO, MIS_VIAJES, PERFIL, LimaCoordinates, parsedVehicles(), OnboardingSlide (+2 more)
+### Community 1 - "Errores y reglas transaccionales"
+Cohesion: 0.03
+Nodes (84): BoardResponse, CancelReservationRequest, CancelReservationResponse, CompleteTripResponse, CreateTrackingLinkRequest, EarlyFinishRequest, EarlyFinishResponse, ExtendWaitRequest (+76 more)
 
 ### Community 2 - "Componentes y navegación Compose"
-Cohesion: 0.04
-Nodes (107): AppTopBar(), AppCard(), AvatarBadge(), CallButton(), DriverMiniCard(), IconBubble(), MapOverlayPill(), RatingLabel() (+99 more)
-
-### Community 3 - "Transacciones y repositorios SQL"
 Cohesion: 0.05
-Nodes (63): ArrivalResponse, BoardResponse, calificacionParams, cancelacionParams, fakeRepo, gpsInsertParams, GpsPointDTO, NoShowResponse (+55 more)
+Nodes (102): AppTopBar(), AppCard(), AvatarBadge(), CallButton(), DriverMiniCard(), IconBubble(), MapOverlayPill(), RatingLabel() (+94 more)
 
-### Community 4 - "Errores y reglas transaccionales"
-Cohesion: 0.04
-Nodes (68): CancelReservationRequest, CancelReservationResponse, EarlyFinishRequest, EarlyFinishResponse, ExtendWaitRequest, NoShowRequest, RateRequest, RateResponse (+60 more)
-
-### Community 5 - "Contratos entre módulos"
-Cohesion: 0.04
-Nodes (22): fakeBooking, fakeNotification, fakeTrip, fakeWallet, validateStopCmd(), TestPortStubsExecuteContracts(), AcceptRequestCmd, AddStopCmd (+14 more)
-
-### Community 6 - "Servicios de mensajería"
-Cohesion: 0.04
-Nodes (29): insertSOSDestinatariosTx(), IdentityPort, ReservationRoom(), AddTicketMessageReq, ChatMessageDTO, ChatSummaryDTO, CreateIncidentReq, CreateReportReq (+21 more)
-
-### Community 7 - "Persistencia de viajes"
-Cohesion: 0.04
-Nodes (34): CompleteTripResponse, StartTripResponse, dniStatusResult, docStatus, driverStatusResult, withdrawalIDForClientEvent(), secondsUntil(), ClientMessage (+26 more)
-
-### Community 8 - "Pruebas de servicios Go"
+### Community 3 - "Repositorios y consultas Go"
 Cohesion: 0.03
-Nodes (86): googleClaims, TestCancelReservationRequestValidate(), TestEarlyFinishRequestValidate(), TestExtendWaitRequestValidate(), TestGpsBatchRequestValidate(), TestGpsPointInputValidate(), TestRateRequestValidate(), reservaDePrueba() (+78 more)
+Nodes (41): fakeIdentity, sqlSpyDB, noopAuthDB, adminSummaryDTO, availabilityStubDB, fakeAuthDB, Repository, reviewerAvailabilityDTO (+33 more)
 
-### Community 9 - "Datos de seguimiento Android"
-Cohesion: 0.06
-Nodes (30): ApiResult, ArrivalResponseDto, BoardResponseDto, CancelReservationRequestDto, CancelReservationResponseDto, CompleteTripResponseDto, CreateTrackingLinkRequestDto, EarlyFinishPointDto (+22 more)
+### Community 4 - "Contratos entre módulos"
+Cohesion: 0.03
+Nodes (42): Dependencies, failingTripGet, fakeBooking, fakeNotification, fakeTrip, fakeWallet, Hub, walletSpy (+34 more)
 
-### Community 10 - "Sesiones y acceso Google"
+### Community 5 - "Servicios de mensajería"
+Cohesion: 0.04
+Nodes (28): isRemoteURL(), ReviewerQueuePort, ClientMessage, AddTicketMessageReq, ChatMessageDTO, ChatSummaryDTO, CreateIncidentReq, CreateReportReq (+20 more)
+
+### Community 6 - "Persistencia de viajes"
 Cohesion: 0.05
-Nodes (36): fakeIdentity, consent, Device, googleAuthRequest, loginResponse, otpRequest, registration, Repository (+28 more)
+Nodes (32): insertSOSDestinatariosTx(), findInitialPaymentID(), findPaymentByClientEvent(), countUserPromotionUses(), queryTripBookingRow(), secondsUntil(), MapPgError(), NotificationPrefDTO (+24 more)
 
-### Community 11 - "Servicios de dominio Go"
-Cohesion: 0.03
-Nodes (39): CreateTrackingLinkRequest, Dependencies, Hub, PublicTrackingResponse, Service, TrackingLinkResponse, healthResponseEnvelope, walletSpy (+31 more)
-
-### Community 12 - "Cliente Android de identidad"
+### Community 7 - "Transacciones y repositorios SQL"
 Cohesion: 0.06
-Nodes (42): ApiError, ApiErrorBody, ApiErrorMapper, ApiMeta, Failure, safeApiCall(), safeEmptyApiCall(), Success (+34 more)
+Nodes (26): ArrivalResponse, calificacionParams, cancelacionParams, fakeRepo, fastFakeRepo, gpsFastRepoOps, gpsInsertParams, GpsPointDTO (+18 more)
 
-### Community 13 - "Estado de la aplicación"
+### Community 8 - "Datos de seguimiento Android"
+Cohesion: 0.05
+Nodes (27): TrackingApi, ArrivalResponseDto, BoardResponseDto, CancelReservationRequestDto, CancelReservationResponseDto, CompleteTripResponseDto, CreateTrackingLinkRequestDto, EarlyFinishPointDto (+19 more)
+
+### Community 9 - "Pruebas de servicios Go"
 Cohesion: 0.03
-Nodes (9): AppState, arrivalAfter(), RemoteGpsSnapshot, PendingWalletCredit, TripIncidentRecord, UserReportRecord, TripRole, DRIVER (+1 more)
+Nodes (87): TestCancelReservationRequestValidate(), TestEarlyFinishRequestValidate(), TestExtendWaitRequestValidate(), TestGpsBatchRequestValidate(), TestGpsPointInputValidate(), TestRateRequestValidate(), integrationRepo(), requireSeed() (+79 more)
 
-### Community 14 - "Geometría de rutas"
+### Community 10 - "Contratos de mensajería Android"
+Cohesion: 0.05
+Nodes (43): ChatMessage, ChatMessageType, LOCATION_PIN, TEXT, TRIP_SUMMARY, VOICE_NOTE, NotificationCategory, PAYMENTS (+35 more)
+
+### Community 11 - "Liquidación y reintentos de pagos"
+Cohesion: 0.07
+Nodes (52): applyWalletMovement(), effectivePaymentMethod(), hasWalletMovementForReference(), lockWalletByType(), moneyString(), normalizePaymentMethod(), readActiveCommissionRate(), readWalletBalance() (+44 more)
+
+### Community 12 - "Estado de la aplicación"
+Cohesion: 0.03
+Nodes (7): AppState, arrivalAfter(), BlockingOperation, RemoteGpsSnapshot, Conversation, PendingWalletCredit, MockRepository
+
+### Community 13 - "Respuestas y errores HTTP"
+Cohesion: 0.12
+Nodes (25): livenessHandler(), writeServiceUnavailable(), decodeOptionalJSON(), NewHandler(), parseIdempotencyHeader(), parseUUIDParam(), requireUserID(), atoiOrZero() (+17 more)
+
+### Community 14 - "Utilidades HTTP y pruebas"
+Cohesion: 0.23
+Nodes (11): mockOutcomeCtxKey, assignReviewerReq, availabilityUpdateReq, availabilityUpdateRespDTO, queueDispatchResultDTO, monedaDe(), defaultBool(), defaultSlice() (+3 more)
+
+### Community 15 - "Cliente Android de identidad"
+Cohesion: 0.09
+Nodes (32): ApiResponse, AuthApi, ApplicationResultDto, ConsentDto, CreateEmergencyContactRequestDto, DeleteEmergencyContactRequestDto, DeviceDto, DniStatusResponseDto (+24 more)
+
+### Community 16 - "Validación de identidad"
+Cohesion: 0.07
+Nodes (31): contactFields, contactID, contactPatch, decision, document, driverDecision, driverRequest, googleLinkRequest (+23 more)
+
+### Community 17 - "API y middleware de autenticación"
+Cohesion: 0.15
+Nodes (13): authSnapshotCtxKey, AuthStore, claimsCtxKey, availabilityStubRow, fakeAuthRow, googleChallengeResponse, SnapshotStore, stubRow (+5 more)
+
+### Community 18 - "Navegación y menú Android"
 Cohesion: 0.04
-Nodes (40): GpsBatchRequest, GpsIngestResponse, GpsPointInput, PointInput, noopAuthDB, queryCall, stubDBTX, validarCoordenada() (+32 more)
+Nodes (5): AppMenuDrawerContent(), DrawerMenuItem(), DrawerSectionTitle(), BrandLogo(), OperationLoadingModal()
 
-### Community 15 - "Seguimiento por WebSocket"
-Cohesion: 0.06
-Nodes (9): RealtimeWebSocketClient, WebSocketListener, WsClientMessage, WsEventEnvelope, GpsWsPayload, RealtimeTrackingSocket, StatusWsPayload, TrackingController (+1 more)
+### Community 19 - "Navegación y pantallas de viajes"
+Cohesion: 0.05
+Nodes (13): AppBottomBar(), MainTab, BUSCAR, INICIO, MIS_VIAJES, PERFIL, TripRole, DRIVER (+5 more)
 
-### Community 16 - "Configuración del servidor"
-Cohesion: 0.06
-Nodes (53): apiEnvelope, doJSONRequest(), TestEndToEndNeonModulesConnected(), buildDependencies(), defaultRoomAuthorizer(), main(), NewRouter(), run() (+45 more)
+### Community 20 - "Recargas y servicios de billetera"
+Cohesion: 0.07
+Nodes (22): findRechargeByClientEvent(), getRechargeByID(), reservationAmountForPromotion(), fakeWalletStore, PaymentResultDTO, PromotionValidationDTO, RechargeDTO, rechargeLookup (+14 more)
 
-### Community 17 - "Contratos HTTP Android"
+### Community 21 - "Administración y pruebas de identidad"
 Cohesion: 0.11
-Nodes (5): ApiResponse, AuthApi, GoogleChallengeDto, IdResponseDto, TrackingApi
+Nodes (26): storageHealthSpy, Dependencies, GoogleTokenVerifier, refreshRequest, spyDownloadStorage, ptrInt(), TestIsValidPeruvianDNI(), privateDocStatusForVerificationDecision() (+18 more)
 
-### Community 18 - "Cliente Android de rutas"
-Cohesion: 0.10
+### Community 22 - "Mapas y marcadores"
+Cohesion: 0.05
+Nodes (9): FallbackStylizedMapCanvas(), configureOsmdroid(), createCircleMarkerDrawable(), hasSpread(), OneRouteMapView(), MapListener, OpenStreetMapTileSource, MapPin (+1 more)
+
+### Community 23 - "Cliente Android de rutas"
+Cohesion: 0.09
 Nodes (23): RoutesApi, AcceptRequestResponseDto, CancelTripRequestDto, CancelTripResponseDto, CreateRouteRequestDto, CreateRouteResponseDto, CreateTripRequestDto, CreateTripResponseDto (+15 more)
 
-### Community 19 - "Servicios y pruebas Postgres"
-Cohesion: 0.15
-Nodes (46): estadoDelViaje(), TestAcceptRequestAvisaAlPasajero(), TestCancelTripReembolsaLoDigitalYAvisaATodos(), TestCancelTripRevierteSiFallaUnReembolso(), TestCancelTripSinModuloDePagosNoCancelaSinReembolsar(), TestCancelTripSinModuloDeReservasNoCancelaAMedias(), tresReservasCanceladas(), borrarConductorDePrueba() (+38 more)
-
-### Community 20 - "Reservas y estado Android"
-Cohesion: 0.10
-Nodes (22): AppViewModel, BookingsApi, BookingRequestResultDto, CancelRequestResponseDto, ConfirmReservationResponseDto, CreateBookingRequestDto, ModifyPointRequestDto, ModifyReservationResponseDto (+14 more)
-
-### Community 21 - "Contratos de mensajería Android"
-Cohesion: 0.10
-Nodes (20): MessagingApi, AddTicketMessageRequestDto, ChatMessageDto, ChatSummaryDto, CreateIncidentRequestDto, CreateReportRequestDto, CreateSosRequestDto, CreateTicketRequestDto (+12 more)
-
-### Community 22 - "Validación de identidad"
-Cohesion: 0.07
-Nodes (26): contactFields, contactPatch, decision, document, driverDecision, driverRequest, googleLinkRequest, identityRequest (+18 more)
-
-### Community 23 - "Respuestas y errores HTTP"
-Cohesion: 0.20
-Nodes (15): livenessHandler(), writeServiceUnavailable(), ParseSearchTripsQuery(), parseUUIDParam(), requireUserID(), ClaimsFromContext(), DecodeJSON(), WithDisallowUnknownFields() (+7 more)
-
-### Community 25 - "Autorización de rutas Go"
-Cohesion: 0.09
-Nodes (20): soloAutenticado(), soloConductor(), readAction(), Claims, extractBearerToken(), Middleware, normalizeNonEmpty(), normalizeScopesWithTotal() (+12 more)
-
-### Community 26 - "Pantallas de acceso"
-Cohesion: 0.09
-Nodes (3): SelectableRow(), ChannelOption(), RequirementRow()
-
-### Community 27 - "Datos de chats y avisos"
-Cohesion: 0.07
-Nodes (23): ChatMessage, ChatMessageType, LOCATION_PIN, TEXT, TRIP_SUMMARY, VOICE_NOTE, Conversation, NotificationCategory (+15 more)
-
-### Community 28 - "Diseño funcional histórico"
-Cohesion: 0.05
-Nodes (31): Asientos, Calificaciones, Cambios de reserva y finalización anticipada, Cancelaciones, espera y no-show, Cancelación del conductor, Cancelación del pasajero, Centro de soporte, Chat (+23 more)
-
-### Community 29 - "Estado de pagos Android"
+### Community 24 - "Pagos, seguridad y documentos"
 Cohesion: 0.06
-Nodes (28): DocumentStatus, APPROVED, EXPIRING, VALID, VERIFIED, UserProfile, VehicleInfo, VerificationDocument (+20 more)
+Nodes (9): formatDocumentTypeTitle(), openPresignedDocument(), resolveDisplayName(), resolveDisplayNameIO(), formatPen(), formatRetainedAvailability(), RetainedCreditCard(), WithdrawMethodOption (+1 more)
 
-### Community 30 - "Navegación y menú Android"
-Cohesion: 0.07
-Nodes (5): AppMenuDrawerContent(), DrawerMenuItem(), DrawerSectionTitle(), BrandLogo(), AppBottomBar()
-
-### Community 31 - "Esquema principal Postgres"
+### Community 25 - "Configuración de proveedores Go"
 Cohesion: 0.08
-Nodes (40): auditoria, categoria_incidente, categoria_notificacion, chat_reserva, codigo_verificacion, configuracion, documento_privado, fn_excede_dias_calendario() (+32 more)
+Nodes (28): AppDependencies, appProviders, checkDatabaseHealth(), checkStorageHealth(), healthHandler(), RoutingProvider, IdentityProvider, IdentityVerificationResult (+20 more)
 
-### Community 32 - "Rutas y navegación"
+### Community 26 - "Servicios y pruebas Postgres"
+Cohesion: 0.15
+Nodes (47): estadoDelViaje(), TestAcceptRequestAvisaAlPasajero(), TestCancelTripReembolsaLoDigitalYAvisaATodos(), TestCancelTripRevierteSiFallaUnReembolso(), TestCancelTripSinModuloDePagosNoCancelaSinReembolsar(), TestCancelTripSinModuloDeReservasNoCancelaAMedias(), tresReservasCanceladas(), borrarConductorDePrueba() (+39 more)
+
+### Community 27 - "Autorización de rutas Go"
+Cohesion: 0.09
+Nodes (17): cachedSnapshot, soloAutenticado(), soloConductor(), readAction(), TestContextHelpers(), TestMiddlewareAuthSnapshotCacheAndGuards(), Claims, WithClaims() (+9 more)
+
+### Community 28 - "Reservas y estado Android"
+Cohesion: 0.11
+Nodes (22): safeApiCall(), BookingsApi, BookingRequestResultDto, CancelRequestResponseDto, ConfirmReservationResponseDto, CreateBookingRequestDto, ModifyPointRequestDto, ModifyReservationResponseDto (+14 more)
+
+### Community 29 - "Cliente Android de pagos"
+Cohesion: 0.09
+Nodes (23): WalletTransaction, WalletType, COMISIONES, GANANCIAS, PASAJERO, PaymentsApi, PaymentResultDto, PromotionValidationDto (+15 more)
+
+### Community 30 - "Esquema de rutas y viajes"
+Cohesion: 0.07
+Nodes (48): auditoria, categoria_incidente, codigo_verificacion, configuracion, empleado_revisor, fn_excede_dias_calendario(), fn_validar_viaje(), idx_auditoria_entidad (+40 more)
+
+### Community 31 - "Arquitectura modular del backend"
+Cohesion: 0.05
+Nodes (48): Arquitectura Backend Go, shared/ y Regla Anti-Conflictos, Arquitectura Compartida de Red en Android (core/network/ y data/remote/), Arquitectura de cuatro capas, Asignación de las 73 tablas de db_oneroute.sql, AuthInterceptor, Configuración BuildConfig de API y WebSocket, Descarga privada con autorización y TTL, DTOs snake_case (+40 more)
+
+### Community 32 - "Cliente Android de identidad"
+Cohesion: 0.10
+Nodes (14): ApiError, ApiErrorBody, ApiErrorMapper, ApiMeta, ApiResult, Failure, safeEmptyApiCall(), Success (+6 more)
+
+### Community 34 - "Datos del panel de revisión"
+Cohesion: 0.14
+Nodes (42): apiRequest(), buildAdminAssignSection(), buildDetailItem(), buildDocumentCard(), buildOnDemandDocsBox(), canInspectIdentityAndDrivers(), clearSession(), closeDocumentModal() (+34 more)
+
+### Community 35 - "Geocodificación y mapas públicos"
+Cohesion: 0.09
+Nodes (14): GeocodedPlace, haversineKm(), interpolatePointAlongRoute(), MapLatLng, NominatimAddress, NominatimReverseResponse, NominatimSearchItem, OsrmGeometry (+6 more)
+
+### Community 36 - "Publicación de rutas Android"
+Cohesion: 0.10
+Nodes (13): TripDraft, buildCreateRouteRequest(), buildCreateTripRequest(), departureDateTime(), departureIso(), estadoLegible(), parseSalida(), pickApprovedVehicle() (+5 more)
+
+### Community 37 - "Almacenamiento S3 y simulación"
+Cohesion: 0.08
+Nodes (10): MockStorage, generateSafeObjectKey(), S3Storage, buildObjectPublicURL(), sanitizeKey(), TestBuildObjectPublicURL(), spyReportDownloadStorage, spyReportInlineStorage (+2 more)
+
+### Community 38 - "Rutas y navegación"
 Cohesion: 0.05
 Nodes (34): ActiveTrip, CancelTrip, CreateTrip, DocumentVerification, EmergencyContacts, FaqArticleDetail, ForgotPassword, HelpCenter (+26 more)
 
-### Community 33 - "Documentación técnica central"
-Cohesion: 0.07
-Nodes (38): Fuente unica de verdad (contexto_OR/), Límite de tres intentos por viaje, Reglas de negocio innegociables del dominio, Retención de reserva de 60 segundos, RutaCompartida / OneRoute — Contexto Técnico Maestro, Stack tecnológico definitivo, Índice de documentación, Arquitectura Backend Go, shared/ y Regla Anti-Conflictos (+30 more)
-
-### Community 34 - "Mapas y marcadores"
-Cohesion: 0.07
-Nodes (7): FallbackStylizedMapCanvas(), configureOsmdroid(), createCircleMarkerDrawable(), hasSpread(), OneRouteMapView(), MapListener, OpenStreetMapTileSource
-
-### Community 35 - "Red y sesión Android"
-Cohesion: 0.09
-Nodes (4): NetworkModule, InMemoryTokenStore, NetworkLayerTest, TestPingApi
-
-### Community 36 - "Cliente Android de pagos"
-Cohesion: 0.13
-Nodes (15): PaymentsApi, PaymentResultDto, PromotionValidationDto, RechargeDto, RechargeRequestDto, RetainedCreditDto, RetryPaymentRequestDto, SwitchCashRequestDto (+7 more)
-
-### Community 37 - "Publicación de rutas Android"
-Cohesion: 0.11
-Nodes (13): TripDraft, buildCreateRouteRequest(), buildCreateTripRequest(), departureDateTime(), departureIso(), estadoLegible(), parseSalida(), pickApprovedVehicle() (+5 more)
-
-### Community 38 - "Controlador de reservas"
+### Community 39 - "Colas de identidad y conductores"
 Cohesion: 0.10
-Nodes (4): BookingsController, LimaPlaceCatalog, NamedPlace, BookingsRepositoryTest
+Nodes (16): adminApplicantDTO, adminAssigneeDTO, adminDriverDocumentsDTO, adminDriverIdentitySummaryDTO, adminDriverRequestDTO, adminIdentityDocumentsDTO, adminIdentityRequestDTO, adminReviewReader (+8 more)
 
-### Community 39 - "Pruebas de sesión Android"
+### Community 40 - "Composición del enrutador API"
+Cohesion: 0.09
+Nodes (37): defaultRoomAuthorizer(), NewRouter(), newTestConfig(), newTestLogger(), TestAllSixModulesMountedAndSafetyPresignProtected(), TestCORSAndWebSocketAuthWiring(), TestHealthz_CacheAndRateLimit_AndRESTGzip(), TestHealthz_Healthy() (+29 more)
+
+### Community 41 - "Estado y reservas Android"
+Cohesion: 0.07
+Nodes (17): DataSection, CHAT_MESSAGES, CONVERSATIONS, DOCUMENTS, EMERGENCY_CONTACTS, HOME_TRIPS, MY_TRIPS, NOTIFICATIONS (+9 more)
+
+### Community 42 - "Estado principal de Android"
+Cohesion: 0.08
+Nodes (4): Retrofit, safeApiCall y ApiResult, AppViewModel, PaymentsController, RoutesController
+
+### Community 43 - "Pool y errores Postgres"
+Cohesion: 0.08
+Nodes (24): createBookingFixtures(), openDevPool(), TestSearchBookingsIntegrationDisjointHoldExpiredAndPorts(), TestSearchBookingsIntegrationLifecycleAndConcurrency(), NewRepository(), BuildPoolConfig(), testDatabaseURL(), TestMapPgErrorLivePostgresIntegration() (+16 more)
+
+### Community 44 - "Pruebas de sesión Android"
 Cohesion: 0.11
 Nodes (4): SharedPreferencesTokenStore, TokenPair, TokenStore, AuthRepositoryTest
 
-### Community 40 - "Chat y navegación asistida"
-Cohesion: 0.07
-Nodes (3): DeviceLocationHelper, RideChatScreenPreview(), ImmediateCard()
+### Community 45 - "Red y sesión Android"
+Cohesion: 0.11
+Nodes (4): NetworkModule, InMemoryTokenStore, NetworkLayerTest, TestPingApi
 
-### Community 41 - "Modelos Android de reservas"
+### Community 46 - "Entorno de despliegue Rocky"
+Cohesion: 0.06
+Nodes (34): environment, ALLOW_STAGING_MOCK_PROVIDERS, APP_BASE_URL, APP_ENV, APP_PORT, CLOUD_PUBLIC_API_URL, CORS_ALLOWED_ORIGINS, DATABASE_URL (+26 more)
+
+### Community 47 - "Servidor WebSocket"
+Cohesion: 0.09
+Nodes (9): extractToken(), Hub, RoomAuthorizer, newClient(), writeHTTPError(), Client, ClientMessageHandler, countingMarshaler (+1 more)
+
+### Community 48 - "Modelos Android de reservas"
 Cohesion: 0.11
 Nodes (23): AvailableTrip, Driver, HistoryStatus, AS_DRIVER, CANCELLED, COMPLETED, HistoryTrip, RideRequest (+15 more)
 
-### Community 42 - "Entorno de despliegue Rocky"
-Cohesion: 0.06
-Nodes (33): environment, ALLOW_STAGING_MOCK_PROVIDERS, APP_BASE_URL, APP_ENV, APP_PORT, CLOUD_PUBLIC_API_URL, CORS_ALLOWED_ORIGINS, DATABASE_URL (+25 more)
+### Community 49 - "Controlador Android de rutas"
+Cohesion: 0.15
+Nodes (30): buildDependencies(), allowStagingMockProviders(), buildProviders(), TestBuildProviders(), TestProductionRegisterReceivesConfiguredOTP(), testProviderConfig(), TestHandleWSMessageRouting(), NewMailpitConsoleOTPProvider() (+22 more)
 
-### Community 44 - "Servicios de billeteras Go"
-Cohesion: 0.09
-Nodes (14): paymentFailed(), PromotionValidationDTO, Repository, RetainedCreditDTO, RetryPaymentRequest, Service, SwitchCashRequest, ValidatePromotionRequest (+6 more)
-
-### Community 45 - "Reglas del repositorio"
+### Community 50 - "Optimización Ola P2"
 Cohesion: 0.08
-Nodes (27): Infraestructura Neon + Go (Reglas Innegociables), Localizacion (Peru), UI Android y flujo de desarrollo, OneRoute / RutaCompartida - Reglas Globales para Agentes, Regla cero emojis en todo el repositorio, Regla obligatoria antes de avanzar (Identificacion del modulo), Reglas anti-conflictos y propiedad de archivos, Skills modulares disponibles en .agents/skills/, Configuracion del subproyecto Android (+19 more)
+Nodes (18): BoundedLruCache de PublicMapsClient, cloneValidGeoJSON, Commit 786566f, GeoJSON como json.RawMessage, GetUserChats con LEFT JOIN LATERAL, GetWallets con aprovisionamiento condicional, MessagingController.resetSession, Migración de índices de rendimiento P2 (+10 more)
 
-### Community 46 - "Servidor WebSocket"
+### Community 51 - "Interfaz web de revisión"
+Cohesion: 0.08
+Nodes (32): api-base-input, availability-chip, availability-toggle-btn, Capacidad máxima simultánea, create-reviewer-form, doc-modal, Equipo revisor, Indicadores de solicitudes (+24 more)
+
+### Community 52 - "Verificación del token Google"
+Cohesion: 0.10
+Nodes (16): googleClaims, GoogleIdentity, GoogleJWKSIDTokenVerifier, stubGoogleVerifier, audienceMatches(), encodeJWK(), testGoogleClaims(), TestGoogleJWKSConcurrentSingleflightCoalescesRequests() (+8 more)
+
+### Community 53 - "URLs firmadas y configuración"
 Cohesion: 0.11
-Nodes (8): extractToken(), Hub, RoomAuthorizer, newClient(), writeHTTPError(), Client, ClientMessageHandler, TokenValidator
+Nodes (15): spyInlineStorage, Config, isOneOf(), validateConfig(), formatAttachmentDisposition(), formatContentDisposition(), formatInlineDisposition(), validateDownloadTTL() (+7 more)
 
-### Community 47 - "Pruebas de mensajería"
+### Community 54 - "Pruebas de seguimiento Android"
 Cohesion: 0.12
-Nodes (20): NewHandler(), newFakePresignedStorage(), newTestServiceWithFakeStore(), TestChatClosedReturns409Conflict(), TestCreateReportAcceptsCategoriaNombre(), TestEmptySlicesEncodeAsJSONArray(), TestHandleWSMessageRouting(), TestMarkNotificationsReadQueryValidation() (+12 more)
+Nodes (4): LastGpsLocationDto, FakeRepository, FakeSocket, TrackingControllerTest
 
-### Community 48 - "Handlers de viaje activo"
-Cohesion: 0.23
-Nodes (11): Handler, decodeBody(), mockPaymentHeader(), NewHandler(), parsePathID(), userFromRequest(), isProductionEnv(), mockPaymentOutcome() (+3 more)
+### Community 55 - "Inicio de sesión y registro"
+Cohesion: 0.11
+Nodes (22): consent, createReviewerReq, Device, googleAuthRequest, loginResponse, registration, sessionTokens, validateRegistrationConsents() (+14 more)
 
-### Community 50 - "Componentes de autenticación"
-Cohesion: 0.16
+### Community 56 - "Usuarios, reservas y seguridad"
+Cohesion: 0.09
+Nodes (30): alerta_sos, alerta_sos_destinatario, consentimiento_usuario, contacto_emergencia, dispositivo, enlace_seguimiento, historial_no_show, idx_alerta_sos_ubicacion_gist (+22 more)
+
+### Community 58 - "Neon y migraciones Goose"
+Cohesion: 0.08
+Nodes (29): Alcance y principio de seguridad, API HTTPS y WebSocket en Android, Bucket privado private-docs, Bucket público public-media, Catálogos seed_bd.sql, Conexiones Neon pooled y directas, Configuración de .env.example y variables de Neon, Configuración inicial y cifrado (Líder técnico) (+21 more)
+
+### Community 59 - "Perfil y publicación de viajes"
+Cohesion: 0.12
+Nodes (8): parsedVehicles(), SettingsRow(), StatTile(), TrustBadgeCard(), VehicleBannerCanvas(), BreakdownRow(), PublishErrorBanner(), SeatBox()
+
+### Community 60 - "Pruebas de reconexión WebSocket"
+Cohesion: 0.12
+Nodes (4): RealtimeWebSocketClientTest, WebSocketListener, WebSocketListener, WebSocketListener
+
+### Community 61 - "Documento integral de avance"
+Cohesion: 0.07
+Nodes (28): Transición de cobro digital a efectivo, Aceptación automática con GPS confiable, Aceptación de nuevas reservas, Ajuste de asientos, Billetera de comisiones, Billetera de ganancias, Calificaciones mutuas, Cambio de destino (+20 more)
+
+### Community 62 - "Componentes de autenticación"
+Cohesion: 0.15
 Nodes (9): ButtonLabel(), DangerPillButton(), OutlinedPillButton(), PillButton(), GoogleAuthButton(), GoogleMarkIcon(), isValidAccountInput(), passwordStrength() (+1 more)
 
-### Community 51 - "Pool y errores Postgres"
-Cohesion: 0.10
-Nodes (15): BuildPoolConfig(), testDatabaseURL(), TestMapPgErrorLivePostgresIntegration(), TestNewPoolAndTimezoneIntegration(), NewPool(), Ping(), TestBuildPoolConfig(), TestMapPgError() (+7 more)
+### Community 63 - "Mensajería y pruebas en tiempo real"
+Cohesion: 0.21
+Nodes (10): failingRow, CreditReleaser, EventPublisher, RatingRecalculator, EventEnvelope, PushNotificationPayload, mockCreditReleaser, mockRatingRecalculator (+2 more)
 
-### Community 53 - "Scheduler y pruebas"
-Cohesion: 0.11
-Nodes (17): fakeHub, setupIntegrationFixture(), testDatabaseURL(), TestDeactivateExpiredTrackingLinksOnceIntegration(), TestExpireRequestsAndHoldsOnceIntegration(), TestPublishDelayedRatingsOnceIntegration(), TestPurgeOldGPSPointsOnceIntegration(), TestReleaseScheduledCreditsOnceIntegration() (+9 more)
-
-### Community 55 - "Tablas de usuarios"
+### Community 64 - "Errores y límites HTTP"
 Cohesion: 0.13
-Nodes (21): apelacion_sancion, consentimiento_usuario, dispositivo, fn_validar_plazo_apelacion(), historial_no_show, idx_restriccion_preventiva_activa, idx_sancion_usuario, idx_usuario_estado (+13 more)
+Nodes (20): WithMaxBytes(), ActiveTripLimit(), CalendarDeadlineExpired(), CommissionBalanceLow(), DriverNotApproved(), AppError, IdentityNotVerified(), MaxAttemptsReached() (+12 more)
 
-### Community 56 - "Tablas de reservas"
-Cohesion: 0.10
-Nodes (22): calificacion, fn_validar_calificacion(), idx_calificacion_evaluado, idx_reserva_descenso_real_gist, idx_reserva_destino_gist, idx_reserva_pasajero_estado, idx_reserva_recogida_gist, idx_reserva_viaje_estado (+14 more)
+### Community 65 - "Contratos de rutas Go"
+Cohesion: 0.11
+Nodes (21): apiEnvelope, driverStatusResult, absFloat(), sameCoordinate(), validateCoordinate(), routePointsInOrder(), TestPointToEWKTUsaLongitudPrimero(), osrmResponse (+13 more)
 
-### Community 57 - "Geocodificación y mapas públicos"
-Cohesion: 0.18
-Nodes (8): GeocodedPlace, NominatimAddress, NominatimReverseResponse, NominatimSearchItem, OsrmGeometry, OsrmRouteItem, OsrmRouteResponse, PublicMapsClient
+### Community 66 - "Firma y sesión JWT"
+Cohesion: 0.09
+Nodes (21): NewHandler(), TestDriverWriteRoutesEnforceActiveRestrictions(), newServiceWithMock(), TestHandlerPreviewRouteRechazaJSONInvalido(), TestHandlerPreviewRouteRespondeEnvelope(), TestPreviewRouteDevuelvePolilineaYMetricas(), TestAuthMiddlewareGuardsIntegration(), testDatabaseURL() (+13 more)
 
-### Community 59 - "Dependencias y salud HTTP"
+### Community 67 - "Pruebas de mensajería"
+Cohesion: 0.13
+Nodes (20): TestAdminGetReportDocumentsRouteEnforcesRoles(), TestAdminReportsRoutesRequireAuth(), TestGetAdminReportDocumentsSignsOnDemandWithInlineAndFallback(), TestListAdminReportsClearsKeysWithoutPresigning(), NewHandler(), newTestServiceWithFakeStore(), TestChatClosedReturns409Conflict(), TestCreateReportAcceptsCategoriaNombre() (+12 more)
+
+### Community 68 - "Contratos de reservas y pagos"
+Cohesion: 0.08
+Nodes (26): Contrato de API REST (/api/v1) y WebSocket (/api/v1/ws), Contrato WebSocket (/api/v1/ws?token=<jwt>), DELETE /requests/{id}, Endpoints REST por módulo, Eventos Servidor → Cliente, GET /reservations/mine, GET /trips/{id}, GET /trips/search (+18 more)
+
+### Community 70 - "Pruebas de integración de identidad"
 Cohesion: 0.12
-Nodes (19): AppDependencies, appProviders, Dependencies, GoogleTokenVerifier, checkDatabaseHealth(), healthHandler(), TestPreviewRouteContraOSRMReal(), TestOSRMProvider_ComputeRoute() (+11 more)
+Nodes (23): TestAccountLifecycleIntegration(), TestGoogleAuthIntegration(), TestAdminDashboardRoutesRequireAuth(), TestAdminDocumentRoutesEnforceRolesAndValidateUUID(), TestGetAdminDocumentsSignsOnDemandWithInlineAndFallback(), TestListAdminDriverRequestsClearsURLsWithoutSigning(), TestListAdminIdentityRequestsClearsURLsWithoutSigning(), TestPasswordOperationsValidateAndHandleNilPoolBeforeTx() (+15 more)
 
-### Community 60 - "Handlers de viajes"
-Cohesion: 0.16
-Nodes (12): contactID, atoiOrZero(), tripIDFromURL(), uuidFromURL(), TestAuthMiddlewareGuardsIntegration(), decodeEnvelope(), TestAuthorizationMiddlewares(), TestContextHelpers() (+4 more)
+### Community 71 - "Contrato REST de seguimiento"
+Cohesion: 0.13
+Nodes (25): BookingPort, Créditos diferidos mediante WalletPort, IdentityPort, NotificationPort, TripPort, WalletPort, active_trip_gps, auth_identity (+17 more)
 
-### Community 61 - "Contrato REST de Google"
+### Community 72 - "Despliegue en AWS"
+Cohesion: 0.08
+Nodes (25): Atributos y timeout del ALB, Balanceador y WebSocket, Bloqueo transaccional FOR UPDATE, Cliente OAuth Web y huella Android, Cloudflare R2 para demo en Rocky, Cloudflare Tunnel, Conexión desde android/, Demo privada en Rocky Linux (EC2) (+17 more)
+
+### Community 73 - "Reglas y entorno del proyecto"
+Cohesion: 0.08
+Nodes (24): Build y pruebas Go en Neon dev, Docker auxiliar con Mailpit y OSRM, Inspección de extensiones y esquema con SOPS, Verificación de APK y pruebas Android, Verificación de PostGIS y buckets en Neon dev, Verify Development Environment, Conexiones pooled y directas, Fuente unica de verdad (contexto_OR/) (+16 more)
+
+### Community 74 - "Handlers de viaje activo"
+Cohesion: 0.26
+Nodes (9): Handler, decodeBody(), mockPaymentHeader(), NewHandler(), parsePathID(), userFromRequest(), isProductionEnv(), TestMockPaymentOutcomeIgnoradoEnProduccion() (+1 more)
+
+### Community 75 - "Optimización Ola P1"
+Cohesion: 0.09
+Nodes (15): adminSummarySQL con COUNT FILTER, Commit 1f5cfeb, executeDigitalCharge, GET /admin/availability de solo lectura, GetTripForQuote, Nginx unprivileged en puerto 8080, Ola P1 de optimizaciones, pickAvailableReviewerSQL con CROSS JOIN LATERAL (+7 more)
+
+### Community 76 - "Optimización Ola P3"
+Cohesion: 0.09
+Nodes (15): .table-wrap con scroll vertical, access_log off en recursos estáticos, Commit 57a4218, http.MaxBytesReader, itemsIndexed e items con key, limaDateFormatter, Montaje de LimitRequestBody en NewRouter, Pruebas documentadas en la ola P3 (+7 more)
+
+### Community 79 - "Optimización Ola P0"
+Cohesion: 0.11
+Nodes (15): Commit 1439be0, GET /admin/driver/requests/{solicitud_id}/documents, GET /admin/identity/requests/{id}/documents, GET /admin/reports/{id}/documents, InlinePresignedStorage, loadItemDocuments, Migración de índices de rendimiento P0, NextPollInterval (+7 more)
+
+### Community 80 - "Google Credential Manager"
+Cohesion: 0.12
+Nodes (6): Cancelled, Error, findActivity(), GoogleSignInHelper, GoogleSignInResult, Success
+
+### Community 82 - "Subidas firmadas y pruebas"
+Cohesion: 0.13
+Nodes (11): smtpOTPProvider, recordOTP, isSMTPAddress(), newSMTPOTPProvider(), serveSMTPTestPeer(), TestSMTPOTPRequiresTLSBeforeAuthenticating(), ProvidersConfig, buildOTPEmailBody() (+3 more)
+
+### Community 83 - "Configuración y pruebas Neon"
+Cohesion: 0.15
+Nodes (21): doJSONRequest(), TestEndToEndNeonModulesConnected(), main(), run(), getEnvDefault(), getFirstEnvDefault(), getFirstEnvRaw(), Load() (+13 more)
+
+### Community 84 - "Verificación y migraciones SQL"
+Cohesion: 0.10
+Nodes (19): calificacion, documento_privado, fn_validar_calificacion(), idx_calificacion_evaluado, idx_verificacion_identidad_asignado, pais, trg_identidad_updated, trg_validar_calificacion (+11 more)
+
+### Community 85 - "Integraciones externas y producción"
+Cohesion: 0.11
+Nodes (21): Índice de documentación, RoutingProvider, Adaptadores Culqi y Mercado Pago propuestos, Adaptadores mock deshabilitados en staging y producción, Credenciales SMTP de Amazon SES, Firebase Cloud Messaging, Flujo técnico OSRM + PostGIS, IdentityProvider (IDENTITY_PROVIDER=mock) (+13 more)
+
+### Community 86 - "Contrato REST de Google"
 Cohesion: 0.11
 Nodes (20): auth_identity, GET /driver/status, GET /identity/verification, GET / PATCH /me, GET / POST / PATCH / DELETE /me/emergency-contacts, POST /admin/driver/{solicitud_id}/review, POST /admin/identity/{id}/review, POST /auth/google (+12 more)
 
-### Community 62 - "Contratos de reservas y pagos"
-Cohesion: 0.10
-Nodes (21): DELETE /requests/{id}, Endpoints REST por módulo, GET /reservations/mine, GET /trips/{id}, GET /trips/search, GET /wallets, GET /wallets/{tipo}/movements, payments_wallets (+13 more)
+### Community 87 - "Autenticador de tokens Android"
+Cohesion: 0.18
+Nodes (6): Autenticación compartida y reintentos offline, AuthInterceptor, isPublicCredentialPath(), RefreshTokenPayload, RefreshTokensBody, TokenAuthenticator
 
-### Community 63 - "Google Credential Manager"
-Cohesion: 0.13
-Nodes (6): Cancelled, Error, findActivity(), GoogleSignInHelper, GoogleSignInResult, Success
-
-### Community 64 - "Indicadores de carga"
+### Community 88 - "Indicadores de carga"
 Cohesion: 0.21
 Nodes (18): shimmerEffect(), SkeletonBlock(), SkeletonCard(), SkeletonCircle(), SkeletonContentHost(), SkeletonFor(), SkeletonFrame(), SkeletonLine() (+10 more)
 
-### Community 65 - "Servicios locales auxiliares"
+### Community 89 - "Cliente WebSocket de Android"
+Cohesion: 0.18
+Nodes (3): RealtimeWebSocketClient, WsClientMessage, WsEventEnvelope
+
+### Community 90 - "Servicios locales auxiliares"
 Cohesion: 0.10
-Nodes (19): container_name, image, networks, ports, restart, networks, rutacompartida_net, command (+11 more)
+Nodes (19): container_name, image, networks, ports, restart, networks, oneroute_net, driver (+11 more)
 
-### Community 66 - "Firma y sesión JWT"
-Cohesion: 0.13
-Nodes (12): NewHandler(), TestDriverWriteRoutesEnforceActiveRestrictions(), newServiceWithMock(), TestHandlerPreviewRouteRechazaJSONInvalido(), TestHandlerPreviewRouteRespondeEnvelope(), TestPreviewRouteDevuelvePolilineaYMetricas(), newTestManager(), TestAccessTokenSignAndParse() (+4 more)
+### Community 91 - "Reglas de negocio OneRoute"
+Cohesion: 0.11
+Nodes (20): Cancelaciones y no-show, Core compartido, División del equipo (6 personas en paralelo), Doble confirmación de reservas, Kotlin + Jetpack Compose Material 3, Límite de tres intentos por viaje, Modificaciones y finalización anticipada, Monolito modular Go (+12 more)
 
-### Community 67 - "Autenticador de tokens Android"
-Cohesion: 0.22
-Nodes (6): Autenticación compartida y reintentos offline, AuthInterceptor, isPublicCredentialPath(), RefreshTokenPayload, RefreshTokensBody, TokenAuthenticator
+### Community 92 - "Pasarela de pagos Go"
+Cohesion: 0.19
+Nodes (9): ChargeRequest, ChargeResult, PaymentGateway, RefundResult, WithdrawalRequest, WithdrawalResult, Dependencies, paymentGatewaySpy (+1 more)
 
-### Community 68 - "Búsqueda en Lakebase"
+### Community 93 - "Búsqueda en Lakebase"
 Cohesion: 0.12
 Nodes (3): Full-Text Search with BM25 Ranking, Hybrid Search, Semantic Vector Search
 
-### Community 69 - "Verificación del token Google"
-Cohesion: 0.19
-Nodes (8): GoogleIdentity, GoogleJWKSIDTokenVerifier, stubGoogleVerifier, audienceMatches(), NewGoogleJWKSIDTokenVerifier(), NewGoogleJWKSIDTokenVerifierWithURL(), parseCacheControlMaxAge(), parseRSAPublicKey()
+### Community 94 - "Reportes administrativos y documentos"
+Cohesion: 0.20
+Nodes (10): clearAdminReportDocumentKeys(), AdminReportCommunicationDTO, AdminReportDefenseDTO, AdminReportDocumentsDTO, AdminReportDTO, AdminReportEvidenceDTO, AdminReportInvestigationDTO, AdminReportPartyDTO (+2 more)
 
-### Community 70 - "Tablas de viajes"
-Cohesion: 0.12
-Nodes (17): enlace_seguimiento, idx_ruta_geometria_gist, idx_ruta_punto_ubicacion_gist, idx_viaje_conductor_estado, idx_viaje_parada_ubicacion_gist, idx_viaje_parada_viaje_fraccion, idx_viaje_ruta, idx_viaje_ruta_operativa_gist (+9 more)
-
-### Community 71 - "Handlers de pagos"
-Cohesion: 0.21
-Nodes (9): decodeOptionalJSON(), NewHandler(), normalizeSimulatedOutcome(), parseIdempotencyHeader(), parseUUIDParam(), requireUserID(), effectiveSimulatedOutcome(), isProductionEnv() (+1 more)
-
-### Community 72 - "Infraestructura compartida Go"
-Cohesion: 0.12
-Nodes (15): Créditos diferidos mediante WalletPort, Descarga privada con autorización y TTL, Especificación técnica de internal/shared/, Proyección sobre una ruta PostGIS, Rotación y revocación de refresh tokens, Scheduler con bloqueo SKIP LOCKED, shared/auth, shared/config (+7 more)
-
-### Community 73 - "Despliegue en AWS"
-Cohesion: 0.12
-Nodes (17): Atributos y timeout del ALB, Balanceador y WebSocket, Cliente OAuth Web y huella Android, Cloudflare R2 para demo en Rocky, Cloudflare Tunnel, Conexión desde android/, Demo privada en Rocky Linux (EC2), Despliegue de OneRoute en AWS (+9 more)
-
-### Community 74 - "Tablas de billeteras"
+### Community 95 - "Cálculo y geometrías de rutas"
 Cohesion: 0.18
-Nodes (16): billetera, fn_proteger_movimiento_billetera(), fn_validar_recarga_billetera(), fn_validar_retiro_billetera(), idx_movimiento_billetera, idx_recarga_billetera_usuario, moneda, movimiento_billetera (+8 more)
+Nodes (13): formatCoord(), RouteGeometry, HaversineKm(), PointsToLineStringEWKT(), TestHaversineKm(), TestPointsToLineStringEWKT(), validatePoint(), collectAndValidatePoints() (+5 more)
 
-### Community 75 - "Enlaces privados firmados"
-Cohesion: 0.18
-Nodes (10): Config, ProvidersConfig, formatAttachmentDisposition(), validateDownloadTTL(), AppConfig, DBConfig, JWTConfig, RoutingConfig (+2 more)
+### Community 96 - "Middleware HTTP compartido"
+Cohesion: 0.14
+Nodes (11): acceptsGzip(), Gzip(), IPKeyFunc(), isTrustedProxy(), isUpgradeRequest(), remoteHost(), RequestID(), sanitizeRequestID() (+3 more)
 
-### Community 76 - "Contrato REST de mensajería"
+### Community 97 - "Guía de pantallas Android"
+Cohesion: 0.13
+Nodes (4): addVaryHeader(), shouldCompressStatus(), gzipResponseWriter, responseRecorder
+
+### Community 98 - "Persistencia de soporte y chat"
+Cohesion: 0.14
+Nodes (16): chat_reserva, idx_chat_reserva, idx_mensaje_chat_fecha, idx_mensaje_chat_ubicacion_gist, idx_ticket_usuario, mensaje_chat, mensaje_reporte, ticket_adjunto (+8 more)
+
+### Community 99 - "Pruebas de contabilidad de viajes"
+Cohesion: 0.13
+Nodes (15): normalizeSimulatedOutcome(), validWalletType(), validWithdrawalMethod(), calculateRideAccounting(), effectiveSimulatedOutcome(), isProductionEnv(), floatPointer(), floatTimePointer() (+7 more)
+
+### Community 101 - "Consultas de viajes del conductor"
+Cohesion: 0.17
+Nodes (8): healthResponseEnvelope, Envelope, ErrorBody, Meta, DriverTripResponse, ListDriverTripsQuery, ListRoutesQuery, RouteSummaryResponse
+
+### Community 102 - "Contrato REST de mensajería"
 Cohesion: 0.12
 Nodes (16): GET /chats, GET /chats/{reserva_id}/messages, GET /notifications, GET / POST /support/tickets, GET / POST /support/tickets/{id}/messages, GET / PUT /notifications/preferences, GET /reports/received, messaging_safety_support (+8 more)
 
-### Community 77 - "Tablas de reportes"
+### Community 103 - "Modelos de soporte Android"
+Cohesion: 0.14
+Nodes (12): FaqArticle, FaqTopic, PaymentKind, CASH, GOOGLE_PAY, MASTERCARD, MIXED, VISA (+4 more)
+
+### Community 106 - "Reportes, evidencias y descargos"
 Cohesion: 0.17
 Nodes (15): categoria_reporte, descargo, descargo_evidencia, fn_proteger_evidencia_reporte(), fn_proteger_reporte_original(), fn_validar_plazo_descargo(), idx_reporte_reportado, reporte (+7 more)
 
-### Community 78 - "Almacenamiento simulado y URLs"
+### Community 107 - "Perfil y documentos del conductor"
 Cohesion: 0.17
-Nodes (15): documento_conductor, fn_actualizar_updated_at(), fn_validar_viaje(), idx_documento_conductor_vehiculo, idx_vehiculo_conductor, perfil_conductor, solicitud_conductor, trg_billetera_updated (+7 more)
+Nodes (15): documento_conductor, fn_actualizar_updated_at(), idx_documento_conductor_vehiculo, idx_solicitud_conductor_asignado, idx_vehiculo_conductor, perfil_conductor, solicitud_conductor, trg_billetera_updated (+7 more)
 
-### Community 79 - "Sincronización Go Android"
-Cohesion: 0.17
-Nodes (6): MockStorage, generateSafeObjectKey(), buildPublicURL(), sanitizeKey(), MockObject, objectID
+### Community 108 - "Scheduler y pruebas"
+Cohesion: 0.18
+Nodes (14): setupIntegrationFixture(), testDatabaseURL(), TestDeactivateExpiredTrackingLinksOnceIntegration(), TestExpireRequestsAndHoldsOnceIntegration(), TestPublishDelayedRatingsOnceIntegration(), TestPurgeOldGPSPointsOnceIntegration(), TestReleaseScheduledCreditsOnceIntegration(), isNilInterface() (+6 more)
 
-### Community 80 - "Servicios de plataforma Neon"
-Cohesion: 0.14
-Nodes (13): active_trip_gps y operaciones de viaje, auth_identity y autenticación Android, Carga y descarga S3 con URLs prefirmadas, Contrato de DTO entre Go y Kotlin, Estados y errores en Compose, Full-Stack Sync Workflow, messaging_safety_support y ayuda, payments_wallets y tres billeteras (+5 more)
-
-### Community 81 - "Capacidad por tramo"
+### Community 109 - "Capacidad por tramo"
 Cohesion: 0.14
 Nodes (3): Neon Auth Guidance, Type-Safe Env Vars with parseEnv, Neon Platform Overview
 
-### Community 82 - "Cliente S3 de objetos"
+### Community 111 - "Billeteras y movimientos SQL"
+Cohesion: 0.22
+Nodes (14): billetera, fn_proteger_movimiento_billetera(), fn_validar_recarga_billetera(), fn_validar_retiro_billetera(), idx_movimiento_billetera, idx_recarga_billetera_usuario, moneda, movimiento_billetera (+6 more)
+
+### Community 112 - "Capacidad por segmento de viaje"
 Cohesion: 0.15
 Nodes (11): fn_validar_capacidad_reserva(), fn_validar_capacidad_segmento(), fn_validar_viaje_segmento(), idx_reserva_segmento_reserva, idx_viaje_segmento_destino_gist, idx_viaje_segmento_origen_gist, idx_viaje_segmento_viaje, reserva_segmento (+3 more)
 
-### Community 84 - "Contrato REST de seguimiento"
-Cohesion: 0.33
-Nodes (14): División del equipo (6 personas en paralelo), BookingPort, IdentityPort, NotificationPort, shared/contracts (puertos entre los 6 módulos), TripPort, WalletPort, active_trip_gps (+6 more)
-
-### Community 85 - "Emisión y entrega OTP"
-Cohesion: 0.14
-Nodes (14): active_trip_gps, DELETE /tracking-links/{id}, GET /tracking/{token}, POST /reservations/{id}/arrived, POST /reservations/{id}/board, POST /reservations/{id}/cancel, POST /reservations/{id}/early-finish, POST /reservations/{id}/extend-wait (+6 more)
-
-### Community 86 - "Salas y concurrencia WebSocket"
-Cohesion: 0.22
-Nodes (6): recordOTP, replaceOTP(), buildOTPEmailBody(), OTPMessage, sanitizeHeaderValue(), MailpitConsoleOTPProvider
-
-### Community 87 - "Controlador Android de rutas"
-Cohesion: 0.41
-Nodes (13): NewHub(), TripRoom(), UserRoom(), TestClientMessageDispatchGPSAndChat(), TestConcurrentPublishersSubscribersAndCleanShutdown(), testLogger(), TestMockPushProviderDeliversNotificationOverWS(), TestRoomSubscriptionAuthAndTripBroadcast() (+5 more)
-
-### Community 89 - "Pruebas de mapas Android"
-Cohesion: 0.17
-Nodes (12): Logotipo de OneRoute alta resolución, Logotipo de OneRoute baja resolución, Icono OneRoute redondeado hdpi, Icono OneRoute circular hdpi, Icono OneRoute redondeado mdpi, Icono OneRoute circular mdpi, Icono OneRoute redondeado xhdpi, Icono OneRoute circular xhdpi (+4 more)
-
-### Community 92 - "Pruebas integradas de reservas"
-Cohesion: 0.20
-Nodes (12): comision_viaje, idx_comision_viaje_conductor, idx_pago_estado, idx_pago_reserva, metodo_pago, pago, pago_intento, reembolso (+4 more)
-
-### Community 93 - "Pasarela de pagos simulada"
+### Community 113 - "Tareas periódicas del backend"
 Cohesion: 0.21
-Nodes (10): NewHandler(), createBookingFixtures(), openDevPool(), TestSearchBookingsIntegrationDisjointHoldExpiredAndPorts(), TestSearchBookingsIntegrationLifecycleAndConcurrency(), NewRepository(), TestRegisterRoutesEnforcesAuthOnProtectedEndpoints(), TestRegisterRoutesMountsAllModule3Endpoints() (+2 more)
+Nodes (5): Runner, NextPollInterval(), parseRetentionDaysJSON(), readRetentionDays(), TestAdaptivePollIntervalBackoff()
 
-### Community 94 - "Conexión Go con Neon"
+### Community 114 - "Guía del monorepo OneRoute"
+Cohesion: 0.14
+Nodes (14): Gestión de secretos en equipo (SOPS + age), Aplicacion movil Android (android/), Base de datos centralizada en Neon dev y Cloudflare R2, Colas FIFO de revisión, Comandos diarios del proyecto, Control administrativo de revisores, Despliegue en EC2 con Docker Compose y Cloudflare Tunnel, Documentacion tecnica (contexto_OR/) (+6 more)
+
+### Community 115 - "Servicios de plataforma Neon"
+Cohesion: 0.15
+Nodes (12): active_trip_gps y operaciones de viaje, auth_identity y autenticación Android, Carga y descarga S3 con URLs prefirmadas, Contrato de DTO entre Go y Kotlin, Estados y errores en Compose, Full-Stack Sync Workflow, messaging_safety_support y ayuda, payments_wallets y tres billeteras (+4 more)
+
+### Community 116 - "Reglas del repositorio"
+Cohesion: 0.17
+Nodes (13): Configuracion del subproyecto Android, Convenciones de recursos, navegacion y dominio, Pruebas y verificacion obligatoria, Regla obligatoria antes de avanzar, Reglas para Agentes en android/ (OneRoute Kotlin + Compose), Sistema visual y consistencia de frontend (obligatorio), Estandares Go, Neon Postgres y S3 Object Storage, Propiedad de carpetas y tablas (regla anti-conflictos) (+5 more)
+
+### Community 117 - "Handlers de identidad"
 Cohesion: 0.24
-Nodes (6): ChargeRequest, ChargeResult, MockPaymentGateway, RefundResult, WithdrawalRequest, WithdrawalResult
+Nodes (7): applicationResult, newFakePresignedStorage(), BucketTarget, PresignedUploadRequest, PresignedUploadResult, validateUploadRequest(), fakePresignedStorage
 
-### Community 98 - "Subidas firmadas y pruebas"
-Cohesion: 0.22
-Nodes (5): smtpOTPProvider, isSMTPAddress(), newSMTPOTPProvider(), serveSMTPTestPeer(), TestSMTPOTPRequiresTLSBeforeAuthenticating()
-
-### Community 99 - "Handlers de identidad"
-Cohesion: 0.27
-Nodes (6): applicationResult, BucketTarget, PresignedUploadRequest, PresignedUploadResult, validateUploadRequest(), fakePresignedStorage
-
-### Community 100 - "Contrato REST de rutas"
-Cohesion: 0.36
-Nodes (4): Handler, decode(), jsonAction(), respond()
-
-### Community 101 - "Guía de endpoints Go"
+### Community 118 - "Pagos y reembolsos SQL"
 Cohesion: 0.18
-Nodes (11): GET /routes/mine, GET /trips/{id}/requests, GET /trips/mine/driver, PATCH /trips/{id}/accepting, POST /requests/{id}/accept, POST /requests/{id}/reject, POST /routes, POST /routes/preview (+3 more)
+Nodes (13): comision_viaje, idx_comision_viaje_conductor, idx_pago_estado, idx_pago_reserva, metodo_pago, pago, pago_intento, reembolso (+5 more)
 
-### Community 102 - "Almacenamiento ramificado Neon"
+### Community 119 - "Emisión y entrega OTP"
+Cohesion: 0.15
+Nodes (13): active_trip_gps, DELETE /tracking-links/{id}, GET /tracking/{token}, POST /reservations/{id}/arrived, POST /reservations/{id}/cancel, POST /reservations/{id}/early-finish, POST /reservations/{id}/extend-wait, POST /reservations/{id}/no-show (+5 more)
+
+### Community 122 - "Pruebas de pasarela de pagos"
+Cohesion: 0.23
+Nodes (11): newPaymentTestFixture(), TestProcessTipPaymentChargesDigitalOutsideTxWhenTxIsNil(), TestRetryPaymentChargesDigitalOutsideTx(), TestSettleRidePaymentChargesDigitalOutsideTxWhenTxIsNil(), TestSettleRidePaymentPreservesAtomicFlowWhenTxProvided(), NewPort(), NewPortWithGateway(), NewService() (+3 more)
+
+### Community 124 - "TrackingController.kt"
+Cohesion: 0.27
+Nodes (4): GpsWsPayload, RealtimeTrackingSocket, StatusWsPayload, TrackingSocket
+
+### Community 126 - "search_bookings/dto.go"
+Cohesion: 0.35
+Nodes (10): CancelRequestResponse, MyBookingsResponse, PendingRequestItemDTO, ReservationItemDTO, SearchTripItem, TripDetailResponse, TripDriverDTO, TripSegmentDTO (+2 more)
+
+### Community 127 - "Almacenamiento ramificado Neon"
 Cohesion: 0.20
 Nodes (9): Arquitectura de cuatro capas Go, Backend Module Endpoint Workflow, DTO con campos JSON, Handler y envelope HTTP, Propiedad de tablas por módulo, Pruebas de endpoints en Go, Repositorio pgx con bloqueo e idempotencia, Router chi y middlewares de autorización (+1 more)
 
-### Community 107 - "Guía de pruebas OneRoute"
-Cohesion: 0.36
-Nodes (8): integrationRepo(), requireSeed(), rollbackTx(), TestIntegrationCalificacionCiega(), TestIntegrationEnlaceSeguimiento(), TestIntegrationIdempotenciaLoteGPS(), TestIntegrationNoShowAntesDelVencimiento(), NewRepository()
+### Community 132 - "DocumentStatus"
+Cohesion: 0.22
+Nodes (8): DocumentStatus, APPROVED, EXPIRING, VALID, VERIFIED, UserProfile, VehicleInfo, VerificationDocument
 
-### Community 108 - "Actividad principal Android"
+### Community 133 - "investigacion"
+Cohesion: 0.22
+Nodes (10): apelacion_sancion, fn_validar_plazo_apelacion(), idx_investigacion_responsable_estado, idx_restriccion_preventiva_activa, idx_sancion_usuario, investigacion, restriccion_preventiva, sancion (+2 more)
+
+### Community 134 - "Optimización de ingestión GPS y geometrías operativas"
+Cohesion: 0.18
+Nodes (6): InsertGPSPointsBatch, OSRM overview=simplified, PresignedFileUploader.readAndPrepareUri, PresignedFileUploader.uploadFile, ProjectPointOnTripRoute, TripGPSMeta
+
+### Community 135 - "Estabilidad de Compose y shimmer en fase de dibujo"
+Cohesion: 0.20
+Nodes (3): AppState con derivedStateOf, LocalShimmerProgress, SkeletonContentHost con graphicsLayer
+
+### Community 136 - "Actividad principal Android"
 Cohesion: 0.22
 Nodes (8): Build and Run Tests Guide, Concurrencia de la última plaza, Conversión de pago digital a efectivo, Hold de sesenta segundos y cancelación en cascada, Idempotencia de eventos offline, Inmutabilidad de reportes y plazo de descargo, Límite de tres intentos, Pruebas de estado Android con JUnit
 
-### Community 110 - "Secretos SOPS y age"
-Cohesion: 0.22
-Nodes (4): spyDownloadStorage, PresignedStorage, buildObjectPublicURL(), TestBuildObjectPublicURL()
+### Community 137 - "mockPublisher"
+Cohesion: 0.31
+Nodes (3): fakeHub, mockPublisher, publishedEvent
 
-### Community 111 - "Consultas espaciales PostGIS"
+### Community 139 - "dashboard"
 Cohesion: 0.22
-Nodes (9): Alcance y principio de seguridad, Configuración inicial y cifrado (Líder técnico), Flujo diario del equipo (en memoria, sin .env en disco), Generación de llaves por integrante (una sola vez), Gestión de secretos en equipo (SOPS + age), Instalación de herramientas (age y sops), Reglas anti-filtración (equipo y agentes de IA), Salida de un integrante y rotación obligatoria (+1 more)
+Nodes (9): build, context, build, cpus, depends_on, mem_limit, ports, restart (+1 more)
 
-### Community 112 - "Ramas de base Neon"
+### Community 140 - "repository_p2_test.go"
+Cohesion: 0.25
+Nodes (6): TestPresignedDownloadsAndDiasRestantes(), computeDiasRestantes(), limaLocation(), TestLimaLocationCachesPointer(), getLimaLocation(), p2StubRow
+
+### Community 141 - "insertDelayedCredit"
+Cohesion: 0.31
+Nodes (6): TestInsertDelayedCreditUsesProgramadoStatus(), TestReadMinCommissionBalanceConfigKeyPrecedence(), insertDelayedCredit(), parseConfigFloat(), readMinCommissionBalance(), dbQuerier
+
+### Community 142 - "Captura de respuestas HTTP"
+Cohesion: 0.42
+Nodes (4): parseLimaDateRange(), scanTripSearchRows(), SearchTripsQuery, tripSearchRow
+
+### Community 143 - "Optimización de renderizado y empaquetado Android"
+Cohesion: 0.22
+Nodes (6): attachDebugLogging por variante, Caché de mosaicos de osmdroid, Conjuntos de fuentes Android src/release, desiredOverlayKey, Logo OneRoute en WebP, markerBitmapCache de OneRouteMapView
+
+### Community 144 - "Ramas de base Neon"
 Cohesion: 0.25
 Nodes (7): EXPLAIN en Neon dev, GEOGRAPHY SRID 4326, Orden longitud latitud, PostGIS Spatial Query Guide, ST_Length y distancia de subtramo, ST_LineLocatePoint y fracciones de ruta, Validación de capacidad y restricciones SQL
 
-### Community 116 - "Consulta de viajes disponibles"
+### Community 148 - "Consulta de viajes disponibles"
 Cohesion: 0.25
-Nodes (7): build, ports, restart, context, name, services, api
+Nodes (7): cpus, mem_limit, ports, restart, name, services, api
 
-### Community 117 - "Captura de respuestas HTTP"
-Cohesion: 0.46
-Nodes (3): scanTripSearchRows(), SearchTripsQuery, tripSearchRow
+### Community 149 - "Búsqueda de viajes con PostGIS y predicados indexables"
+Cohesion: 0.25
+Nodes (4): parseLimaDateRange, TestRepositorySQLFixes, limaLocation con sync.Once, TestLimaLocationCachesPointer
 
-### Community 119 - "Revisión de código"
+### Community 150 - "Revisión de código"
 Cohesion: 0.29
 Nodes (6): Android Compose Screen Workflow, AppState y reglas de negocio, AppTopBar y AppMenuDrawerContent, Compilación y JUnit de Android, Localización peruana, Scaffold y componentes Compose compartidos
 
-### Community 120 - "Prueba instrumental Android"
+### Community 151 - "Prueba instrumental Android"
 Cohesion: 0.29
 Nodes (7): Auditoría de localización peruana, Auditoría de límites por módulo, Auditoría de sincronización Backend y Android, Pre-Commit and PR Code Quality Review, Revisión de secretos SOPS, Revisión de seguridad y robustez Go, Verificación de builds y pruebas
 
-### Community 122 - "Proveedores de identidad y OTP"
+### Community 153 - "Temporizadores en composables hoja"
 Cohesion: 0.33
-Nodes (3): storageHealthSpy, checkStorageHealth(), StorageProvider
+Nodes (6): HoldCountdownPill, HoldCountdownProgressBar, IncomingRequestsCountdownPill, NoShowWaitCountdownPill, OtpResendCountdownRow, PendingRequestCountdownPill
 
-### Community 123 - "Reglas de pagos"
-Cohesion: 0.29
-Nodes (7): Credenciales SMTP de Amazon SES, IdentityProvider (IDENTITY_PROVIDER=mock), OTPProvider (OTP_PROVIDER=mailpit_console), Restricciones del sandbox, SMTP con STARTTLS y Amazon SES, Verificación de identidad con proveedor KYC, Verificación DNI y Envío de OTP Mock
-
-### Community 124 - "Tema visual OneRoute"
-Cohesion: 0.38
-Nodes (4): Billeteras y comisión, Métodos y momento del cobro, Pagos, saldos y comisiones, Saldo del pasajero y promociones
-
-### Community 126 - "Verificación de entorno local"
+### Community 155 - "Verificación de entorno local"
 Cohesion: 0.33
 Nodes (6): Escenarios BDD Dado Cuando Entonces, Implementación TDD Verde, Pruebas Go table-driven y JUnit4, Refactor y verificación de regresiones, Reglas de negocio y casos límite, TDD + BDD Development Workflow
 
-### Community 127 - "Búsqueda con Drizzle"
-Cohesion: 0.33
-Nodes (6): Build y pruebas Go en Neon dev, Docker auxiliar con Mailpit y OSRM, Inspección de extensiones y esquema con SOPS, Verificación de APK y pruebas Android, Verificación de PostGIS y buckets en Neon dev, Verify Development Environment
+### Community 161 - "categoria_notificacion"
+Cohesion: 0.40
+Nodes (6): categoria_notificacion, fn_validar_preferencia_notificacion(), idx_notificacion_usuario_fecha, notificacion, preferencia_notificacion, trg_validar_preferencia_notificacion
 
-### Community 131 - "Sonda de salud Compose"
-Cohesion: 0.33
-Nodes (3): BreakdownRow(), PublishErrorBanner(), SeatBox()
-
-### Community 132 - "Pruebas de errores HTTP"
+### Community 162 - "Pruebas de errores HTTP"
 Cohesion: 0.33
 Nodes (6): healthcheck, interval, retries, start_period, test, timeout
 
-### Community 133 - "Pruebas de correo SMTP"
-Cohesion: 0.33
-Nodes (3): WithMaxBytes(), TestDecodeJSON(), DecodeOption
-
-### Community 135 - "Proyectos reclamables Neon"
-Cohesion: 0.33
-Nodes (6): Ejecución de migraciones versionadas, Esquema inicial, seeds y migraciones (goose), Esquema y catálogos base de Neon, Goose con conexión directa validada, Goose v3.29.0, Verificación rápida de conectividad contra Neon (dev)
-
-### Community 138 - "Tablas de soporte"
+### Community 163 - "Ejecución de migraciones"
 Cohesion: 0.40
-Nodes (5): alerta_sos, alerta_sos_destinatario, contacto_emergencia, idx_alerta_sos_ubicacion_gist, uq_contacto_emergencia_principal
+Nodes (6): logging, logging, driver, options, max-file, max-size
 
-### Community 139 - "Rotación de logs Docker"
-Cohesion: 0.50
-Nodes (5): idx_ticket_usuario, ticket_adjunto, ticket_mensaje, ticket_soporte, trg_ticket_updated
-
-### Community 140 - "Ejecución de migraciones"
+### Community 170 - "NewRoutingProvider"
 Cohesion: 0.40
-Nodes (5): logging, driver, options, max-file, max-size
+Nodes (5): TestPreviewRouteContraOSRMReal(), TestMockRoutingProvider_AndFactory(), TestOSRMProvider_ComputeRoute(), NewOSRMProvider(), NewRoutingProvider()
 
-### Community 141 - "Registro y conductores"
+### Community 171 - "20261202000001_add_google_identity.sql"
+Cohesion: 0.60
+Nodes (4): identidad_google, idx_reto_google_sesion, idx_reto_google_vencimiento, reto_google
+
+### Community 172 - "Registro y conductores"
 Cohesion: 0.50
 Nodes (4): fail(), GOOSE_DBSTRING, GOOSE_DRIVER, migrate.sh script
 
-### Community 142 - "Wrapper de Gradle"
+### Community 173 - "Debounce, selección incremental y limpieza de sesión del dashboard"
 Cohesion: 0.40
-Nodes (3): Habilitación del conductor, Registro y verificación, Usuarios, identidad y conductores
+Nodes (3): closeDocumentModal, clearSession y limpieza del DOM, searchDebounceTimer de 180 ms
 
-### Community 143 - "Flujo OSRM PostGIS"
+### Community 174 - "AuthSnapshot consolidado de 15 segundos"
+Cohesion: 0.50
+Nodes (3): AuthSnapshotFromContext, InvalidateSession e InvalidateUser, queryAuthSnapshot
+
+### Community 175 - "Flujo OSRM PostGIS"
 Cohesion: 0.40
 Nodes (4): creation_rules, key_groups, path_regex, age
 
-### Community 145 - "Indicador de rol"
+### Community 177 - "OneRoute Android logo"
 Cohesion: 0.50
-Nodes (4): Flujo técnico OSRM + PostGIS, ¿Por qué OSRM?, Proyección de geometría OSRM mediante PostGIS, Ruteo y Polilíneas: OSRM + PostGIS (Elegido para MVP)
+Nodes (4): Solid blue background, OneRoute Android logo, Paired circular shapes above the vehicle, White vehicle silhouette with two dark wheels
 
 ## Knowledge Gaps
-- **270 isolated node(s):** `INICIO`, `BUSCAR`, `MIS_VIAJES`, `PERFIL`, `HOME` (+265 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 847 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **42 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **436 isolated node(s):** `GET /routes/mine`, `GET /trips/{id}/requests`, `GET /trips/mine/driver`, `PATCH /trips/{id}/accepting`, `POST /routes` (+431 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1095 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **64 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Backend Module Endpoint Workflow` connect `Almacenamiento ramificado Neon` to `Servicios de plataforma Neon`, `Revisión de código`?**
-  _High betweenness centrality (0.328) - this node is a cross-community bridge._
-- **What connects `INICIO`, `BUSCAR`, `MIS_VIAJES` to the rest of the system?**
-  _270 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `Arranque del backend` be split into smaller, more focused modules?**
-  _Cohesion score 0.05307791322783372 - nodes in this community are weakly interconnected._
-- **Why does `Full-Stack Sync Workflow` connect `Servicios de plataforma Neon` to `Verificación de entorno local`, `Autenticador de tokens Android`, `Almacenamiento ramificado Neon`, `Revisión de código`?**
-  _High betweenness centrality (0.237) - this node is a cross-community bridge._
+  _High betweenness centrality (0.349) - this node is a cross-community bridge._
+- **What connects `GET /routes/mine`, `GET /trips/{id}/requests`, `GET /trips/mine/driver` to the rest of the system?**
+  _436 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `Pantallas de la aplicación` be split into smaller, more focused modules?**
-  _Cohesion score 0.06679586563307494 - nodes in this community are weakly interconnected._
-- **Why does `WithTx()` connect `Errores y reglas transaccionales` to `Arranque del backend`, `Transacciones y repositorios SQL`, `Almacenamiento ramificado Neon`, `Sesiones y acceso Google`, `Servicios de dominio Go`, `Configuración del servidor`, `Servicios y pruebas Postgres`, `Validación de identidad`, `Prueba instrumental Android`, `Pasarela de pagos simulada`?**
-  _High betweenness centrality (0.226) - this node is a cross-community bridge._
+  _Cohesion score 0.07679200940070505 - nodes in this community are weakly interconnected._
+- **Why does `Full-Stack Sync Workflow` connect `Servicios de plataforma Neon` to `Estado principal de Android`, `Revisión de código`, `Autenticador de tokens Android`, `Verificación de entorno local`, `Almacenamiento ramificado Neon`?**
+  _High betweenness centrality (0.260) - this node is a cross-community bridge._
+- **Should `Errores y reglas transaccionales` be split into smaller, more focused modules?**
+  _Cohesion score 0.02804299525611001 - nodes in this community are weakly interconnected._
+- **Why does `WithTx()` connect `Errores y reglas transaccionales` to `Repositorios y consultas Go`, `Servicios de mensajería`, `Pruebas de integración de identidad`, `Pool y errores Postgres`, `Liquidación y reintentos de pagos`, `Respuestas y errores HTTP`, `Utilidades HTTP y pruebas`, `Validación de identidad`, `Tareas periódicas del backend`, `Recargas y servicios de billetera`, `Inicio de sesión y registro`, `Prueba instrumental Android`, `Servicios y pruebas Postgres`, `Almacenamiento ramificado Neon`?**
+  _High betweenness centrality (0.257) - this node is a cross-community bridge._
 - **Should `Componentes y navegación Compose` be split into smaller, more focused modules?**
-  _Cohesion score 0.04167393199651264 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.045312603813700086 - nodes in this community are weakly interconnected._
+
 ## Alcance y verificación
 
-- Revisión local de OneRoute: `19efb7f`.
-- Graphify excluyó `backend/.env.dev.enc`. La fuente Word se extrajo en texto convertido.
-- El entorno de colaboración no expuso el recuento de tokens de los subagentes. Los ceros son valores técnicos de la herramienta y el costo semántico no se pudo medir.
-- Diagnóstico bruto de aristas: 3502 con un extremo sin nodo, 0 sin un extremo definido, 99 autorreferencias y 1189 combinadas en la representación no dirigida.
-- El repositorio comparte el informe, el HTML y el JSON. La caché y la copia de texto convertida de `backend/RutaCompartida_Documentacion_Avance.docx` se conservan localmente.
+- Se revisaron 318 archivos del corpus. Se indexaron los cambios de 131 archivos y se retiraron 3 referencias a fuentes anteriores.
+- Graphify excluyó `backend/.env.dev.enc`. Se incluyó `backend/OneRoute_Documentacion_Avance.docx` mediante la conversión local a Markdown.
+- Los agentes de extracción semántica no expusieron el recuento de tokens. El costo semántico no se pudo medir.
+- La extracción inicial produjo 3729 aristas con un extremo sin nodo y 1276 aristas adicionales para pares de nodos ya representados.
+- El JSON exportado tiene 0 aristas con extremos inexistentes y conserva 99 autorreferencias.
+- El repositorio comparte el informe, el HTML y el JSON. El manifiesto, la caché y la conversión del documento de Word se conservan localmente.
