@@ -2,6 +2,7 @@ package authidentity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -484,4 +485,164 @@ func TestAdminDocumentRoutesEnforceRolesAndValidateUUID(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAdminSummarySQLUsesSinglePassFilteredCTEs(t *testing.T) {
+	requiredCTEs := []string{
+		"WITH vi_stats AS",
+		"sc_stats AS",
+		"inv_stats AS",
+		"rep_stats AS",
+		"usr_stats AS",
+		"FROM vi_stats, sc_stats, inv_stats, rep_stats, usr_stats",
+	}
+	for _, frag := range requiredCTEs {
+		if !strings.Contains(adminSummarySQL, frag) {
+			t.Fatalf("adminSummarySQL missing %q", frag)
+		}
+	}
+	if count := strings.Count(adminSummarySQL, "COUNT(*) FILTER (WHERE"); count != 14 {
+		t.Fatalf("expected 14 FILTER counts in adminSummarySQL, got %d", count)
+	}
+	for _, tbl := range []string{"FROM verificacion_identidad", "FROM solicitud_conductor", "FROM investigacion", "FROM reporte", "FROM usuario"} {
+		if count := strings.Count(adminSummarySQL, tbl); count != 1 {
+			t.Fatalf("expected %q once in adminSummarySQL, got %d", tbl, count)
+		}
+	}
+}
+
+func TestPickAvailableReviewerSQLUsesCrossJoinLateral(t *testing.T) {
+	if !strings.Contains(pickAvailableReviewerSQL, "CROSS JOIN LATERAL") {
+		t.Fatalf("pickAvailableReviewerSQL must use CROSS JOIN LATERAL")
+	}
+	if !strings.Contains(pickAvailableReviewerSQL, "AND carga.carga_activa < er.max_pendientes") {
+		t.Fatalf("pickAvailableReviewerSQL must filter on carga.carga_activa")
+	}
+	if !strings.Contains(pickAvailableReviewerSQL, "ORDER BY carga.carga_activa ASC") {
+		t.Fatalf("pickAvailableReviewerSQL must order by carga.carga_activa")
+	}
+	for _, tbl := range []string{"FROM solicitud_conductor", "FROM verificacion_identidad", "FROM investigacion"} {
+		if count := strings.Count(pickAvailableReviewerSQL, tbl); count != 1 {
+			t.Fatalf("expected %q computed once via LATERAL, got %d", tbl, count)
+		}
+	}
+}
+
+type availabilityStubRow struct {
+	scan func(dest ...any) error
+}
+
+func (r availabilityStubRow) Scan(dest ...any) error {
+	return r.scan(dest...)
+}
+
+type availabilityStubDB struct {
+	execCalls int
+	queries   []string
+	fn        func(sql string) pgx.Row
+}
+
+func (db *availabilityStubDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	db.execCalls++
+	return pgconn.CommandTag{}, nil
+}
+
+func (db *availabilityStubDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (db *availabilityStubDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	db.queries = append(db.queries, sql)
+	return db.fn(sql)
+}
+
+func TestGetReviewerAvailabilityReadOnlyAndDefaults(t *testing.T) {
+	uid := uuid.New()
+
+	t.Run("missing empleado_revisor row returns defaults without INSERT", func(t *testing.T) {
+		stub := &availabilityStubDB{
+			fn: func(sql string) pgx.Row {
+				if strings.Contains(sql, "FROM empleado_revisor") {
+					return availabilityStubRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				return availabilityStubRow{scan: func(dest ...any) error {
+					*(dest[0].(*int)) = 2
+					*(dest[1].(*int)) = 3
+					*(dest[2].(*int)) = 1
+					return nil
+				}}
+			},
+		}
+
+		dto, err := getReviewerAvailabilityWithRunner(context.Background(), stub, uid)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stub.execCalls != 0 {
+			t.Fatalf("expected 0 Exec/INSERT calls on GET, got %d", stub.execCalls)
+		}
+		if len(stub.queries) != 2 {
+			t.Fatalf("expected 2 SELECT queries (miss + default load count), got %d", len(stub.queries))
+		}
+		if dto.UsuarioID != uid || !dto.Disponible || dto.MaxPendientes != 10 {
+			t.Fatalf("unexpected defaults: %+v", dto)
+		}
+		if dto.CargaConductor != 2 || dto.CargaDNI != 3 || dto.CargaReportes != 1 || dto.CargaActiva != 6 {
+			t.Fatalf("unexpected loads: %+v", dto)
+		}
+	})
+
+	t.Run("existing empleado_revisor row uses single SELECT", func(t *testing.T) {
+		now := time.Now().UTC()
+		stub := &availabilityStubDB{
+			fn: func(sql string) pgx.Row {
+				if !strings.Contains(sql, "FROM empleado_revisor") {
+					t.Fatalf("unexpected fallback query: %s", sql)
+				}
+				return availabilityStubRow{scan: func(dest ...any) error {
+					*(dest[0].(*uuid.UUID)) = uid
+					*(dest[1].(*bool)) = false
+					*(dest[2].(*int)) = 25
+					*(dest[3].(*int)) = 1
+					*(dest[4].(*int)) = 4
+					*(dest[5].(*int)) = 2
+					*(dest[6].(**time.Time)) = &now
+					return nil
+				}}
+			},
+		}
+
+		dto, err := getReviewerAvailabilityWithRunner(context.Background(), stub, uid)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stub.execCalls != 0 || len(stub.queries) != 1 {
+			t.Fatalf("expected 0 execs and 1 query, got execs=%d queries=%d", stub.execCalls, len(stub.queries))
+		}
+		if dto.Disponible || dto.MaxPendientes != 25 || dto.CargaActiva != 7 {
+			t.Fatalf("unexpected dto: %+v", dto)
+		}
+	})
+}
+
+func TestPasswordOperationsValidateAndHandleNilPoolBeforeTx(t *testing.T) {
+	svc := NewService(nil, nil, Dependencies{})
+
+	if _, err := svc.login(context.Background(), "user@example.com", "Password123!", nil); err == nil {
+		t.Fatal("expected unavailable error when repo is nil")
+	}
+	if _, err := svc.verifyOTP(context.Background(), verifyRequest{
+		otpRequest: otpRequest{Proposito: "recuperar_password", Destino: "user@example.com"},
+		Codigo:     "123456",
+		Password:   "short",
+	}); err == nil {
+		t.Fatal("expected bad request for short password before tx")
+	}
+	if _, err := svc.verifyOTP(context.Background(), verifyRequest{
+		otpRequest: otpRequest{Proposito: "recuperar_password", Destino: "user@example.com"},
+		Codigo:     "123456",
+		Password:   "ValidPassword123!",
+	}); err == nil {
+		t.Fatal("expected unavailable error when repo is nil after hashing password")
+	}
 }

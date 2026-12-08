@@ -9,6 +9,7 @@ import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.data.model.WalletTransaction
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -41,9 +42,39 @@ class PaymentsController(
     var remoteTransactions by mutableStateOf<List<WalletTransaction>>(emptyList())
         private set
 
-    fun syncWallets() {
+    private var syncJob: Job? = null
+    private var overviewJob: Job? = null
+
+    fun syncWalletOverviewOnly() {
         if (!state.isAuthenticated) return
-        scope.launch {
+        if (overviewJob?.isActive == true || syncJob?.isActive == true) return
+        overviewJob = scope.launch {
+            errorMessage = null
+            try {
+                when (val overviewRes = repository.getWallets()) {
+                    is ApiResult.Success -> {
+                        applyOverview(overviewRes.data)
+                        loadedFromBackend = true
+                    }
+                    is ApiResult.Failure -> {
+                        errorMessage = overviewRes.error.message
+                    }
+                }
+            } finally {
+                overviewJob = null
+            }
+        }
+    }
+
+    fun syncWallets(force: Boolean = false) {
+        if (!state.isAuthenticated) return
+        if (!force && syncJob?.isActive == true) return
+        if (force) {
+            syncJob?.cancel()
+        }
+        overviewJob?.cancel()
+        overviewJob = null
+        syncJob = scope.launch {
             busy = true
             errorMessage = null
             state.beginSectionLoad(DataSection.WALLET)
@@ -82,6 +113,7 @@ class PaymentsController(
             } finally {
                 state.finishSectionLoad(DataSection.WALLET, markLoaded = loadedFromBackend)
                 busy = false
+                syncJob = null
             }
         }
     }
@@ -117,7 +149,7 @@ class PaymentsController(
                 when (val res = repository.rechargeWallet(normalizedTipo, monto)) {
                     is ApiResult.Success -> {
                         val dto = res.data
-                        syncWallets()
+                        syncWallets(force = true)
                         state.endBlockingOperation()
                         onResult(
                             true,
@@ -172,7 +204,7 @@ class PaymentsController(
                 ) {
                     is ApiResult.Success -> {
                         val dto = res.data
-                        syncWallets()
+                        syncWallets(force = true)
                         state.endBlockingOperation()
                         onResult(
                             true,
@@ -266,7 +298,7 @@ class PaymentsController(
             try {
                 when (val res = repository.retryPayment(pagoId)) {
                     is ApiResult.Success -> {
-                        syncWallets()
+                        syncWallets(force = true)
                         state.endBlockingOperation()
                         onResult(true, "Pago actualizado: ${res.data.estado}.")
                     }
@@ -303,7 +335,7 @@ class PaymentsController(
             try {
                 when (val res = repository.switchToCash(pagoId, motivo)) {
                     is ApiResult.Success -> {
-                        syncWallets()
+                        syncWallets(force = true)
                         state.endBlockingOperation()
                         onResult(true, "Pago cambiado a efectivo. Pendiente de confirmacion del conductor.")
                     }
@@ -334,7 +366,7 @@ class PaymentsController(
             try {
                 when (val res = repository.confirmCash(pagoId)) {
                     is ApiResult.Success -> {
-                        syncWallets()
+                        syncWallets(force = true)
                         onResult(true, "Cobro en efectivo confirmado.")
                     }
                     is ApiResult.Failure -> {
@@ -353,6 +385,10 @@ class PaymentsController(
     }
 
     fun resetSession() {
+        syncJob?.cancel()
+        syncJob = null
+        overviewJob?.cancel()
+        overviewJob = null
         busy = false
         errorMessage = null
         retainedCredits = emptyList()

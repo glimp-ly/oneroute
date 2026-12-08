@@ -130,6 +130,58 @@ const (
 		FROM verificacion_identidad
 		WHERE usuario_id = ANY($1)
 		ORDER BY usuario_id, created_at DESC, id DESC`
+
+	adminSummarySQL = `
+		WITH vi_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE estado IN ('pendiente', 'en_revision')) AS dni_pendientes,
+				COUNT(*) FILTER (WHERE estado = 'aprobado') AS dni_aprobados,
+				COUNT(*) FILTER (WHERE estado IN ('pendiente', 'en_revision') AND asignado_a = $1) AS mis_dni_pendientes,
+				COUNT(*) FILTER (WHERE estado IN ('pendiente', 'en_revision') AND asignado_a IS NULL) AS cola_dni_sin_asignar
+			FROM verificacion_identidad
+		),
+		sc_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE estado IN ('pendiente', 'en_revision')) AS conductor_pendientes,
+				COUNT(*) FILTER (WHERE estado = 'aprobado') AS conductor_aprobados,
+				COUNT(*) FILTER (WHERE estado = 'rechazado') AS conductor_rechazados,
+				COUNT(*) FILTER (WHERE estado IN ('pendiente', 'en_revision') AND asignado_a = $1) AS mis_conductores_pendientes,
+				COUNT(*) FILTER (WHERE estado IN ('pendiente', 'en_revision') AND asignado_a IS NULL) AS cola_conductores_sin_asignar
+			FROM solicitud_conductor
+		),
+		inv_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE estado IN ('abierta', 'en_proceso') AND responsable_id = $1) AS mis_reportes_pendientes,
+				COUNT(*) FILTER (WHERE estado IN ('abierta', 'en_proceso') AND responsable_id IS NULL) AS cola_reportes_sin_asignar
+			FROM investigacion
+		),
+		rep_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE estado IN ('recibido', 'en_revision', 'esperando_descargo')) AS reportes_pendientes,
+				COUNT(*) FILTER (WHERE estado IN ('resuelto', 'archivado')) AS reportes_resueltos
+			FROM reporte
+		),
+		usr_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE estado = 'activo') AS total_usuarios
+			FROM usuario
+		)
+		SELECT
+			vi_stats.dni_pendientes,
+			vi_stats.dni_aprobados,
+			sc_stats.conductor_pendientes,
+			sc_stats.conductor_aprobados,
+			sc_stats.conductor_rechazados,
+			usr_stats.total_usuarios,
+			sc_stats.mis_conductores_pendientes,
+			vi_stats.mis_dni_pendientes,
+			inv_stats.mis_reportes_pendientes,
+			sc_stats.cola_conductores_sin_asignar,
+			vi_stats.cola_dni_sin_asignar,
+			inv_stats.cola_reportes_sin_asignar,
+			rep_stats.reportes_pendientes,
+			rep_stats.reportes_resueltos
+		FROM vi_stats, sc_stats, inv_stats, rep_stats, usr_stats`
 )
 
 func normalizeAdminStatusFilter(raw string) ([]string, error) {
@@ -326,22 +378,7 @@ func (h *Handler) getAdminDriverRequestDocuments(w http.ResponseWriter, r *http.
 
 func (r *Repository) getAdminSummary(ctx context.Context, actor uuid.UUID) (*adminSummaryDTO, error) {
 	var out adminSummaryDTO
-	err := r.pool.QueryRow(ctx, `
-		SELECT
-			(SELECT COUNT(*) FROM verificacion_identidad WHERE estado IN ('pendiente','en_revision')),
-			(SELECT COUNT(*) FROM verificacion_identidad WHERE estado='aprobado'),
-			(SELECT COUNT(*) FROM solicitud_conductor WHERE estado IN ('pendiente','en_revision')),
-			(SELECT COUNT(*) FROM solicitud_conductor WHERE estado='aprobado'),
-			(SELECT COUNT(*) FROM solicitud_conductor WHERE estado='rechazado'),
-			(SELECT COUNT(*) FROM usuario WHERE estado='activo'),
-			(SELECT COUNT(*) FROM solicitud_conductor WHERE estado IN ('pendiente','en_revision') AND asignado_a=$1),
-			(SELECT COUNT(*) FROM verificacion_identidad WHERE estado IN ('pendiente','en_revision') AND asignado_a=$1),
-			(SELECT COUNT(*) FROM investigacion WHERE estado IN ('abierta','en_proceso') AND responsable_id=$1),
-			(SELECT COUNT(*) FROM solicitud_conductor WHERE estado IN ('pendiente','en_revision') AND asignado_a IS NULL),
-			(SELECT COUNT(*) FROM verificacion_identidad WHERE estado IN ('pendiente','en_revision') AND asignado_a IS NULL),
-			(SELECT COUNT(*) FROM investigacion WHERE estado IN ('abierta','en_proceso') AND responsable_id IS NULL),
-			(SELECT COUNT(*) FROM reporte WHERE estado IN ('recibido','en_revision','esperando_descargo')),
-			(SELECT COUNT(*) FROM reporte WHERE estado IN ('resuelto','archivado'))`, actor).Scan(
+	err := r.pool.QueryRow(ctx, adminSummarySQL, actor).Scan(
 		&out.DNIPendientes,
 		&out.DNIAprobados,
 		&out.ConductorPendientes,

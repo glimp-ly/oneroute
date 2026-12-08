@@ -5,6 +5,9 @@ import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** Controlador del Modulo 2 disponible para las pantallas Compose. Null en previews. */
@@ -81,10 +84,21 @@ class RoutesController(
                     is ApiResult.Success -> {
                         val trips = result.data.map { it.toScheduledTrip() }
                         state.applyDriverTrips(trips)
-                        result.data
+                        val tripsWithPending = result.data
                             .filter { it.estado == "publicado" || it.estado == "en_curso" }
                             .filter { it.solicitudesPendientes > 0 }
-                            .forEach { loadPendingRequests(it.id, "${it.origenNombre} - ${it.destinoNombre}") }
+                        val pendingResults = coroutineScope {
+                            tripsWithPending.map { trip ->
+                                async {
+                                    loadPendingRequests(trip.id, "${trip.origenNombre} - ${trip.destinoNombre}")
+                                }
+                            }.awaitAll()
+                        }
+                        pendingResults.forEach { (tripId, requests) ->
+                            if (requests != null) {
+                                state.applyIncomingRequests(tripId, requests)
+                            }
+                        }
                         succeeded = true
                     }
                     is ApiResult.Failure -> state.updateRoutesError(result.error.message)
@@ -95,13 +109,18 @@ class RoutesController(
         }
     }
 
-    private suspend fun loadPendingRequests(tripId: String, title: String) {
-        when (val result = repository.pendingRequests(tripId)) {
-            is ApiResult.Success -> state.applyIncomingRequests(
-                tripId,
-                result.data.map { it.toRideRequest(tripId, title, state.currentUser.name) }
-            )
-            is ApiResult.Failure -> state.updateRoutesError(result.error.message)
+    private suspend fun loadPendingRequests(
+        tripId: String,
+        title: String
+    ): Pair<String, List<com.oneroute.data.model.RideRequest>?> {
+        return when (val result = repository.pendingRequests(tripId)) {
+            is ApiResult.Success -> {
+                tripId to result.data.map { it.toRideRequest(tripId, title, state.currentUser.name) }
+            }
+            is ApiResult.Failure -> {
+                state.updateRoutesError(result.error.message)
+                tripId to null
+            }
         }
     }
 

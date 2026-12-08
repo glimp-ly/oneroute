@@ -7,6 +7,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.oneroute.core.components.AppMenuDrawerContent
 import com.oneroute.core.components.LocalOpenAppMenu
@@ -82,7 +83,7 @@ fun AppNavHost(
 
     LaunchedEffect(state.isAuthenticated) {
         if (state.isAuthenticated) {
-            paymentsController?.syncWallets()
+            paymentsController?.syncWalletOverviewOnly()
             bookingsController?.syncMyBookings()
             messagingController?.syncNotifications()
         } else {
@@ -98,6 +99,10 @@ fun AppNavHost(
     val showSkeleton = section != null && state.shouldShowSkeletonFor(section)
     val screen: @Composable () -> Unit = { RouteContent(route, state, nav) }
 
+    val openAppMenu: (() -> Unit)? = remember(isAuth, scope, drawerState) {
+        if (isAuth) null else { { scope.launch { drawerState.open() }; Unit } }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !isAuth,
@@ -112,7 +117,7 @@ fun AppNavHost(
         }
     ) {
         CompositionLocalProvider(
-            LocalOpenAppMenu provides if (isAuth) null else ({ scope.launch { drawerState.open() } }),
+            LocalOpenAppMenu provides openAppMenu,
             LocalAuthController provides authController,
             LocalBookingsController provides bookingsController,
             LocalRoutesController provides routesController,

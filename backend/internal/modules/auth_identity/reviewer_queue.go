@@ -81,6 +81,53 @@ type assignReviewerReq struct {
 	RevisorID *uuid.UUID `json:"revisor_id"`
 }
 
+const (
+	pickAvailableReviewerSQL = `
+		SELECT u.id
+		FROM usuario u
+		JOIN empleado_revisor er ON er.usuario_id = u.id
+		CROSS JOIN LATERAL (
+			SELECT
+				(SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = u.id AND sc.estado IN ('pendiente', 'en_revision')) +
+				(SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = u.id AND vi.estado IN ('pendiente', 'en_revision')) +
+				(SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = u.id AND inv.estado IN ('abierta', 'en_proceso')) AS carga_activa
+		) carga
+		WHERE u.estado = 'activo'
+		  AND er.disponible = TRUE
+		  AND NOT (u.id = ANY($2::uuid[]))
+		  AND EXISTS (
+		      SELECT 1
+		      FROM usuario_rol ur
+		      JOIN rol r ON r.id = ur.rol_id
+		      WHERE ur.usuario_id = u.id
+		        AND ur.activo = TRUE
+		        AND r.activo = TRUE
+		        AND r.codigo = ANY($1::varchar[])
+		  )
+		  AND carga.carga_activa < er.max_pendientes
+		ORDER BY carga.carga_activa ASC,
+		         er.ultima_asignacion_at ASC NULLS FIRST,
+		         u.created_at ASC,
+		         u.id ASC
+		LIMIT 1
+		FOR UPDATE OF er SKIP LOCKED`
+
+	reviewerAvailabilitySelectSQL = `
+		SELECT er.usuario_id, er.disponible, er.max_pendientes,
+		       (SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = er.usuario_id AND sc.estado IN ('pendiente', 'en_revision')),
+		       (SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = er.usuario_id AND vi.estado IN ('pendiente', 'en_revision')),
+		       (SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = er.usuario_id AND inv.estado IN ('abierta', 'en_proceso')),
+		       er.ultima_asignacion_at
+		FROM empleado_revisor er
+		WHERE er.usuario_id = $1`
+
+	reviewerDefaultLoadsSQL = `
+		SELECT
+		       (SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = $1 AND sc.estado IN ('pendiente', 'en_revision')),
+		       (SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = $1 AND vi.estado IN ('pendiente', 'en_revision')),
+		       (SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = $1 AND inv.estado IN ('abierta', 'en_proceso'))`
+)
+
 func (r *Repository) PickAvailableReviewer(ctx context.Context, tx pgx.Tx, allowedRoles []string, excludeUserIDs []uuid.UUID) (*uuid.UUID, error) {
 	return pickAvailableReviewerTx(ctx, tx, allowedRoles, excludeUserIDs)
 }
@@ -94,37 +141,7 @@ func pickAvailableReviewerTx(ctx context.Context, runner db.DBTX, allowedRoles [
 		exclude = []uuid.UUID{}
 	}
 	var reviewerID uuid.UUID
-	err := runner.QueryRow(ctx, `
-		SELECT u.id
-		FROM usuario u
-		JOIN empleado_revisor er ON er.usuario_id = u.id
-		WHERE u.estado = 'activo'
-		  AND er.disponible = TRUE
-		  AND NOT (u.id = ANY($2::uuid[]))
-		  AND EXISTS (
-		      SELECT 1
-		      FROM usuario_rol ur
-		      JOIN rol r ON r.id = ur.rol_id
-		      WHERE ur.usuario_id = u.id
-		        AND ur.activo = TRUE
-		        AND r.activo = TRUE
-		        AND r.codigo = ANY($1::varchar[])
-		  )
-		  AND (
-		      (SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = u.id AND sc.estado IN ('pendiente', 'en_revision')) +
-		      (SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = u.id AND vi.estado IN ('pendiente', 'en_revision')) +
-		      (SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = u.id AND inv.estado IN ('abierta', 'en_proceso'))
-		  ) < er.max_pendientes
-		ORDER BY (
-		    (SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = u.id AND sc.estado IN ('pendiente', 'en_revision')) +
-		    (SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = u.id AND vi.estado IN ('pendiente', 'en_revision')) +
-		    (SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = u.id AND inv.estado IN ('abierta', 'en_proceso'))
-		) ASC,
-		er.ultima_asignacion_at ASC NULLS FIRST,
-		u.created_at ASC,
-		u.id ASC
-		LIMIT 1
-		FOR UPDATE OF er SKIP LOCKED`, allowedRoles, exclude).Scan(&reviewerID)
+	err := runner.QueryRow(ctx, pickAvailableReviewerSQL, allowedRoles, exclude).Scan(&reviewerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -156,24 +173,29 @@ func (r *Repository) userHasRole(ctx context.Context, runner db.DBTX, userID uui
 }
 
 func (r *Repository) getReviewerAvailability(ctx context.Context, userID uuid.UUID) (*reviewerAvailabilityDTO, error) {
-	if _, err := r.pool.Exec(ctx, `
-		INSERT INTO empleado_revisor (usuario_id, disponible, max_pendientes)
-		VALUES ($1, TRUE, 10)
-		ON CONFLICT (usuario_id) DO NOTHING`, userID); err != nil {
-		return nil, err
-	}
+	return getReviewerAvailabilityWithRunner(ctx, r.pool, userID)
+}
+
+func getReviewerAvailabilityWithRunner(ctx context.Context, runner db.DBTX, userID uuid.UUID) (*reviewerAvailabilityDTO, error) {
 	var out reviewerAvailabilityDTO
-	err := r.pool.QueryRow(ctx, `
-		SELECT er.usuario_id, er.disponible, er.max_pendientes,
-		       (SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = er.usuario_id AND sc.estado IN ('pendiente', 'en_revision')),
-		       (SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = er.usuario_id AND vi.estado IN ('pendiente', 'en_revision')),
-		       (SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = er.usuario_id AND inv.estado IN ('abierta', 'en_proceso')),
-		       er.ultima_asignacion_at
-		FROM empleado_revisor er
-		WHERE er.usuario_id = $1`, userID).Scan(
+	err := runner.QueryRow(ctx, reviewerAvailabilitySelectSQL, userID).Scan(
 		&out.UsuarioID, &out.Disponible, &out.MaxPendientes,
 		&out.CargaConductor, &out.CargaDNI, &out.CargaReportes, &out.UltimaAsignacionAt,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		out = reviewerAvailabilityDTO{
+			UsuarioID:     userID,
+			Disponible:    true,
+			MaxPendientes: 10,
+		}
+		if err := runner.QueryRow(ctx, reviewerDefaultLoadsSQL, userID).Scan(
+			&out.CargaConductor, &out.CargaDNI, &out.CargaReportes,
+		); err != nil {
+			return nil, err
+		}
+		out.CargaActiva = out.CargaConductor + out.CargaDNI + out.CargaReportes
+		return &out, nil
+	}
 	if err != nil {
 		return nil, err
 	}

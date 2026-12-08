@@ -1,11 +1,15 @@
 package com.oneroute.core.navigation
 
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.oneroute.data.model.*
 import com.oneroute.data.repository.MockRepository
 
+@Stable
 class AppState {
     var currentUser by mutableStateOf(MockRepository.user)
         private set
@@ -54,14 +58,17 @@ class AppState {
     var driverModeEnabled by mutableStateOf(false)
         private set
 
-    val canUseDriverMode: Boolean
-        get() = !isAuthenticated || driverApproved
+    val canUseDriverMode: Boolean by derivedStateOf {
+        !isAuthenticated || driverApproved
+    }
 
-    val activeTripRole: TripRole
-        get() = if (driverModeEnabled && canUseDriverMode) TripRole.DRIVER else TripRole.PASSENGER
+    val activeTripRole: TripRole by derivedStateOf {
+        if (driverModeEnabled && canUseDriverMode) TripRole.DRIVER else TripRole.PASSENGER
+    }
 
-    val scheduledTripsForActiveRole: List<ScheduledTrip>
-        get() = scheduledTrips.filter { it.role == activeTripRole }
+    val scheduledTripsForActiveRole: List<ScheduledTrip> by derivedStateOf {
+        scheduledTrips.filter { it.role == activeTripRole }
+    }
     var isAuthenticated by mutableStateOf(false)
         private set
     var remoteUserId by mutableStateOf<String?>(null)
@@ -92,6 +99,8 @@ class AppState {
         private set
     var searchPassengers by mutableStateOf(1)
         private set
+    var searchDateIndex by mutableIntStateOf(0)
+        private set
 
     private var remoteAttemptsByTrip by mutableStateOf<Map<String, Int>>(emptyMap())
 
@@ -104,14 +113,16 @@ class AppState {
     private var generatedId = 0
 
     val walletBalance: Double get() = earningsWalletBalance
-    val unreadNotifications: Int get() = notifications.count { !it.read }
-    val unreadMessages: Int get() = conversations.sumOf { it.unread }
-    val incomingPendingRequests: List<RideRequest>
-        get() = rideRequests.filter { it.isIncomingForDriver && it.status == RideRequestStatus.PENDIENTE }
-    val passengerActiveRequests: List<RideRequest>
-        get() = rideRequests.filter {
+    val unreadNotifications: Int by derivedStateOf { notifications.count { !it.read } }
+    val unreadMessages: Int by derivedStateOf { conversations.sumOf { it.unread } }
+    val incomingPendingRequests: List<RideRequest> by derivedStateOf {
+        rideRequests.filter { it.isIncomingForDriver && it.status == RideRequestStatus.PENDIENTE }
+    }
+    val passengerActiveRequests: List<RideRequest> by derivedStateOf {
+        rideRequests.filter {
             !it.isIncomingForDriver && (it.status == RideRequestStatus.PENDIENTE || it.status == RideRequestStatus.ACEPTADA_HOLD)
         }
+    }
 
     fun canPublishTrip(): Boolean = commissionWalletBalance > 0.0
 
@@ -249,6 +260,7 @@ class AppState {
         loadingSections = emptySet()
         loadedSections = emptySet()
         activeBlockingOperation = null
+        searchDateIndex = 0
     }
 
     fun beginSectionLoad(section: DataSection, forceSkeleton: Boolean = false) {
@@ -305,6 +317,10 @@ class AppState {
         searchOriginQuery = origin
         searchDestinationQuery = destination
         searchPassengers = seats.coerceIn(1, 4)
+    }
+
+    fun updateSearchDateIndex(index: Int) {
+        searchDateIndex = index.coerceIn(0, 2)
     }
 
     fun applyRemoteAvailableTrips(trips: List<AvailableTrip>) {

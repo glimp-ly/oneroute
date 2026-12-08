@@ -86,7 +86,7 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
     var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
     var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
     val dates = listOf("Todos", "Hoy", "Mañana")
-    var selectedDate by rememberSaveable { mutableIntStateOf(0) }
+    var selectedDate by rememberSaveable { mutableIntStateOf(state.searchDateIndex) }
     var passengers by rememberSaveable { mutableIntStateOf(state.searchPassengers) }
     val sortOptions = listOf("Menor precio", "Salida próxima", "Calificación 4.8+")
     var selectedSort by rememberSaveable { mutableIntStateOf(0) }
@@ -230,7 +230,14 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             dates.forEachIndexed { idx, label ->
-                                SelectChip(text = label, selected = selectedDate == idx, onClick = { selectedDate = idx })
+                                SelectChip(
+                                    text = label,
+                                    selected = selectedDate == idx,
+                                    onClick = {
+                                        selectedDate = idx
+                                        state.updateSearchDateIndex(idx)
+                                    }
+                                )
                             }
                         }
 

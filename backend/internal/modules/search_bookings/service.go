@@ -231,76 +231,76 @@ func (s *Service) GetTripDetail(ctx context.Context, viajeID uuid.UUID, viewerID
 	}, nil
 }
 
+func (s *Service) quoteQueryRower() geo.QueryRower {
+	if s.repo != nil && s.repo.reader != nil {
+		return s.repo.reader
+	}
+	return s.pool
+}
+
 // QuoteTrip proyecta recogida y descenso sobre la ruta, verifica desvio, orden, capacidad y cotiza en PEN.
 func (s *Service) QuoteTrip(ctx context.Context, viajeID uuid.UUID, req QuoteRequest) (*QuoteResponse, error) {
-	if s.pool == nil {
+	qr := s.quoteQueryRower()
+	if qr == nil || s.repo == nil {
 		return nil, httpx.Internal(errors.New("search_bookings: pool de base de datos no configurado"))
 	}
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
 
-	var out QuoteResponse
-	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		viaje, err := s.repo.LockTripForBooking(ctx, tx, viajeID)
-		if err != nil {
-			return err
-		}
-		if viaje.Estado != "publicado" && viaje.Estado != "en_curso" {
-			return httpx.Conflict("TRIP_NOT_BOOKABLE", "El viaje ya no admite reservas.")
-		}
-		if !viaje.AceptaReservas {
-			return httpx.Conflict("TRIP_NOT_ACCEPTING", "El conductor pauso las reservas para este viaje.")
-		}
-		if viaje.RutaOperativaEWKT == "" {
-			return httpx.Conflict("ROUTE_UNAVAILABLE", "El viaje no tiene ruta operativa geografica.")
-		}
-
-		pickupProj, dropoffProj, segDistKm, err := projectAndValidateSegment(
-			ctx, tx, viaje.RutaOperativaEWKT,
-			viaje.FraccionAvanceRuta, viaje.DesvioMaximoKm,
-			req.Recogida.ToGeo(), req.Destino.ToGeo(),
-		)
-		if err != nil {
-			return err
-		}
-
-		occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, tx, viajeID, nil, pickupProj.Fraction, dropoffProj.Fraction)
-		if err != nil {
-			return err
-		}
-		available := viaje.CapacidadTotal - occupied
-		if available < 0 {
-			available = 0
-		}
-		if available < req.Asientos {
-			return httpx.InsufficientCapacity("")
-		}
-
-		unitPrice, totalPrice := QuotePrice(
-			viaje.TipoTarifa, viaje.TarifaKm, viaje.PrecioAsientoCompleto,
-			segDistKm, pickupProj.Fraction, dropoffProj.Fraction, req.Asientos,
-		)
-
-		out = QuoteResponse{
-			ViajeID:             viajeID.String(),
-			FraccionRecogida:    pickupProj.Fraction,
-			FraccionDestino:     dropoffProj.Fraction,
-			DesvioRecogidaKm:    Round3(pickupProj.DetourKm),
-			DesvioDestinoKm:     Round3(dropoffProj.DetourKm),
-			DistanciaTramoKm:    Round3(segDistKm),
-			AsientosDisponibles: available,
-			PrecioUnitario:      unitPrice,
-			PrecioTotal:         totalPrice,
-			Moneda:              currencyCodePEN,
-			AceptacionAuto:      viaje.AceptacionAutomatica && viaje.GPSConfiable,
-		}
-		return nil
-	})
+	viaje, err := s.repo.GetTripForQuote(ctx, viajeID)
 	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if viaje.Estado != "publicado" && viaje.Estado != "en_curso" {
+		return nil, httpx.Conflict("TRIP_NOT_BOOKABLE", "El viaje ya no admite reservas.")
+	}
+	if !viaje.AceptaReservas {
+		return nil, httpx.Conflict("TRIP_NOT_ACCEPTING", "El conductor pauso las reservas para este viaje.")
+	}
+	if viaje.RutaOperativaEWKT == "" {
+		return nil, httpx.Conflict("ROUTE_UNAVAILABLE", "El viaje no tiene ruta operativa geografica.")
+	}
+
+	pickupProj, dropoffProj, segDistKm, err := projectAndValidateSegment(
+		ctx, qr, viaje.RutaOperativaEWKT,
+		viaje.FraccionAvanceRuta, viaje.DesvioMaximoKm,
+		req.Recogida.ToGeo(), req.Destino.ToGeo(),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, qr, viajeID, nil, pickupProj.Fraction, dropoffProj.Fraction)
+	if err != nil {
+		return nil, err
+	}
+	available := viaje.CapacidadTotal - occupied
+	if available < 0 {
+		available = 0
+	}
+	if available < req.Asientos {
+		return nil, httpx.InsufficientCapacity("")
+	}
+
+	unitPrice, totalPrice := QuotePrice(
+		viaje.TipoTarifa, viaje.TarifaKm, viaje.PrecioAsientoCompleto,
+		segDistKm, pickupProj.Fraction, dropoffProj.Fraction, req.Asientos,
+	)
+
+	return &QuoteResponse{
+		ViajeID:             viajeID.String(),
+		FraccionRecogida:    pickupProj.Fraction,
+		FraccionDestino:     dropoffProj.Fraction,
+		DesvioRecogidaKm:    Round3(pickupProj.DetourKm),
+		DesvioDestinoKm:     Round3(dropoffProj.DetourKm),
+		DistanciaTramoKm:    Round3(segDistKm),
+		AsientosDisponibles: available,
+		PrecioUnitario:      unitPrice,
+		PrecioTotal:         totalPrice,
+		Moneda:              currencyCodePEN,
+		AceptacionAuto:      viaje.AceptacionAutomatica && viaje.GPSConfiable,
+	}, nil
 }
 
 // CreateRequest registra una solicitud de viaje o crea directamente una retencion de 60s si aplica auto-aceptacion.

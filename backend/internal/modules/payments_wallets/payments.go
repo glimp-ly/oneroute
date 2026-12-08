@@ -30,8 +30,15 @@ type reservationSnapshot struct {
 }
 
 func loadLockedReservation(ctx context.Context, q db.DBTX, reservaID uuid.UUID) (*reservationSnapshot, error) {
-	var snap reservationSnapshot
-	err := q.QueryRow(ctx, `
+	return loadReservationSnapshot(ctx, q, reservaID, true)
+}
+
+func readReservationSnapshot(ctx context.Context, q db.DBTX, reservaID uuid.UUID) (*reservationSnapshot, error) {
+	return loadReservationSnapshot(ctx, q, reservaID, false)
+}
+
+func loadReservationSnapshot(ctx context.Context, q db.DBTX, reservaID uuid.UUID, forUpdate bool) (*reservationSnapshot, error) {
+	query := `
 		SELECT r.id,
 		       r.viaje_id,
 		       r.pasajero_id,
@@ -42,9 +49,13 @@ func loadLockedReservation(ctx context.Context, q db.DBTX, reservaID uuid.UUID) 
 		       r.estado
 		FROM reserva r
 		JOIN viaje v ON v.id = r.viaje_id
-		WHERE r.id = $1
-		FOR UPDATE OF r
-	`, reservaID).Scan(
+		WHERE r.id = $1`
+	if forUpdate {
+		query += "\n\t\tFOR UPDATE OF r"
+	}
+
+	var snap reservationSnapshot
+	err := q.QueryRow(ctx, query, reservaID).Scan(
 		&snap.ReservaID,
 		&snap.ViajeID,
 		&snap.PasajeroID,
@@ -235,10 +246,139 @@ func (p *Port) gatewayOrDefault() providers.PaymentGateway {
 	return providers.NewMockPaymentGateway("success")
 }
 
+type paymentDB struct {
+	read  db.DBTX
+	runTx func(ctx context.Context, fn func(pgx.Tx) error) error
+}
+
+func (p *Port) defaultPaymentDB() paymentDB {
+	return paymentDB{
+		read: p.pool,
+		runTx: func(ctx context.Context, fn func(pgx.Tx) error) error {
+			return db.WithTx(ctx, p.pool, fn)
+		},
+	}
+}
+
+type prechargedOutcome struct {
+	pagoID        uuid.UUID
+	digitalAmount float64
+	chargeStatus  string
+	externalRef   string
+	failureReason string
+}
+
+func (p *Port) executeDigitalCharge(
+	ctx context.Context,
+	pagoID, usuarioID uuid.UUID,
+	amount float64,
+	idempotencyID uuid.UUID,
+	simulatedOutcome string,
+) (status, externalRef, failureReason string, err error) {
+	charge, chargeErr := p.gatewayOrDefault().ChargeDigital(ctx, providers.ChargeRequest{
+		PagoID:           pagoID,
+		UsuarioID:        usuarioID,
+		Amount:           amount,
+		Currency:         "PEN",
+		IdempotencyID:    idempotencyID,
+		SimulatedOutcome: effectiveSimulatedOutcome(simulatedOutcome),
+	})
+	if chargeErr != nil {
+		return "", "", "", httpx.Internal(chargeErr)
+	}
+	if charge == nil {
+		return "", "", "", httpx.Internal(errors.New("payments_wallets: charge result is nil"))
+	}
+	if charge.Status != "succeeded" && charge.Status != "exitoso" {
+		return "failed", charge.ExternalRef, charge.FailureReason, nil
+	}
+	return "succeeded", charge.ExternalRef, charge.FailureReason, nil
+}
+
+func validateSettleReservation(snap *reservationSnapshot, cmd contracts.SettlePaymentCmd) error {
+	if cmd.PasajeroID != uuid.Nil && cmd.PasajeroID != snap.PasajeroID {
+		return httpx.Forbidden("La reserva no pertenece al pasajero indicado.")
+	}
+	if cmd.ConductorID != uuid.Nil && cmd.ConductorID != snap.ConductorID {
+		return httpx.Forbidden("La reserva no pertenece al conductor indicado.")
+	}
+	switch snap.Estado {
+	case "cancelada", "no_show", "expirada":
+		return httpx.Conflict("RESERVATION_NOT_PAYABLE", "La reserva no admite cobros en su estado actual.")
+	}
+	return nil
+}
+
+func findExistingSettlement(ctx context.Context, q db.DBTX, reservaID, clientEventID uuid.UUID) (*contracts.SettlePaymentResult, error) {
+	if clientEventID != uuid.Nil {
+		existingID, err := findPaymentByClientEvent(ctx, q, clientEventID)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != uuid.Nil {
+			dto, err := loadPaymentResult(ctx, q, existingID)
+			if err != nil {
+				return nil, err
+			}
+			return paymentResultToContract(dto), nil
+		}
+	}
+
+	existingID, err := findInitialPaymentID(ctx, q, reservaID)
+	if err != nil {
+		return nil, err
+	}
+	if existingID != uuid.Nil {
+		dto, err := loadPaymentResult(ctx, q, existingID)
+		if err != nil {
+			return nil, err
+		}
+		return paymentResultToContract(dto), nil
+	}
+	return nil, nil
+}
+
+func computeSettleAmounts(
+	ctx context.Context,
+	q db.DBTX,
+	snap *reservationSnapshot,
+	cmd contracts.SettlePaymentCmd,
+	forUpdate bool,
+) (gross, discount, total float64, promo *promotionRow, err error) {
+	gross = roundMoney(snap.PrecioTotal)
+	if gross <= 0 {
+		gross = roundMoney(cmd.Amount)
+	}
+	if gross <= 0 {
+		return 0, 0, 0, nil, httpx.Validation("El monto de la reserva no es valido.", nil)
+	}
+
+	if code := strings.TrimSpace(cmd.PromoCode); code != "" {
+		if forUpdate {
+			promo, err = findPromotionForUpdate(ctx, q, code)
+		} else {
+			promo, err = findPromotionSnapshot(ctx, q, code)
+		}
+		if err != nil {
+			return 0, 0, 0, nil, err
+		}
+		discount, err = validatePromotionSnapshot(ctx, q, promo, snap.PasajeroID, gross)
+		if err != nil {
+			return 0, 0, 0, nil, err
+		}
+	}
+
+	total = roundMoney(gross - discount)
+	if total < 0 {
+		total = 0
+	}
+	return gross, discount, total, promo, nil
+}
+
 // SettleRidePayment applies promotions, splits wallet/digital/cash, charges the
 // gateway and settles commissions according to the triple-wallet rules.
 func (p *Port) SettleRidePayment(ctx context.Context, tx pgx.Tx, cmd contracts.SettlePaymentCmd) (*contracts.SettlePaymentResult, error) {
-	if p == nil || p.pool == nil {
+	if p == nil || (p.pool == nil && tx == nil) {
 		return nil, fmt.Errorf("payments_wallets: pool is nil")
 	}
 	if cmd.ReservaID == uuid.Nil {
@@ -256,243 +396,281 @@ func (p *Port) SettleRidePayment(ctx context.Context, tx pgx.Tx, cmd contracts.S
 		return nil, httpx.Validation("La moneda oficial es PEN.", map[string]string{"currency": cmd.Currency})
 	}
 
-	var result *contracts.SettlePaymentResult
+	if tx != nil {
+		return p.settleRidePaymentInTx(ctx, tx, cmd, method, nil)
+	}
+	return p.settleRidePaymentOutOfTx(ctx, p.defaultPaymentDB(), cmd, method)
+}
 
-	err := db.WithExistingOrNewTx(ctx, tx, p.pool, func(tx pgx.Tx) error {
-		snap, err := loadLockedReservation(ctx, tx, cmd.ReservaID)
-		if err != nil {
-			return err
-		}
-		if cmd.PasajeroID != uuid.Nil && cmd.PasajeroID != snap.PasajeroID {
-			return httpx.Forbidden("La reserva no pertenece al pasajero indicado.")
-		}
-		if cmd.ConductorID != uuid.Nil && cmd.ConductorID != snap.ConductorID {
-			return httpx.Forbidden("La reserva no pertenece al conductor indicado.")
-		}
-		switch snap.Estado {
-		case "cancelada", "no_show", "expirada":
-			return httpx.Conflict("RESERVATION_NOT_PAYABLE", "La reserva no admite cobros en su estado actual.")
-		}
-
-		if cmd.ClientEventID != uuid.Nil {
-			existingID, err := findPaymentByClientEvent(ctx, tx, cmd.ClientEventID)
-			if err != nil {
-				return err
-			}
-			if existingID != uuid.Nil {
-				dto, err := loadPaymentResult(ctx, tx, existingID)
-				if err != nil {
-					return err
-				}
-				result = paymentResultToContract(dto)
-				return nil
-			}
-		}
-
-		if existingID, err := findInitialPaymentID(ctx, tx, snap.ReservaID); err != nil {
-			return err
-		} else if existingID != uuid.Nil {
-			dto, err := loadPaymentResult(ctx, tx, existingID)
-			if err != nil {
-				return err
-			}
-			result = paymentResultToContract(dto)
-			return nil
-		}
-
-		gross := roundMoney(snap.PrecioTotal)
-		if gross <= 0 {
-			gross = roundMoney(cmd.Amount)
-		}
-		if gross <= 0 {
-			return httpx.Validation("El monto de la reserva no es valido.", nil)
-		}
-
-		var promo *promotionRow
-		discount := 0.0
-		if code := strings.TrimSpace(cmd.PromoCode); code != "" {
-			promo, err = findPromotionForUpdate(ctx, tx, code)
-			if err != nil {
-				return err
-			}
-			discount, err = validatePromotionSnapshot(ctx, tx, promo, snap.PasajeroID, gross)
-			if err != nil {
-				return err
-			}
-		}
-
-		total := roundMoney(gross - discount)
-		if total < 0 {
-			total = 0
-		}
-
-		walletAmount, digitalAmount, cashAmount, err := splitPayment(ctx, tx, snap.PasajeroID, method, total)
-		if err != nil {
-			return err
-		}
-
-		pagoID := uuid.New()
-		chargeStatus := "succeeded"
-		externalRef := ""
-		failureReason := ""
-
-		if digitalAmount > 0 {
-			idempotencyID := pagoID
-			if cmd.ClientEventID != uuid.Nil {
-				idempotencyID = cmd.ClientEventID
-			}
-			charge, chargeErr := p.gatewayOrDefault().ChargeDigital(ctx, providers.ChargeRequest{
-				PagoID:           pagoID,
-				UsuarioID:        snap.PasajeroID,
-				Amount:           digitalAmount,
-				Currency:         "PEN",
-				IdempotencyID:    idempotencyID,
-				SimulatedOutcome: effectiveSimulatedOutcome(cmd.SimulatedOutcome),
-			})
-			if chargeErr != nil {
-				return httpx.Internal(chargeErr)
-			}
-			if charge == nil {
-				return httpx.Internal(errors.New("payments_wallets: charge result is nil"))
-			}
-			externalRef = charge.ExternalRef
-			failureReason = charge.FailureReason
-			if charge.Status != "succeeded" && charge.Status != "exitoso" {
-				chargeStatus = "failed"
-			}
-		}
-
-		estado := "pagado"
-		if chargeStatus == "failed" {
-			estado = "fallido"
-		} else if cashAmount > 0.005 {
-			estado = "pendiente"
-		}
-		finalMethod := effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
-		if total <= 0 {
-			finalMethod = method
-		}
-
-		var confirmedAt any
-		if estado == "pagado" {
-			confirmedAt = time.Now()
-		}
-
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO pago (
-				id, reserva_id, pasajero_id, moneda_id, tipo_concepto,
-				metodo_original, metodo_final, monto_bruto, monto_descuento, monto_total,
-				monto_billetera, monto_digital, monto_efectivo, estado, confirmado_at
-			)
-			VALUES (
-				$1, $2, $3, $4, 'reserva_inicial',
-				$5, $6, $7::numeric(12,2), $8::numeric(12,2), $9::numeric(12,2),
-				$10::numeric(12,2), $11::numeric(12,2), $12::numeric(12,2), $13, $14
-			)
-		`,
-			pagoID,
-			snap.ReservaID,
-			snap.PasajeroID,
-			snap.MonedaID,
-			method,
-			finalMethod,
-			moneyString(gross),
-			moneyString(discount),
-			moneyString(total),
-			moneyString(walletAmount),
-			moneyString(digitalAmount),
-			moneyString(cashAmount),
-			estado,
-			confirmedAt,
-		); err != nil {
-			return db.MapPgError(err)
-		}
-
-		var clientEvent *uuid.UUID
-		if cmd.ClientEventID != uuid.Nil {
-			eventID := cmd.ClientEventID
-			clientEvent = &eventID
-		}
-
-		attemptNumber := 1
-		if digitalAmount > 0 {
-			digitalState := "exitoso"
-			if chargeStatus == "failed" {
-				digitalState = "fallido"
-			}
-			if err := insertPaymentAttempt(
-				ctx, tx, pagoID, attemptNumber, PaymentMethodDigital, "payment_gateway",
-				externalRef, clientEvent, digitalAmount, digitalState, failureReason, nil,
-			); err != nil {
-				return err
-			}
-			attemptNumber++
-			clientEvent = nil
-		}
-
-		if chargeStatus == "failed" {
-			dto, err := loadPaymentResult(ctx, tx, pagoID)
-			if err != nil {
-				return err
-			}
-			result = paymentResultToContract(dto)
-			return nil
-		}
-
-		if promo != nil {
-			if err := recordPromotionApplication(ctx, tx, promo, snap.ReservaID, snap.PasajeroID, discount); err != nil {
-				return err
-			}
-		}
-
-		if walletAmount > 0.005 {
-			debitID, err := payWithPassengerWallet(ctx, tx, pagoID, snap.PasajeroID, walletAmount)
-			if err != nil {
-				return err
-			}
-			_ = debitID
-			if err := insertPaymentAttempt(
-				ctx, tx, pagoID, attemptNumber, PaymentMethodWallet, "", "", clientEvent,
-				walletAmount, "exitoso", "", nil,
-			); err != nil {
-				return err
-			}
-			attemptNumber++
-			clientEvent = nil
-		}
-
-		if cashAmount > 0.005 {
-			var authorizedBy *uuid.UUID
-			if err := insertPaymentAttempt(
-				ctx, tx, pagoID, attemptNumber, PaymentMethodCash, "", "", clientEvent,
-				cashAmount, "pendiente", "", authorizedBy,
-			); err != nil {
-				return err
-			}
-		}
-
-		if estado == "pagado" {
-			if err := p.applyRideAccounting(ctx, tx, pagoID, snap, gross, walletAmount, digitalAmount, cashAmount); err != nil {
-				return err
-			}
-		}
-
-		dto, err := loadPaymentResult(ctx, tx, pagoID)
-		if err != nil {
-			return err
-		}
-		result = paymentResultToContract(dto)
-		return nil
-	})
+func (p *Port) settleRidePaymentOutOfTx(
+	ctx context.Context,
+	pdb paymentDB,
+	cmd contracts.SettlePaymentCmd,
+	method string,
+) (*contracts.SettlePaymentResult, error) {
+	snap, err := readReservationSnapshot(ctx, pdb.read, cmd.ReservaID)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateSettleReservation(snap, cmd); err != nil {
+		return nil, err
+	}
+	if existing, err := findExistingSettlement(ctx, pdb.read, snap.ReservaID, cmd.ClientEventID); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return existing, nil
+	}
+
+	_, _, total, _, err := computeSettleAmounts(ctx, pdb.read, snap, cmd, false)
+	if err != nil {
+		return nil, err
+	}
+	_, digitalAmount, _, err := splitPayment(ctx, pdb.read, snap.PasajeroID, method, total)
+	if err != nil {
+		return nil, err
+	}
+
+	precharged := prechargedOutcome{
+		pagoID:        uuid.New(),
+		digitalAmount: digitalAmount,
+		chargeStatus:  "succeeded",
+	}
+	if digitalAmount > 0 {
+		idempotencyID := precharged.pagoID
+		if cmd.ClientEventID != uuid.Nil {
+			idempotencyID = cmd.ClientEventID
+		}
+		precharged.chargeStatus, precharged.externalRef, precharged.failureReason, err = p.executeDigitalCharge(
+			ctx, precharged.pagoID, snap.PasajeroID, digitalAmount, idempotencyID, cmd.SimulatedOutcome,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var result *contracts.SettlePaymentResult
+	if err := pdb.runTx(ctx, func(tx pgx.Tx) error {
+		var txErr error
+		result, txErr = p.settleRidePaymentInTx(ctx, tx, cmd, method, &precharged)
+		return txErr
+	}); err != nil {
 		return nil, err
 	}
 	return result, nil
 }
 
+func (p *Port) settleRidePaymentInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	cmd contracts.SettlePaymentCmd,
+	method string,
+	precharged *prechargedOutcome,
+) (*contracts.SettlePaymentResult, error) {
+	snap, err := loadLockedReservation(ctx, tx, cmd.ReservaID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateSettleReservation(snap, cmd); err != nil {
+		return nil, err
+	}
+	if existing, err := findExistingSettlement(ctx, tx, snap.ReservaID, cmd.ClientEventID); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return existing, nil
+	}
+
+	gross, discount, total, promo, err := computeSettleAmounts(ctx, tx, snap, cmd, true)
+	if err != nil {
+		return nil, err
+	}
+	walletAmount, digitalAmount, cashAmount, err := splitPayment(ctx, tx, snap.PasajeroID, method, total)
+	if err != nil {
+		return nil, err
+	}
+
+	pagoID := uuid.New()
+	chargeStatus := "succeeded"
+	externalRef := ""
+	failureReason := ""
+
+	if precharged != nil {
+		if math.Abs(digitalAmount-precharged.digitalAmount) > 0.005 {
+			return nil, httpx.Conflict("CONCURRENCY_CONFLICT", "El monto digital cambio durante el procesamiento del pago. Intenta nuevamente.")
+		}
+		pagoID = precharged.pagoID
+		chargeStatus = precharged.chargeStatus
+		externalRef = precharged.externalRef
+		failureReason = precharged.failureReason
+	} else if digitalAmount > 0 {
+		idempotencyID := pagoID
+		if cmd.ClientEventID != uuid.Nil {
+			idempotencyID = cmd.ClientEventID
+		}
+		chargeStatus, externalRef, failureReason, err = p.executeDigitalCharge(
+			ctx, pagoID, snap.PasajeroID, digitalAmount, idempotencyID, cmd.SimulatedOutcome,
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	estado := "pagado"
+	if chargeStatus == "failed" {
+		estado = "fallido"
+	} else if cashAmount > 0.005 {
+		estado = "pendiente"
+	}
+	finalMethod := effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
+	if total <= 0 {
+		finalMethod = method
+	}
+
+	var confirmedAt any
+	if estado == "pagado" {
+		confirmedAt = time.Now()
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO pago (
+			id, reserva_id, pasajero_id, moneda_id, tipo_concepto,
+			metodo_original, metodo_final, monto_bruto, monto_descuento, monto_total,
+			monto_billetera, monto_digital, monto_efectivo, estado, confirmado_at
+		)
+		VALUES (
+			$1, $2, $3, $4, 'reserva_inicial',
+			$5, $6, $7::numeric(12,2), $8::numeric(12,2), $9::numeric(12,2),
+			$10::numeric(12,2), $11::numeric(12,2), $12::numeric(12,2), $13, $14
+		)
+	`,
+		pagoID,
+		snap.ReservaID,
+		snap.PasajeroID,
+		snap.MonedaID,
+		method,
+		finalMethod,
+		moneyString(gross),
+		moneyString(discount),
+		moneyString(total),
+		moneyString(walletAmount),
+		moneyString(digitalAmount),
+		moneyString(cashAmount),
+		estado,
+		confirmedAt,
+	); err != nil {
+		return nil, db.MapPgError(err)
+	}
+
+	var clientEvent *uuid.UUID
+	if cmd.ClientEventID != uuid.Nil {
+		eventID := cmd.ClientEventID
+		clientEvent = &eventID
+	}
+
+	attemptNumber := 1
+	if digitalAmount > 0 {
+		digitalState := "exitoso"
+		if chargeStatus == "failed" {
+			digitalState = "fallido"
+		}
+		if err := insertPaymentAttempt(
+			ctx, tx, pagoID, attemptNumber, PaymentMethodDigital, "payment_gateway",
+			externalRef, clientEvent, digitalAmount, digitalState, failureReason, nil,
+		); err != nil {
+			return nil, err
+		}
+		attemptNumber++
+		clientEvent = nil
+	}
+
+	if chargeStatus == "failed" {
+		dto, err := loadPaymentResult(ctx, tx, pagoID)
+		if err != nil {
+			return nil, err
+		}
+		return paymentResultToContract(dto), nil
+	}
+
+	if promo != nil {
+		if err := recordPromotionApplication(ctx, tx, promo, snap.ReservaID, snap.PasajeroID, discount); err != nil {
+			return nil, err
+		}
+	}
+
+	if walletAmount > 0.005 {
+		if _, err := payWithPassengerWallet(ctx, tx, pagoID, snap.PasajeroID, walletAmount); err != nil {
+			return nil, err
+		}
+		if err := insertPaymentAttempt(
+			ctx, tx, pagoID, attemptNumber, PaymentMethodWallet, "", "", clientEvent,
+			walletAmount, "exitoso", "", nil,
+		); err != nil {
+			return nil, err
+		}
+		attemptNumber++
+		clientEvent = nil
+	}
+
+	if cashAmount > 0.005 {
+		var authorizedBy *uuid.UUID
+		if err := insertPaymentAttempt(
+			ctx, tx, pagoID, attemptNumber, PaymentMethodCash, "", "", clientEvent,
+			cashAmount, "pendiente", "", authorizedBy,
+		); err != nil {
+			return nil, err
+		}
+	}
+
+	if estado == "pagado" {
+		if err := p.applyRideAccounting(ctx, tx, pagoID, snap, gross, walletAmount, digitalAmount, cashAmount); err != nil {
+			return nil, err
+		}
+	}
+
+	dto, err := loadPaymentResult(ctx, tx, pagoID)
+	if err != nil {
+		return nil, err
+	}
+	return paymentResultToContract(dto), nil
+}
+
+func validateTipReservation(snap *reservationSnapshot, cmd contracts.TipCmd) error {
+	if cmd.EvaluadorID != uuid.Nil && cmd.EvaluadorID != snap.PasajeroID {
+		return httpx.Forbidden("Solo el pasajero puede enviar una propina al conductor.")
+	}
+	if cmd.EvaluadoID != uuid.Nil && cmd.EvaluadoID != snap.ConductorID {
+		return httpx.Forbidden("La propina solo puede dirigirse al conductor de la reserva.")
+	}
+	if snap.Estado != "completada" {
+		return httpx.Conflict("TIP_NOT_ALLOWED", "La propina solo se permite al finalizar el viaje.")
+	}
+	return nil
+}
+
+func findExistingTipPayment(ctx context.Context, q db.DBTX, clientEventID uuid.UUID) (uuid.UUID, error) {
+	if clientEventID == uuid.Nil {
+		return uuid.Nil, nil
+	}
+	var existing uuid.UUID
+	err := q.QueryRow(ctx, `
+		SELECT p.id
+		FROM pago p
+		JOIN pago_intento pi ON pi.pago_id = p.id
+		WHERE pi.client_event_id = $1
+		  AND p.tipo_concepto = 'propina'
+		LIMIT 1
+	`, clientEventID).Scan(&existing)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, nil
+		}
+		return uuid.Nil, db.MapPgError(err)
+	}
+	return existing, nil
+}
+
 // ProcessTipPayment charges an optional tip and credits the driver in full.
 func (p *Port) ProcessTipPayment(ctx context.Context, tx pgx.Tx, cmd contracts.TipCmd) (uuid.UUID, error) {
-	if p == nil || p.pool == nil {
+	if p == nil || (p.pool == nil && tx == nil) {
 		return uuid.Nil, fmt.Errorf("payments_wallets: pool is nil")
 	}
 	if cmd.ReservaID == uuid.Nil {
@@ -510,240 +688,339 @@ func (p *Port) ProcessTipPayment(ctx context.Context, tx pgx.Tx, cmd contracts.T
 		return uuid.Nil, httpx.Validation("Metodo de pago invalido.", map[string]string{"metodo": cmd.Metodo})
 	}
 
-	var pagoID uuid.UUID
+	if tx != nil {
+		return p.processTipPaymentInTx(ctx, tx, cmd, method, amount, nil)
+	}
+	return p.processTipPaymentOutOfTx(ctx, p.defaultPaymentDB(), cmd, method, amount)
+}
 
-	err := db.WithExistingOrNewTx(ctx, tx, p.pool, func(tx pgx.Tx) error {
-		snap, err := loadLockedReservation(ctx, tx, cmd.ReservaID)
-		if err != nil {
-			return err
-		}
-		if cmd.EvaluadorID != uuid.Nil && cmd.EvaluadorID != snap.PasajeroID {
-			return httpx.Forbidden("Solo el pasajero puede enviar una propina al conductor.")
-		}
-		if cmd.EvaluadoID != uuid.Nil && cmd.EvaluadoID != snap.ConductorID {
-			return httpx.Forbidden("La propina solo puede dirigirse al conductor de la reserva.")
-		}
-		if snap.Estado != "completada" {
-			return httpx.Conflict("TIP_NOT_ALLOWED", "La propina solo se permite al finalizar el viaje.")
-		}
-
-		if cmd.ClientEventID != uuid.Nil {
-			var existing uuid.UUID
-			err := tx.QueryRow(ctx, `
-				SELECT p.id
-				FROM pago p
-				JOIN pago_intento pi ON pi.pago_id = p.id
-				WHERE pi.client_event_id = $1
-				  AND p.tipo_concepto = 'propina'
-				LIMIT 1
-			`, cmd.ClientEventID).Scan(&existing)
-			if err == nil {
-				pagoID = existing
-				return nil
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return db.MapPgError(err)
-			}
-		}
-
-		walletAmount, digitalAmount, cashAmount, err := splitPayment(ctx, tx, snap.PasajeroID, method, amount)
-		if err != nil {
-			return err
-		}
-
-		newPagoID := uuid.New()
-		chargeStatus := "succeeded"
-		externalRef := ""
-		failureReason := ""
-
-		if digitalAmount > 0 {
-			idempotencyID := newPagoID
-			if cmd.ClientEventID != uuid.Nil {
-				idempotencyID = cmd.ClientEventID
-			}
-			charge, chargeErr := p.gatewayOrDefault().ChargeDigital(ctx, providers.ChargeRequest{
-				PagoID:           newPagoID,
-				UsuarioID:        snap.PasajeroID,
-				Amount:           digitalAmount,
-				Currency:         "PEN",
-				IdempotencyID:    idempotencyID,
-				SimulatedOutcome: effectiveSimulatedOutcome(cmd.SimulatedOutcome),
-			})
-			if chargeErr != nil {
-				return httpx.Internal(chargeErr)
-			}
-			if charge == nil {
-				return httpx.Internal(errors.New("payments_wallets: charge result is nil"))
-			}
-			externalRef = charge.ExternalRef
-			failureReason = charge.FailureReason
-			if charge.Status != "succeeded" && charge.Status != "exitoso" {
-				chargeStatus = "failed"
-			}
-		}
-
-		if chargeStatus == "failed" {
-			return paymentFailed("No se pudo procesar la propina. Intenta nuevamente.")
-		}
-
-		estado := "pagado"
-		if cashAmount > 0.005 {
-			estado = "pendiente"
-		}
-		finalMethod := effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
-
-		var confirmedAt any
-		if estado == "pagado" {
-			confirmedAt = time.Now()
-		}
-
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO pago (
-				id, reserva_id, pasajero_id, moneda_id, tipo_concepto,
-				metodo_original, metodo_final, monto_bruto, monto_descuento, monto_total,
-				monto_billetera, monto_digital, monto_efectivo, estado, confirmado_at
-			)
-			VALUES (
-				$1, $2, $3, $4, 'propina',
-				$5, $6, $7::numeric(12,2), 0, $7::numeric(12,2),
-				$8::numeric(12,2), $9::numeric(12,2), $10::numeric(12,2), $11, $12
-			)
-		`,
-			newPagoID,
-			snap.ReservaID,
-			snap.PasajeroID,
-			snap.MonedaID,
-			method,
-			finalMethod,
-			moneyString(amount),
-			moneyString(walletAmount),
-			moneyString(digitalAmount),
-			moneyString(cashAmount),
-			estado,
-			confirmedAt,
-		); err != nil {
-			return db.MapPgError(err)
-		}
-
-		var clientEvent *uuid.UUID
-		if cmd.ClientEventID != uuid.Nil {
-			eventID := cmd.ClientEventID
-			clientEvent = &eventID
-		}
-
-		attemptNumber := 1
-		if digitalAmount > 0 {
-			if err := insertPaymentAttempt(
-				ctx, tx, newPagoID, attemptNumber, PaymentMethodDigital, "payment_gateway",
-				externalRef, clientEvent, digitalAmount, "exitoso", failureReason, nil,
-			); err != nil {
-				return err
-			}
-			attemptNumber++
-			clientEvent = nil
-		}
-
-		if walletAmount > 0.005 {
-			if _, err := payWithPassengerWallet(ctx, tx, newPagoID, snap.PasajeroID, walletAmount); err != nil {
-				return err
-			}
-			if err := insertPaymentAttempt(
-				ctx, tx, newPagoID, attemptNumber, PaymentMethodWallet, "", "", clientEvent,
-				walletAmount, "exitoso", "", nil,
-			); err != nil {
-				return err
-			}
-			attemptNumber++
-			clientEvent = nil
-		}
-
-		if cashAmount > 0.005 {
-			if err := insertPaymentAttempt(
-				ctx, tx, newPagoID, attemptNumber, PaymentMethodCash, "", "", clientEvent,
-				cashAmount, "pendiente", "", nil,
-			); err != nil {
-				return err
-			}
-		}
-
-		if estado == "pagado" {
-			if err := creditTipToDriver(ctx, tx, newPagoID, snap.ConductorID, snap.MonedaID, amount); err != nil {
-				return err
-			}
-		}
-
-		pagoID = newPagoID
-		return nil
-	})
+func (p *Port) processTipPaymentOutOfTx(
+	ctx context.Context,
+	pdb paymentDB,
+	cmd contracts.TipCmd,
+	method string,
+	amount float64,
+) (uuid.UUID, error) {
+	snap, err := readReservationSnapshot(ctx, pdb.read, cmd.ReservaID)
 	if err != nil {
+		return uuid.Nil, err
+	}
+	if err := validateTipReservation(snap, cmd); err != nil {
+		return uuid.Nil, err
+	}
+	if existing, err := findExistingTipPayment(ctx, pdb.read, cmd.ClientEventID); err != nil {
+		return uuid.Nil, err
+	} else if existing != uuid.Nil {
+		return existing, nil
+	}
+
+	_, digitalAmount, _, err := splitPayment(ctx, pdb.read, snap.PasajeroID, method, amount)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	precharged := prechargedOutcome{
+		pagoID:        uuid.New(),
+		digitalAmount: digitalAmount,
+		chargeStatus:  "succeeded",
+	}
+	if digitalAmount > 0 {
+		idempotencyID := precharged.pagoID
+		if cmd.ClientEventID != uuid.Nil {
+			idempotencyID = cmd.ClientEventID
+		}
+		precharged.chargeStatus, precharged.externalRef, precharged.failureReason, err = p.executeDigitalCharge(
+			ctx, precharged.pagoID, snap.PasajeroID, digitalAmount, idempotencyID, cmd.SimulatedOutcome,
+		)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if precharged.chargeStatus == "failed" {
+			return uuid.Nil, paymentFailed("No se pudo procesar la propina. Intenta nuevamente.")
+		}
+	}
+
+	var pagoID uuid.UUID
+	if err := pdb.runTx(ctx, func(tx pgx.Tx) error {
+		var txErr error
+		pagoID, txErr = p.processTipPaymentInTx(ctx, tx, cmd, method, amount, &precharged)
+		return txErr
+	}); err != nil {
 		return uuid.Nil, err
 	}
 	return pagoID, nil
 }
 
+func (p *Port) processTipPaymentInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	cmd contracts.TipCmd,
+	method string,
+	amount float64,
+	precharged *prechargedOutcome,
+) (uuid.UUID, error) {
+	snap, err := loadLockedReservation(ctx, tx, cmd.ReservaID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if err := validateTipReservation(snap, cmd); err != nil {
+		return uuid.Nil, err
+	}
+	if existing, err := findExistingTipPayment(ctx, tx, cmd.ClientEventID); err != nil {
+		return uuid.Nil, err
+	} else if existing != uuid.Nil {
+		return existing, nil
+	}
+
+	walletAmount, digitalAmount, cashAmount, err := splitPayment(ctx, tx, snap.PasajeroID, method, amount)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	newPagoID := uuid.New()
+	chargeStatus := "succeeded"
+	externalRef := ""
+	failureReason := ""
+
+	if precharged != nil {
+		if math.Abs(digitalAmount-precharged.digitalAmount) > 0.005 {
+			return uuid.Nil, httpx.Conflict("CONCURRENCY_CONFLICT", "El monto digital cambio durante el procesamiento de la propina. Intenta nuevamente.")
+		}
+		newPagoID = precharged.pagoID
+		chargeStatus = precharged.chargeStatus
+		externalRef = precharged.externalRef
+		failureReason = precharged.failureReason
+	} else if digitalAmount > 0 {
+		idempotencyID := newPagoID
+		if cmd.ClientEventID != uuid.Nil {
+			idempotencyID = cmd.ClientEventID
+		}
+		chargeStatus, externalRef, failureReason, err = p.executeDigitalCharge(
+			ctx, newPagoID, snap.PasajeroID, digitalAmount, idempotencyID, cmd.SimulatedOutcome,
+		)
+		if err != nil {
+			return uuid.Nil, err
+		}
+	}
+
+	if chargeStatus == "failed" {
+		return uuid.Nil, paymentFailed("No se pudo procesar la propina. Intenta nuevamente.")
+	}
+
+	estado := "pagado"
+	if cashAmount > 0.005 {
+		estado = "pendiente"
+	}
+	finalMethod := effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
+
+	var confirmedAt any
+	if estado == "pagado" {
+		confirmedAt = time.Now()
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO pago (
+			id, reserva_id, pasajero_id, moneda_id, tipo_concepto,
+			metodo_original, metodo_final, monto_bruto, monto_descuento, monto_total,
+			monto_billetera, monto_digital, monto_efectivo, estado, confirmado_at
+		)
+		VALUES (
+			$1, $2, $3, $4, 'propina',
+			$5, $6, $7::numeric(12,2), 0, $7::numeric(12,2),
+			$8::numeric(12,2), $9::numeric(12,2), $10::numeric(12,2), $11, $12
+		)
+	`,
+		newPagoID,
+		snap.ReservaID,
+		snap.PasajeroID,
+		snap.MonedaID,
+		method,
+		finalMethod,
+		moneyString(amount),
+		moneyString(walletAmount),
+		moneyString(digitalAmount),
+		moneyString(cashAmount),
+		estado,
+		confirmedAt,
+	); err != nil {
+		return uuid.Nil, db.MapPgError(err)
+	}
+
+	var clientEvent *uuid.UUID
+	if cmd.ClientEventID != uuid.Nil {
+		eventID := cmd.ClientEventID
+		clientEvent = &eventID
+	}
+
+	attemptNumber := 1
+	if digitalAmount > 0 {
+		if err := insertPaymentAttempt(
+			ctx, tx, newPagoID, attemptNumber, PaymentMethodDigital, "payment_gateway",
+			externalRef, clientEvent, digitalAmount, "exitoso", failureReason, nil,
+		); err != nil {
+			return uuid.Nil, err
+		}
+		attemptNumber++
+		clientEvent = nil
+	}
+
+	if walletAmount > 0.005 {
+		if _, err := payWithPassengerWallet(ctx, tx, newPagoID, snap.PasajeroID, walletAmount); err != nil {
+			return uuid.Nil, err
+		}
+		if err := insertPaymentAttempt(
+			ctx, tx, newPagoID, attemptNumber, PaymentMethodWallet, "", "", clientEvent,
+			walletAmount, "exitoso", "", nil,
+		); err != nil {
+			return uuid.Nil, err
+		}
+		attemptNumber++
+		clientEvent = nil
+	}
+
+	if cashAmount > 0.005 {
+		if err := insertPaymentAttempt(
+			ctx, tx, newPagoID, attemptNumber, PaymentMethodCash, "", "", clientEvent,
+			cashAmount, "pendiente", "", nil,
+		); err != nil {
+			return uuid.Nil, err
+		}
+	}
+
+	if estado == "pagado" {
+		if err := creditTipToDriver(ctx, tx, newPagoID, snap.ConductorID, snap.MonedaID, amount); err != nil {
+			return uuid.Nil, err
+		}
+	}
+
+	return newPagoID, nil
+}
+
+func validateRetryablePayment(
+	ctx context.Context,
+	q db.DBTX,
+	payment *lockedPayment,
+	snap *reservationSnapshot,
+	pagoID, userID uuid.UUID,
+	clientEventID *uuid.UUID,
+) (float64, *PaymentResultDTO, error) {
+	if userID != payment.PasajeroID && userID != snap.ConductorID {
+		return 0, nil, httpx.Forbidden("No tienes permisos sobre este pago.")
+	}
+	if payment.TipoConcepto != "reserva_inicial" {
+		return 0, nil, httpx.Conflict("PAYMENT_NOT_RETRYABLE", "Solo se pueden reintentar pagos de reserva.")
+	}
+	if payment.Estado == "pagado" {
+		res, err := loadPaymentResult(ctx, q, pagoID)
+		return 0, res, err
+	}
+	if payment.Estado != "fallido" {
+		return 0, nil, httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago no admite reintentos en su estado actual.")
+	}
+	if payment.MontoEfectivo > 0.005 {
+		return 0, nil, httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago fue cambiado a efectivo. Confirma la recepcion en efectivo.")
+	}
+
+	digitalAmount := roundMoney(payment.MontoDigital)
+	if digitalAmount <= 0 {
+		digitalAmount = roundMoney(payment.MontoTotal - payment.MontoBilletera - payment.MontoEfectivo)
+	}
+	if digitalAmount <= 0 {
+		return 0, nil, httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago no tiene un monto digital pendiente.")
+	}
+
+	if clientEventID != nil {
+		var existingPago uuid.UUID
+		err := q.QueryRow(ctx, `
+			SELECT pago_id FROM pago_intento WHERE client_event_id = $1
+		`, *clientEventID).Scan(&existingPago)
+		if err == nil {
+			if existingPago != pagoID {
+				return 0, nil, httpx.Conflict("CONFLICT", "El identificador de reintento ya fue utilizado.")
+			}
+			res, err := loadPaymentResult(ctx, q, pagoID)
+			return 0, res, err
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, db.MapPgError(err)
+		}
+	}
+
+	return digitalAmount, nil, nil
+}
+
+func checkPassengerWalletBalance(ctx context.Context, q db.DBTX, pasajeroID uuid.UUID, required float64) error {
+	if required <= 0.005 {
+		return nil
+	}
+	balance, err := readWalletBalance(ctx, q, pasajeroID, WalletTypePassenger)
+	if err != nil {
+		return err
+	}
+	if balance+0.005 < required {
+		return httpx.Conflict("INSUFFICIENT_WALLET_BALANCE", "Saldo insuficiente en la billetera del pasajero.")
+	}
+	return nil
+}
+
 // RetryPayment retries a failed digital charge for a reservation payment.
 func (p *Port) RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req RetryPaymentRequest) (*PaymentResultDTO, error) {
-	var result *PaymentResultDTO
+	if p == nil || p.pool == nil {
+		return nil, fmt.Errorf("payments_wallets: pool is nil")
+	}
+	return p.retryPayment(ctx, p.defaultPaymentDB(), pagoID, userID, req)
+}
 
-	err := db.WithTx(ctx, p.pool, func(tx pgx.Tx) error {
+func (p *Port) retryPayment(ctx context.Context, pdb paymentDB, pagoID, userID uuid.UUID, req RetryPaymentRequest) (*PaymentResultDTO, error) {
+	if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
+		req.ClientEventID = nil
+	}
+
+	// Phase 1: read-only validation without FOR UPDATE locks.
+	payment, snap, err := readPaymentAction(ctx, pdb.read, pagoID)
+	if err != nil {
+		return nil, err
+	}
+	digitalAmount, existingResult, err := validateRetryablePayment(ctx, pdb.read, payment, snap, pagoID, userID, req.ClientEventID)
+	if err != nil || existingResult != nil {
+		return existingResult, err
+	}
+	if err := checkPassengerWalletBalance(ctx, pdb.read, payment.PasajeroID, payment.MontoBilletera); err != nil {
+		return nil, err
+	}
+	if _, err := nextAttemptNumber(ctx, pdb.read, pagoID); err != nil {
+		return nil, err
+	}
+
+	// Phase 2: external gateway charge outside any database transaction.
+	idempotencyID := uuid.New()
+	if req.ClientEventID != nil {
+		idempotencyID = *req.ClientEventID
+	}
+	chargeStatus, externalRef, failureReason, err := p.executeDigitalCharge(
+		ctx, pagoID, payment.PasajeroID, digitalAmount, idempotencyID, req.SimulatedOutcome,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Phase 3: short transaction with FOR UPDATE lock to verify state and persist.
+	var result *PaymentResultDTO
+	err = pdb.runTx(ctx, func(tx pgx.Tx) error {
 		payment, snap, err := lockPaymentAction(ctx, tx, pagoID)
 		if err != nil {
 			return err
 		}
-		if userID != payment.PasajeroID && userID != snap.ConductorID {
-			return httpx.Forbidden("No tienes permisos sobre este pago.")
-		}
-		if payment.TipoConcepto != "reserva_inicial" {
-			return httpx.Conflict("PAYMENT_NOT_RETRYABLE", "Solo se pueden reintentar pagos de reserva.")
-		}
-		if payment.Estado == "pagado" {
-			result, err = loadPaymentResult(ctx, tx, pagoID)
+		txDigitalAmount, existingResult, err := validateRetryablePayment(ctx, tx, payment, snap, pagoID, userID, req.ClientEventID)
+		if err != nil {
 			return err
 		}
-		if payment.Estado != "fallido" {
-			return httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago no admite reintentos en su estado actual.")
+		if existingResult != nil {
+			result = existingResult
+			return nil
 		}
-		if payment.MontoEfectivo > 0.005 {
-			return httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago fue cambiado a efectivo. Confirma la recepcion en efectivo.")
-		}
-
-		digitalAmount := roundMoney(payment.MontoDigital)
-		if digitalAmount <= 0 {
-			digitalAmount = roundMoney(payment.MontoTotal - payment.MontoBilletera - payment.MontoEfectivo)
-		}
-		if digitalAmount <= 0 {
-			return httpx.Conflict("PAYMENT_NOT_RETRYABLE", "El pago no tiene un monto digital pendiente.")
-		}
-
-		if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
-			req.ClientEventID = nil
-		}
-
-		if req.ClientEventID != nil {
-			var existingPago uuid.UUID
-			err := tx.QueryRow(ctx, `
-				SELECT pago_id FROM pago_intento WHERE client_event_id = $1
-			`, *req.ClientEventID).Scan(&existingPago)
-			if err == nil {
-				if existingPago != pagoID {
-					return httpx.Conflict("CONFLICT", "El identificador de reintento ya fue utilizado.")
-				}
-				result, err = loadPaymentResult(ctx, tx, pagoID)
-				return err
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return db.MapPgError(err)
-			}
-		}
-
-		if payment.MontoBilletera > 0.005 {
-			balance, err := readWalletBalance(ctx, tx, payment.PasajeroID, WalletTypePassenger)
-			if err != nil {
-				return err
-			}
-			if balance+0.005 < payment.MontoBilletera {
-				return httpx.Conflict("INSUFFICIENT_WALLET_BALANCE", "Saldo insuficiente en la billetera del pasajero.")
-			}
+		if math.Abs(txDigitalAmount-digitalAmount) > 0.005 {
+			return httpx.Conflict("CONCURRENCY_CONFLICT", "El monto digital del pago cambio durante el reintento.")
 		}
 
 		attemptNumber, err := nextAttemptNumber(ctx, tx, pagoID)
@@ -751,33 +1028,10 @@ func (p *Port) RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req R
 			return err
 		}
 
-		idempotencyID := uuid.New()
-		if req.ClientEventID != nil && *req.ClientEventID == uuid.Nil {
-			req.ClientEventID = nil
-		}
-
-		if req.ClientEventID != nil {
-			idempotencyID = *req.ClientEventID
-		}
-		charge, err := p.gatewayOrDefault().ChargeDigital(ctx, providers.ChargeRequest{
-			PagoID:           pagoID,
-			UsuarioID:        payment.PasajeroID,
-			Amount:           digitalAmount,
-			Currency:         "PEN",
-			IdempotencyID:    idempotencyID,
-			SimulatedOutcome: effectiveSimulatedOutcome(req.SimulatedOutcome),
-		})
-		if err != nil {
-			return httpx.Internal(err)
-		}
-		if charge == nil {
-			return httpx.Internal(errors.New("payments_wallets: charge result is nil"))
-		}
-
-		if charge.Status != "succeeded" && charge.Status != "exitoso" {
+		if chargeStatus == "failed" {
 			if err := insertPaymentAttempt(
 				ctx, tx, pagoID, attemptNumber, PaymentMethodDigital, "payment_gateway",
-				charge.ExternalRef, req.ClientEventID, digitalAmount, "fallido", charge.FailureReason, nil,
+				externalRef, req.ClientEventID, digitalAmount, "fallido", failureReason, nil,
 			); err != nil {
 				return err
 			}
@@ -785,9 +1039,13 @@ func (p *Port) RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req R
 			return err
 		}
 
+		if err := checkPassengerWalletBalance(ctx, tx, payment.PasajeroID, payment.MontoBilletera); err != nil {
+			return err
+		}
+
 		if err := insertPaymentAttempt(
 			ctx, tx, pagoID, attemptNumber, PaymentMethodDigital, "payment_gateway",
-			charge.ExternalRef, req.ClientEventID, digitalAmount, "exitoso", "", nil,
+			externalRef, req.ClientEventID, digitalAmount, "exitoso", "", nil,
 		); err != nil {
 			return err
 		}
@@ -1017,6 +1275,14 @@ type lockedPayment struct {
 }
 
 func lockPaymentAction(ctx context.Context, q db.DBTX, pagoID uuid.UUID) (*lockedPayment, *reservationSnapshot, error) {
+	return loadPaymentActionSnapshot(ctx, q, pagoID, true)
+}
+
+func readPaymentAction(ctx context.Context, q db.DBTX, pagoID uuid.UUID) (*lockedPayment, *reservationSnapshot, error) {
+	return loadPaymentActionSnapshot(ctx, q, pagoID, false)
+}
+
+func loadPaymentActionSnapshot(ctx context.Context, q db.DBTX, pagoID uuid.UUID, forUpdate bool) (*lockedPayment, *reservationSnapshot, error) {
 	var reservaID uuid.UUID
 	if err := q.QueryRow(ctx, `
 		SELECT reserva_id FROM pago WHERE id = $1
@@ -1028,13 +1294,12 @@ func lockPaymentAction(ctx context.Context, q db.DBTX, pagoID uuid.UUID) (*locke
 	}
 
 	// Reserva first, then pago: the same order used by settlement avoids deadlocks.
-	snap, err := loadLockedReservation(ctx, q, reservaID)
+	snap, err := loadReservationSnapshot(ctx, q, reservaID, forUpdate)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var payment lockedPayment
-	err = q.QueryRow(ctx, `
+	query := `
 		SELECT id,
 		       reserva_id,
 		       pasajero_id,
@@ -1049,9 +1314,13 @@ func lockPaymentAction(ctx context.Context, q db.DBTX, pagoID uuid.UUID) (*locke
 		       monto_digital::float8,
 		       monto_efectivo::float8
 		FROM pago
-		WHERE id = $1
-		FOR UPDATE
-	`, pagoID).Scan(
+		WHERE id = $1`
+	if forUpdate {
+		query += "\n\t\tFOR UPDATE"
+	}
+
+	var payment lockedPayment
+	err = q.QueryRow(ctx, query, pagoID).Scan(
 		&payment.PagoID,
 		&payment.ReservaID,
 		&payment.PasajeroID,

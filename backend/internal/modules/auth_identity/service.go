@@ -104,16 +104,37 @@ func (s *Service) login(ctx context.Context, email, password string, device *Dev
 			return nil, err
 		}
 	}
+	if s.repo == nil || s.repo.pool == nil {
+		return nil, unavailable()
+	}
+
+	var user uuid.UUID
+	var hash string
+	err := s.repo.pool.QueryRow(ctx, `
+		SELECT id, password_hash
+		FROM usuario
+		WHERE correo = $1 AND estado = 'activo'`, strings.ToLower(strings.TrimSpace(email))).Scan(&user, &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.Unauthorized("Credenciales invalidas.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	// Verify bcrypt outside any DB transaction to avoid holding connections or locks during CPU hashing.
+	if !auth.VerifyPassword(hash, password) {
+		return nil, httpx.Unauthorized("Credenciales invalidas.")
+	}
+
 	var out loginResponse
-	err := db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		user, hash, err := lockCredentials(ctx, tx, strings.ToLower(strings.TrimSpace(email)))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.Unauthorized("Credenciales invalidas.")
-		}
-		if err != nil {
+	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
+		var estado string
+		if err := tx.QueryRow(ctx, `SELECT estado FROM usuario WHERE id = $1`, user).Scan(&estado); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httpx.Unauthorized("Credenciales invalidas.")
+			}
 			return err
 		}
-		if !auth.VerifyPassword(hash, password) {
+		if estado != "activo" {
 			return httpx.Unauthorized("Credenciales invalidas.")
 		}
 		var deviceID *uuid.UUID

@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -802,5 +804,320 @@ func TestAuthorizationMiddlewares(t *testing.T) {
 				}
 			})
 		}
+	})
+}
+
+type snapshotStubStore struct {
+	stubDBTX
+	mu           sync.Mutex
+	snapshotCalls int
+	fn           func(ctx context.Context, userID, sessionID uuid.UUID) (auth.AuthSnapshot, error)
+}
+
+func (s *snapshotStubStore) LoadAuthSnapshot(ctx context.Context, userID, sessionID uuid.UUID) (auth.AuthSnapshot, error) {
+	s.mu.Lock()
+	s.snapshotCalls++
+	s.mu.Unlock()
+	if s.fn != nil {
+		return s.fn(ctx, userID, sessionID)
+	}
+	return auth.AuthSnapshot{SessionActive: true}, nil
+}
+
+func (s *snapshotStubStore) callsCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotCalls
+}
+
+func TestMiddlewareAuthSnapshotCacheAndGuards(t *testing.T) {
+	mgr := newTestManager(t, 15*time.Minute, 30*24*time.Hour)
+	userID := uuid.New()
+	sessionID := uuid.New()
+	tok, err := mgr.GenerateAccessToken(userID, sessionID, []string{"conductor"}, true, true)
+	if err != nil {
+		t.Fatalf("GenerateAccessToken: %v", err)
+	}
+
+	t.Run("snapshot hit eliminates extra queries in chained guards and across requests", func(t *testing.T) {
+		store := &snapshotStubStore{
+			fn: func(_ context.Context, uid, sid uuid.UUID) (auth.AuthSnapshot, error) {
+				if uid != userID || sid != sessionID {
+					t.Errorf("unexpected ids (%s, %s)", uid, sid)
+				}
+				return auth.AuthSnapshot{
+					SessionActive:     true,
+					IdentityVerified:  true,
+					DriverApproved:    true,
+					Roles:             []string{"pasajero", "conductor"},
+					RestrictionScopes: nil,
+				}, nil
+			},
+		}
+		mw := auth.NewMiddleware(mgr, store)
+		chained := mw.RequireAuth(
+			mw.RequireRoles("conductor")(
+				mw.RequireVerifiedIdentity(
+					mw.RequireApprovedDriver(
+						mw.CheckActiveRestrictions("conductor")(
+							http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+								if _, ok := auth.AuthSnapshotFromContext(r.Context()); !ok {
+									t.Errorf("expected AuthSnapshot in request context")
+								}
+								httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true}, nil)
+							}),
+						),
+					),
+				),
+			),
+		)
+
+		for i := range 2 {
+			req := httptest.NewRequest(http.MethodPost, "/trips", nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			rec := httptest.NewRecorder()
+			chained.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("request %d status = %d, want 200 (body=%s)", i+1, rec.Code, rec.Body.String())
+			}
+		}
+
+		if got := store.callsCount(); got != 1 {
+			t.Errorf("snapshotCalls = %d, want 1 (second request must hit cache)", got)
+		}
+		if len(store.calls) != 0 {
+			t.Errorf("expected 0 fallback QueryRow calls, got %d", len(store.calls))
+		}
+	})
+
+	t.Run("snapshot enforces negative guard states with zero extra queries", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			snap       auth.AuthSnapshot
+			wrap       func(*auth.Middleware, http.Handler) http.Handler
+			wantStatus int
+			wantCode   string
+		}{
+			{
+				name: "missing role",
+				snap: auth.AuthSnapshot{SessionActive: true, Roles: []string{"pasajero"}},
+				wrap: func(mw *auth.Middleware, h http.Handler) http.Handler {
+					return mw.RequireAuth(mw.RequireRoles("admin")(h))
+				},
+				wantStatus: http.StatusForbidden,
+				wantCode:   "FORBIDDEN",
+			},
+			{
+				name: "identity not verified",
+				snap: auth.AuthSnapshot{SessionActive: true, IdentityVerified: false},
+				wrap: func(mw *auth.Middleware, h http.Handler) http.Handler {
+					return mw.RequireAuth(mw.RequireVerifiedIdentity(h))
+				},
+				wantStatus: http.StatusForbidden,
+				wantCode:   "IDENTITY_NOT_VERIFIED",
+			},
+			{
+				name: "driver not approved",
+				snap: auth.AuthSnapshot{SessionActive: true, DriverApproved: false},
+				wrap: func(mw *auth.Middleware, h http.Handler) http.Handler {
+					return mw.RequireAuth(mw.RequireApprovedDriver(h))
+				},
+				wantStatus: http.StatusForbidden,
+				wantCode:   "DRIVER_NOT_APPROVED",
+			},
+			{
+				name: "total restriction blocks scope check",
+				snap: auth.AuthSnapshot{SessionActive: true, RestrictionScopes: []string{"total"}},
+				wrap: func(mw *auth.Middleware, h http.Handler) http.Handler {
+					return mw.RequireAuth(mw.CheckActiveRestrictions("pasajero")(h))
+				},
+				wantStatus: http.StatusForbidden,
+				wantCode:   "USER_RESTRICTED",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				store := &snapshotStubStore{
+					fn: func(context.Context, uuid.UUID, uuid.UUID) (auth.AuthSnapshot, error) {
+						return tc.snap, nil
+					},
+				}
+				mw := auth.NewMiddleware(mgr, store)
+				handler := tc.wrap(mw, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					t.Fatal("next handler should not be called")
+				}))
+
+				req := httptest.NewRequest(http.MethodGet, "/test", nil)
+				req.Header.Set("Authorization", "Bearer "+tok)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+
+				if rec.Code != tc.wantStatus {
+					t.Errorf("status = %d, want %d", rec.Code, tc.wantStatus)
+				}
+				env := decodeEnvelope(t, rec)
+				if env.Error == nil || env.Error.Code != tc.wantCode {
+					t.Errorf("error = %+v, want %q", env.Error, tc.wantCode)
+				}
+				if len(store.calls) != 0 {
+					t.Errorf("expected 0 fallback QueryRow calls, got %d", len(store.calls))
+				}
+			})
+		}
+	})
+
+	t.Run("inactive session is not cached", func(t *testing.T) {
+		store := &snapshotStubStore{
+			fn: func(context.Context, uuid.UUID, uuid.UUID) (auth.AuthSnapshot, error) {
+				return auth.AuthSnapshot{SessionActive: false}, nil
+			},
+		}
+		mw := auth.NewMiddleware(mgr, store)
+		for range 2 {
+			_, err := mw.AuthenticateToken(context.Background(), tok)
+			if err == nil {
+				t.Fatal("expected error for inactive session")
+			}
+		}
+		if got := store.callsCount(); got != 2 {
+			t.Errorf("snapshotCalls = %d, want 2 (inactive session must not be cached)", got)
+		}
+	})
+}
+
+func TestMiddlewareSnapshotTTLExpirationAndInvalidation(t *testing.T) {
+	mgr := newTestManager(t, 15*time.Minute, 30*24*time.Hour)
+	baseTime := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+
+	t.Run("TTL expiration triggers reload after 15 seconds", func(t *testing.T) {
+		var offsetNanos atomic.Int64
+		store := &snapshotStubStore{
+			fn: func(context.Context, uuid.UUID, uuid.UUID) (auth.AuthSnapshot, error) {
+				return auth.AuthSnapshot{SessionActive: true, Roles: []string{"pasajero"}}, nil
+			},
+		}
+		mw := auth.NewMiddleware(mgr, store).WithClock(func() time.Time {
+			return baseTime.Add(time.Duration(offsetNanos.Load()))
+		})
+
+		uid := uuid.New()
+		sid := uuid.New()
+		tok, _ := mgr.GenerateAccessToken(uid, sid, []string{"pasajero"}, false, false)
+
+		if _, err := mw.AuthenticateToken(context.Background(), tok); err != nil {
+			t.Fatalf("first auth failed: %v", err)
+		}
+		offsetNanos.Store(int64(14 * time.Second))
+		if _, err := mw.AuthenticateToken(context.Background(), tok); err != nil {
+			t.Fatalf("cached auth failed: %v", err)
+		}
+		if got := store.callsCount(); got != 1 {
+			t.Fatalf("calls at +14s = %d, want 1", got)
+		}
+
+		offsetNanos.Store(int64(15 * time.Second))
+		if _, err := mw.AuthenticateToken(context.Background(), tok); err != nil {
+			t.Fatalf("post-expiry auth failed: %v", err)
+		}
+		if got := store.callsCount(); got != 2 {
+			t.Fatalf("calls at +15s = %d, want 2", got)
+		}
+	})
+
+	t.Run("InvalidateSession and InvalidateUser evict targeted snapshots", func(t *testing.T) {
+		store := &snapshotStubStore{
+			fn: func(context.Context, uuid.UUID, uuid.UUID) (auth.AuthSnapshot, error) {
+				return auth.AuthSnapshot{SessionActive: true}, nil
+			},
+		}
+		mw := auth.NewMiddleware(mgr, store)
+
+		userA := uuid.New()
+		userASess1 := uuid.New()
+		userASess2 := uuid.New()
+		userB := uuid.New()
+		userBSess := uuid.New()
+
+		tokA1, _ := mgr.GenerateAccessToken(userA, userASess1, nil, false, false)
+		tokA2, _ := mgr.GenerateAccessToken(userA, userASess2, nil, false, false)
+		tokB, _ := mgr.GenerateAccessToken(userB, userBSess, nil, false, false)
+
+		for _, tok := range []string{tokA1, tokA2, tokB} {
+			if _, err := mw.AuthenticateToken(context.Background(), tok); err != nil {
+				t.Fatalf("AuthenticateToken: %v", err)
+			}
+		}
+		if got := store.callsCount(); got != 3 {
+			t.Fatalf("initial calls = %d, want 3", got)
+		}
+
+		mw.InvalidateSession(userASess1)
+		if _, err := mw.AuthenticateToken(context.Background(), tokA2); err != nil {
+			t.Fatalf("AuthenticateToken tokA2: %v", err)
+		}
+		if got := store.callsCount(); got != 3 {
+			t.Fatalf("calls after tokA2 = %d, want 3 (session 2 stays cached)", got)
+		}
+		if _, err := mw.AuthenticateToken(context.Background(), tokA1); err != nil {
+			t.Fatalf("AuthenticateToken tokA1: %v", err)
+		}
+		if got := store.callsCount(); got != 4 {
+			t.Fatalf("calls after invalidated tokA1 = %d, want 4", got)
+		}
+
+		mw.InvalidateUser(userA)
+		if _, err := mw.AuthenticateToken(context.Background(), tokB); err != nil {
+			t.Fatalf("AuthenticateToken tokB: %v", err)
+		}
+		if got := store.callsCount(); got != 4 {
+			t.Fatalf("calls after tokB = %d, want 4 (other user stays cached)", got)
+		}
+		if _, err := mw.AuthenticateToken(context.Background(), tokA1); err != nil {
+			t.Fatalf("AuthenticateToken tokA1 after user invalidation: %v", err)
+		}
+		if _, err := mw.AuthenticateToken(context.Background(), tokA2); err != nil {
+			t.Fatalf("AuthenticateToken tokA2 after user invalidation: %v", err)
+		}
+		if got := store.callsCount(); got != 6 {
+			t.Fatalf("calls after userA sessions re-authenticated = %d, want 6", got)
+		}
+	})
+
+	t.Run("capacity eviction and concurrent access stay race-free", func(t *testing.T) {
+		store := &snapshotStubStore{
+			fn: func(context.Context, uuid.UUID, uuid.UUID) (auth.AuthSnapshot, error) {
+				return auth.AuthSnapshot{SessionActive: true, Roles: []string{"pasajero"}}, nil
+			},
+		}
+		mw := auth.NewMiddleware(mgr, store)
+
+		// Fill beyond maxSnapshotEntries (2048) to exercise eviction path.
+		for i := range 2060 {
+			uid := uuid.New()
+			sid := uuid.New()
+			tok, _ := mgr.GenerateAccessToken(uid, sid, []string{"pasajero"}, false, false)
+			if _, err := mw.AuthenticateToken(context.Background(), tok); err != nil {
+				t.Fatalf("insert %d failed: %v", i, err)
+			}
+		}
+
+		uid := uuid.New()
+		sid := uuid.New()
+		tok, _ := mgr.GenerateAccessToken(uid, sid, []string{"pasajero"}, false, false)
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 10 {
+					_, _ = mw.AuthenticateToken(context.Background(), tok)
+					mw.InvalidateSession(sid)
+					mw.InvalidateUser(uid)
+				}
+			}()
+		}
+		wg.Wait()
 	})
 }

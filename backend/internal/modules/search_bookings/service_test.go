@@ -1,6 +1,7 @@
 package searchbookings
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
@@ -207,5 +210,167 @@ func TestRepositorySQLFixes(t *testing.T) {
 	if !strings.Contains(syncReservaSegmentosInsertSQL, "COALESCE(vs.fraccion_inicio, 0) < $4") ||
 		!strings.Contains(syncReservaSegmentosInsertSQL, "COALESCE(vs.fraccion_fin, 1) > $3") {
 		t.Errorf("syncReservaSegmentosInsertSQL must use interval overlap: %s", syncReservaSegmentosInsertSQL)
+	}
+
+	if strings.Contains(listSearchSpatialSQL, "AT TIME ZONE") {
+		t.Errorf("listSearchSpatialSQL must use SARGable range instead of AT TIME ZONE")
+	}
+	if !strings.Contains(listSearchSpatialSQL, "($6::timestamptz IS NULL OR (v.salida_programada_at >= $6 AND v.salida_programada_at < $7))") {
+		t.Errorf("listSearchSpatialSQL missing SARGable timestamptz range predicate")
+	}
+	if !strings.Contains(listSearchSpatialSQL, "ST_DWithin(v.ruta_operativa, pts.pickup_geog, 50000.0)") ||
+		!strings.Contains(listSearchSpatialSQL, "ST_DWithin(v.ruta_operativa, pts.dropoff_geog, 50000.0)") {
+		t.Errorf("listSearchSpatialSQL missing constant 50km GIST prefilter")
+	}
+	if !strings.Contains(listSearchSpatialSQL, "geo_matched AS (") ||
+		!strings.Contains(listSearchSpatialSQL, "LEAST(g.p_frac, g.d_frac)") ||
+		!strings.Contains(listSearchSpatialSQL, "GREATEST(g.p_frac, g.d_frac)") {
+		t.Errorf("listSearchSpatialSQL must reuse projected p_frac/d_frac across geo_matched -> candidates")
+	}
+	if idx := strings.Index(listSearchSpatialSQL, "candidates AS ("); idx == -1 || strings.Contains(listSearchSpatialSQL[idx:], "ST_LineLocatePoint") {
+		t.Errorf("listSearchSpatialSQL must not call ST_LineLocatePoint inside candidates CTE")
+	}
+	if !strings.Contains(listSearchSpatialSQL, "LIMIT $8 OFFSET $9;") {
+		t.Errorf("listSearchSpatialSQL must use LIMIT $8 OFFSET $9")
+	}
+
+	if strings.Contains(listSearchOpenSQL, "AT TIME ZONE") {
+		t.Errorf("listSearchOpenSQL must use SARGable range instead of AT TIME ZONE")
+	}
+	if !strings.Contains(listSearchOpenSQL, "($2::timestamptz IS NULL OR (v.salida_programada_at >= $2 AND v.salida_programada_at < $3))") {
+		t.Errorf("listSearchOpenSQL missing SARGable timestamptz range predicate")
+	}
+	if !strings.Contains(listSearchOpenSQL, "LIMIT $4 OFFSET $5;") {
+		t.Errorf("listSearchOpenSQL must use LIMIT $4 OFFSET $5")
+	}
+
+	if strings.Contains(getTripForQuoteSQL, "FOR UPDATE") {
+		t.Errorf("getTripForQuoteSQL must not lock rows with FOR UPDATE")
+	}
+	if !strings.Contains(lockTripForBookingSQL, "FOR UPDATE OF v") {
+		t.Errorf("lockTripForBookingSQL must keep FOR UPDATE OF v")
+	}
+}
+
+func TestParseLimaDateRange(t *testing.T) {
+	start, end, err := parseLimaDateRange("")
+	if err != nil || start != nil || end != nil {
+		t.Fatalf("empty date got (%v, %v, %v), want (nil, nil, nil)", start, end, err)
+	}
+
+	start, end, err = parseLimaDateRange("2026-12-02")
+	if err != nil {
+		t.Fatalf("parseLimaDateRange failed: %v", err)
+	}
+	if start == nil || end == nil {
+		t.Fatalf("expected non-nil range bounds")
+	}
+	wantStart := time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC)
+	wantEnd := time.Date(2026, 12, 3, 5, 0, 0, 0, time.UTC)
+	if !start.Equal(wantStart) || !end.Equal(wantEnd) {
+		t.Fatalf("range = [%s, %s), want [%s, %s)", start.UTC(), end.UTC(), wantStart, wantEnd)
+	}
+	if start.Location().String() != "America/Lima" {
+		t.Fatalf("location = %s, want America/Lima", start.Location().String())
+	}
+
+	if _, _, err := parseLimaDateRange("02-12-2026"); err == nil {
+		t.Fatal("expected error for invalid date format")
+	}
+}
+
+type quoteRowStub struct {
+	scanFn func(dest ...any) error
+}
+
+func (r quoteRowStub) Scan(dest ...any) error {
+	return r.scanFn(dest...)
+}
+
+type quoteQueryRowerStub struct {
+	sqls  []string
+	calls int
+	rows  []func(dest ...any) error
+}
+
+func (q *quoteQueryRowerStub) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	q.sqls = append(q.sqls, sql)
+	idx := q.calls
+	q.calls++
+	if idx >= len(q.rows) {
+		return quoteRowStub{scanFn: func(_ ...any) error {
+			return errors.New("unexpected QueryRow call")
+		}}
+	}
+	return quoteRowStub{scanFn: q.rows[idx]}
+}
+
+func TestQuoteTripReadOnlyWithoutTx(t *testing.T) {
+	viajeID := uuid.New()
+	conductorID := uuid.New()
+	monedaID := uuid.New()
+
+	qr := &quoteQueryRowerStub{
+		rows: []func(dest ...any) error{
+			func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = viajeID
+				*(dest[1].(*uuid.UUID)) = conductorID
+				*(dest[2].(*uuid.UUID)) = monedaID
+				*(dest[3].(*string)) = "publicado"
+				*(dest[4].(*int)) = 4
+				*(dest[5].(*bool)) = true
+				*(dest[6].(*bool)) = true
+				*(dest[7].(*bool)) = true
+				*(dest[8].(*float64)) = 0.0
+				*(dest[9].(*string)) = "por_km"
+				*(dest[10].(*float64)) = 20.0
+				*(dest[11].(*float64)) = 2.0
+				*(dest[12].(*float64)) = 1.5
+				*(dest[13].(*float64)) = 10.0
+				*(dest[14].(*string)) = "SRID=4326;LINESTRING(-77.029 -12.119,-77.036 -12.094)"
+				return nil
+			},
+			func(dest ...any) error {
+				*(dest[0].(*float64)) = 0.2
+				*(dest[1].(*float64)) = 0.1
+				return nil
+			},
+			func(dest ...any) error {
+				*(dest[0].(*float64)) = 0.7
+				*(dest[1].(*float64)) = 0.2
+				return nil
+			},
+			func(dest ...any) error {
+				*(dest[0].(*float64)) = 5.0
+				return nil
+			},
+			func(dest ...any) error {
+				*(dest[0].(*int)) = 1
+				return nil
+			},
+		},
+	}
+
+	repo := &Repository{reader: qr}
+	svc := NewService(repo, Dependencies{})
+
+	resp, err := svc.QuoteTrip(context.Background(), viajeID, QuoteRequest{
+		Recogida: PointInput{Lat: -12.1191, Lng: -77.0290},
+		Destino:  PointInput{Lat: -12.0942, Lng: -77.0365},
+		Asientos: 2,
+	})
+	if err != nil {
+		t.Fatalf("QuoteTrip returned error: %v", err)
+	}
+	if resp.AsientosDisponibles != 3 || resp.PrecioUnitario != 10.0 || resp.PrecioTotal != 20.0 || resp.Moneda != "PEN" || !resp.AceptacionAuto {
+		t.Fatalf("unexpected QuoteResponse: %+v", resp)
+	}
+	if len(qr.sqls) != 5 {
+		t.Fatalf("expected 5 read queries, got %d", len(qr.sqls))
+	}
+	for i, sql := range qr.sqls {
+		if strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
+			t.Fatalf("query %d unexpectedly used FOR UPDATE: %s", i, sql)
+		}
 	}
 }

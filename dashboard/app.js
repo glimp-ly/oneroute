@@ -79,6 +79,9 @@ const els = {
   modalCloseBtn: document.getElementById("modal-close-btn")
 };
 
+let refreshSessionPromise = null;
+let searchDebounceTimer = null;
+
 function normalizeApiBase(raw) {
   const trimmed = (raw || "").trim().replace(/\/+$/, "");
   if (!trimmed) {
@@ -108,6 +111,11 @@ function clearSession() {
     state.loadController.abort();
     state.loadController = null;
   }
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
+  closeDocumentModal();
   state.docCache.clear();
   state.docLoadingKey = null;
   state.accessToken = "";
@@ -122,6 +130,14 @@ function clearSession() {
   state.availability = null;
   state.selectedId = null;
   state.scopeFilter = "mine";
+  state.searchQuery = "";
+  els.inspectorContent.replaceChildren();
+  els.inspectorContent.hidden = true;
+  els.inspectorEmpty.hidden = false;
+  els.queueTbody.replaceChildren();
+  els.teamTbody.replaceChildren();
+  els.loginPassword.value = "";
+  els.searchInput.value = "";
   localStorage.removeItem(STORAGE_KEY);
 }
 
@@ -254,23 +270,31 @@ async function apiRequest(path, options = {}, allowRefresh = true) {
 
 async function tryRefreshSession() {
   if (!state.refreshToken) return false;
+  if (refreshSessionPromise) return refreshSessionPromise;
+
   const base = normalizeApiBase(state.apiBase);
-  try {
-    const resp = await fetch(`${base}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: state.refreshToken })
-    });
-    if (!resp.ok) return false;
-    const payload = await resp.json();
-    if (!payload?.success || !payload?.data?.access_token) return false;
-    state.accessToken = payload.data.access_token;
-    state.refreshToken = payload.data.refresh_token || state.refreshToken;
-    saveSession();
-    return true;
-  } catch {
-    return false;
-  }
+  refreshSessionPromise = (async () => {
+    try {
+      const resp = await fetch(`${base}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: state.refreshToken })
+      });
+      if (!resp.ok) return false;
+      const payload = await resp.json();
+      if (!payload?.success || !payload?.data?.access_token) return false;
+      state.accessToken = payload.data.access_token;
+      state.refreshToken = payload.data.refresh_token || state.refreshToken;
+      saveSession();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshSessionPromise = null;
+    }
+  })();
+
+  return refreshSessionPromise;
 }
 
 function syncRoleControls() {
@@ -537,7 +561,11 @@ function renderQueue() {
     tr.className = `queue-row${item.id === state.selectedId ? " selected" : ""}`;
     tr.addEventListener("click", () => {
       state.selectedId = item.id;
-      renderQueue();
+      const prevSelected = els.queueTbody.querySelector("tr.queue-row.selected");
+      if (prevSelected && prevSelected !== tr) {
+        prevSelected.classList.remove("selected");
+      }
+      tr.classList.add("selected");
       renderInspector();
     });
 
@@ -696,6 +724,7 @@ function buildAdminAssignSection(kind, itemId, currentAssigneeId, isOpen) {
   assignBtn.type = "button";
   assignBtn.disabled = state.busy;
   assignBtn.addEventListener("click", async () => {
+    if (state.busy) return;
     const val = select.value.trim();
     state.busy = true;
     showFeedback("");
@@ -1219,6 +1248,7 @@ function renderTeam() {
 }
 
 async function submitDecision(requestId, estado, noteRaw) {
+  if (state.busy) return;
   const note = (noteRaw || "").trim();
   if (estado === "rechazado" && !note) {
     showFeedback("Ingresa el motivo u observacion antes de rechazar la solicitud.", "error");
@@ -1260,6 +1290,7 @@ async function submitDecision(requestId, estado, noteRaw) {
 }
 
 async function submitReportDecision(reporteId, estado, conclusionRaw, notaRaw) {
+  if (state.busy) return;
   const conclusion = (conclusionRaw || "").trim();
   const notaInterna = (notaRaw || "").trim();
   if ((estado === "resuelto" || estado === "archivado") && !conclusion) {
@@ -1455,6 +1486,7 @@ els.loginForm.addEventListener("submit", async (e) => {
 });
 
 els.availabilityToggleBtn.addEventListener("click", async () => {
+  if (state.busy) return;
   const current = Boolean(state.availability?.disponible);
   const next = !current;
   state.busy = true;
@@ -1487,6 +1519,7 @@ els.availabilityToggleBtn.addEventListener("click", async () => {
 
 els.createReviewerForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (state.busy) return;
   const checkedRoles = Array.from(document.querySelectorAll('input[name="rev-role"]:checked')).map((el) => el.value);
   if (checkedRoles.length === 0) {
     showFeedback("Selecciona al menos un rol interno para el revisor.", "error");
@@ -1591,9 +1624,16 @@ for (const btn of els.filterButtons) {
 }
 
 els.searchInput.addEventListener("input", () => {
-  state.searchQuery = els.searchInput.value;
-  renderQueue();
-  renderInspector();
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer);
+  }
+  const value = els.searchInput.value;
+  searchDebounceTimer = setTimeout(() => {
+    searchDebounceTimer = null;
+    state.searchQuery = value;
+    renderQueue();
+    renderInspector();
+  }, 180);
 });
 
 els.modalCloseBtn.addEventListener("click", closeDocumentModal);

@@ -29,14 +29,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.theme.CanvasBackground
@@ -55,21 +57,22 @@ enum class SkeletonVariant(val hasBottomBar: Boolean) {
     CHAT(false)
 }
 
-fun Modifier.shimmerEffect(): Modifier = composed {
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val offset by transition.animateFloat(
-        initialValue = -600f,
-        targetValue = 1400f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmerOffset"
-    )
-    background(
-        Brush.linearGradient(
-            colors = listOf(ShimmerBase, ShimmerHighlight, ShimmerBase),
-            start = Offset(offset, 0f),
-            end = Offset(offset + 500f, 300f)
+private val LocalShimmerProgress = compositionLocalOf<() -> Float> { { 0f } }
+private val shimmerColors = listOf(ShimmerBase, ShimmerHighlight, ShimmerBase)
+
+@Composable
+fun Modifier.shimmerEffect(): Modifier {
+    val progressProvider = LocalShimmerProgress.current
+    return drawBehind {
+        val offset = -600f + 2000f * progressProvider()
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = shimmerColors,
+                start = Offset(offset, 0f),
+                end = Offset(offset + 500f, 300f)
+            )
         )
-    )
+    }
 }
 
 @Composable
@@ -106,39 +109,50 @@ private fun SkeletonCard(height: Dp, modifier: Modifier = Modifier, content: @Co
 
 @Composable
 private fun SkeletonFrame(variant: SkeletonVariant, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().background(CanvasBackground)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(CardSurface)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            SkeletonCircle(36.dp)
-            SkeletonLine(width = 140.dp, height = 20.dp)
-            Spacer(Modifier.weight(1f))
-            SkeletonCircle(36.dp)
-        }
-        Column(
-            Modifier.weight(1f).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            content = content
-        )
-        if (variant.hasBottomBar) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val progressState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+        label = "shimmerProgress"
+    )
+    val progressProvider = remember(progressState) { { progressState.value } }
+
+    CompositionLocalProvider(LocalShimmerProgress provides progressProvider) {
+        Column(Modifier.fillMaxSize().background(CanvasBackground)) {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .background(CardSurface)
-                    .navigationBarsPadding()
-                    .padding(vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                repeat(4) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SkeletonCircle(26.dp)
-                        SkeletonLine(width = 40.dp, height = 8.dp)
+                SkeletonCircle(36.dp)
+                SkeletonLine(width = 140.dp, height = 20.dp)
+                Spacer(Modifier.weight(1f))
+                SkeletonCircle(36.dp)
+            }
+            Column(
+                Modifier.weight(1f).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                content = content
+            )
+            if (variant.hasBottomBar) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(CardSurface)
+                        .navigationBarsPadding()
+                        .padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    repeat(4) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SkeletonCircle(26.dp)
+                            SkeletonLine(width = 40.dp, height = 8.dp)
+                        }
                     }
                 }
             }
@@ -281,7 +295,13 @@ fun SkeletonContentHost(
     content: @Composable () -> Unit
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = if (isLoading) 0f else 1f }
+        ) {
+            content()
+        }
         AnimatedVisibility(
             visible = isLoading,
             enter = fadeIn(tween(140)),

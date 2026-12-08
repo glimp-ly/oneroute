@@ -368,6 +368,24 @@ func (s *Service) googleAuth(ctx context.Context, req googleAuthRequest) (*login
 		return nil, err
 	}
 
+	var existingGoogleUser bool
+	err = s.repo.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identidad_google WHERE sujeto = $1)`, identity.Subject).Scan(&existingGoogleUser)
+	if err != nil {
+		return nil, googleStorageError(err)
+	}
+	// Precompute bcrypt password hash outside the DB transaction for new Google users.
+	var precomputedHash string
+	if !existingGoogleUser {
+		secret, err := newGoogleNonce()
+		if err != nil {
+			return nil, err
+		}
+		precomputedHash, err = auth.HashPassword(secret)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var out loginResponse
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
 		userID, estado, err := lockGoogleUser(ctx, tx, identity.Subject)
@@ -385,13 +403,16 @@ func (s *Service) googleAuth(ctx context.Context, req googleAuthRequest) (*login
 			if err = validateGoogleRegistrationConsents(req.Consentimientos); err != nil {
 				return err
 			}
-			secret, err := newGoogleNonce()
-			if err != nil {
-				return err
-			}
-			hash, err := auth.HashPassword(secret)
-			if err != nil {
-				return err
+			hash := precomputedHash
+			if hash == "" {
+				secret, err := newGoogleNonce()
+				if err != nil {
+					return err
+				}
+				hash, err = auth.HashPassword(secret)
+				if err != nil {
+					return err
+				}
 			}
 			nombres, apellidos := resolveGoogleNames(identity.GivenName, identity.FamilyName, identity.FullName, identity.Email)
 			userID, err = createGooglePassenger(ctx, tx, nombres, apellidos, identity.Email, identity.Picture, hash, req.Consentimientos)

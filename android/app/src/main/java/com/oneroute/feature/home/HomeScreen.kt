@@ -314,6 +314,7 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                                     } else {
                                         todayLima.toString()
                                     }
+                                    state.updateSearchDateIndex(if (scheduleIndex == 2) 2 else 1)
                                     bookingsController?.searchTrips(
                                         originText = origin,
                                         destinationText = destination,
@@ -333,7 +334,10 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                         title = "Viajes disponibles hoy",
                         badge = "En ruta",
                         action = "Ver todos",
-                        onAction = { nav.selectTab(MainTab.BUSCAR) }
+                        onAction = {
+                            state.updateSearchDateIndex(0)
+                            nav.selectTab(MainTab.BUSCAR)
+                        }
                     )
                 }
 

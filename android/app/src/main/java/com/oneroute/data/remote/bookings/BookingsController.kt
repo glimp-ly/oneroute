@@ -25,7 +25,14 @@ class BookingsController(
     private val scope: CoroutineScope
 ) {
     private var searchJob: Job? = null
+    private var activeSearchSignature: String? = null
+    private var activeSearchSection: DataSection? = null
     private var lastSearchSignature: String? = null
+    private var lastSearchCompletedAtMs: Long = 0L
+
+    private companion object {
+        const val SEARCH_DEDUP_TTL_MS = 10_000L
+    }
 
     init {
         scope.launch {
@@ -59,13 +66,30 @@ class BookingsController(
     ) {
         state.updateSearchFilters(originText, destinationText, seats)
         val signature = "${originText.trim()}|${destinationText.trim()}|$seats|$useSpatialFilter|${dateIso.orEmpty()}"
-        val filterChanged = section == DataSection.SEARCH_TRIPS && lastSearchSignature != null && lastSearchSignature != signature
-        if (section == DataSection.SEARCH_TRIPS) {
-            lastSearchSignature = signature
+        val nowMs = System.currentTimeMillis()
+        val sameSearchInFlight = searchJob?.isActive == true && activeSearchSignature == signature
+        val completedRecently = lastSearchSignature == signature &&
+            lastSearchCompletedAtMs > 0L &&
+            (nowMs - lastSearchCompletedAtMs) < SEARCH_DEDUP_TTL_MS
+        if (!forceSkeleton && sameSearchInFlight) {
+            if (activeSearchSection != section) {
+                state.finishSectionLoad(section, markLoaded = state.availableTrips.isNotEmpty())
+            }
+            return
         }
+        if (!forceSkeleton && completedRecently && state.availableTrips.isNotEmpty()) {
+            state.finishSectionLoad(section, markLoaded = true)
+            return
+        }
+        val filterChanged = section == DataSection.SEARCH_TRIPS && lastSearchSignature != null && lastSearchSignature != signature
+        lastSearchSignature = signature
+        lastSearchCompletedAtMs = 0L
         val shouldForce = forceSkeleton || filterChanged
         searchJob?.cancel()
+        activeSearchSignature = signature
+        activeSearchSection = section
         searchJob = scope.launch {
+            val currentJob = coroutineContext[Job]
             var succeeded = false
             state.beginSectionLoad(section, forceSkeleton = shouldForce)
             state.updateBookingsBusy(true)
@@ -81,6 +105,7 @@ class BookingsController(
                     is ApiResult.Success -> {
                         state.applyRemoteAvailableTrips(res.data)
                         succeeded = true
+                        lastSearchCompletedAtMs = System.currentTimeMillis()
                     }
                     is ApiResult.Failure -> {
                         if (applySpatial) {
@@ -88,6 +113,7 @@ class BookingsController(
                                 is ApiResult.Success -> {
                                     state.applyRemoteAvailableTrips(openRes.data)
                                     succeeded = true
+                                    lastSearchCompletedAtMs = System.currentTimeMillis()
                                 }
                                 is ApiResult.Failure -> {
                                     state.updateBookingsError(openRes.error.message)
@@ -99,8 +125,12 @@ class BookingsController(
                     }
                 }
             } finally {
-                state.updateBookingsBusy(false)
-                state.finishSectionLoad(section, markLoaded = succeeded)
+                if (searchJob === currentJob) {
+                    activeSearchSignature = null
+                    activeSearchSection = null
+                    state.updateBookingsBusy(false)
+                    state.finishSectionLoad(section, markLoaded = succeeded)
+                }
             }
         }
     }

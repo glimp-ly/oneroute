@@ -131,8 +131,20 @@ func (s *Service) verifyOTP(ctx context.Context, req verifyRequest) (any, error)
 	if len(req.Codigo) != 6 {
 		return nil, invalid
 	}
-	if req.Proposito == "recuperar_password" && !validPassword(req.Password) {
-		return nil, httpx.BadRequest("Password invalido.")
+	var passwordHash string
+	if req.Proposito == "recuperar_password" {
+		if !validPassword(req.Password) {
+			return nil, httpx.BadRequest("Password invalido.")
+		}
+		// Compute bcrypt outside the DB transaction so row locks are not held during hashing.
+		var err error
+		passwordHash, err = auth.HashPassword(req.Password)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if s.repo == nil || s.repo.pool == nil {
+		return nil, unavailable()
 	}
 	accepted := false
 	err := db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
@@ -152,13 +164,6 @@ func (s *Service) verifyOTP(ctx context.Context, req verifyRequest) (any, error)
 		}
 		if !providers.VerifyOTP(hash, req.Codigo) {
 			return recordWrongCode(ctx, tx, id)
-		}
-		var passwordHash string
-		if req.Proposito == "recuperar_password" {
-			passwordHash, err = auth.HashPassword(req.Password)
-			if err != nil {
-				return err
-			}
 		}
 		err = consumeOTP(ctx, tx, id, user, req.Proposito, passwordHash)
 		accepted = err == nil

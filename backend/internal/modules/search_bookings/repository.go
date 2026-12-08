@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,11 +19,51 @@ import (
 
 // Repository encapsula las consultas PostGIS y mutaciones exclusivas del Modulo 3.
 type Repository struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	reader geo.QueryRower // nil en produccion; usa r.pool
 }
 
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
+}
+
+func (r *Repository) queryRower() geo.QueryRower {
+	if r != nil && r.reader != nil {
+		return r.reader
+	}
+	return r.pool
+}
+
+var (
+	limaLocationOnce sync.Once
+	limaLocation     *time.Location
+	limaLocationErr  error
+)
+
+func getLimaLocation() (*time.Location, error) {
+	limaLocationOnce.Do(func() {
+		limaLocation, limaLocationErr = time.LoadLocation(limaTimezone)
+	})
+	return limaLocation, limaLocationErr
+}
+
+// parseLimaDateRange convierte una fecha YYYY-MM-DD en el rango SARGable [inicio, fin)
+// en zona horaria America/Lima para consultar viaje.salida_programada_at.
+func parseLimaDateRange(raw string) (*time.Time, *time.Time, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil, nil
+	}
+	loc, err := getLimaLocation()
+	if err != nil {
+		return nil, nil, err
+	}
+	start, err := time.ParseInLocation("2006-01-02", trimmed, loc)
+	if err != nil {
+		return nil, nil, err
+	}
+	end := start.AddDate(0, 0, 1)
+	return &start, &end, nil
 }
 
 type tripSearchRow struct {
@@ -75,7 +116,7 @@ WITH pts AS (
 		ST_SetSRID(ST_MakePoint($1::double precision, $2::double precision), 4326)::geography AS pickup_geog,
 		ST_SetSRID(ST_MakePoint($3::double precision, $4::double precision), 4326)::geography AS dropoff_geog
 ),
-candidates AS (
+geo_matched AS (
 	SELECT
 		v.id,
 		v.codigo,
@@ -106,23 +147,11 @@ candidates AS (
 		veh.placa,
 		veh.capacidad_pasajeros::int AS veh_cap,
 		veh.comodidades,
+		v.ruta_operativa,
 		ST_LineLocatePoint(v.ruta_operativa::geometry, pts.pickup_geog::geometry)::double precision AS p_frac,
 		ST_LineLocatePoint(v.ruta_operativa::geometry, pts.dropoff_geog::geometry)::double precision AS d_frac,
 		(ST_Distance(v.ruta_operativa, pts.pickup_geog) / 1000.0)::double precision AS p_detour_km,
-		(ST_Distance(v.ruta_operativa, pts.dropoff_geog) / 1000.0)::double precision AS d_detour_km,
-		(ST_Length(
-			ST_LineSubstring(
-				v.ruta_operativa::geometry,
-				LEAST(
-					ST_LineLocatePoint(v.ruta_operativa::geometry, pts.pickup_geog::geometry),
-					ST_LineLocatePoint(v.ruta_operativa::geometry, pts.dropoff_geog::geometry)
-				),
-				GREATEST(
-					ST_LineLocatePoint(v.ruta_operativa::geometry, pts.pickup_geog::geometry),
-					ST_LineLocatePoint(v.ruta_operativa::geometry, pts.dropoff_geog::geometry)
-				)
-			)::geography
-		) / 1000.0)::double precision AS seg_km
+		(ST_Distance(v.ruta_operativa, pts.dropoff_geog) / 1000.0)::double precision AS d_detour_km
 	FROM viaje v
 	JOIN ruta rt ON rt.id = v.ruta_id
 	JOIN usuario u ON u.id = v.conductor_id
@@ -132,9 +161,57 @@ candidates AS (
 	WHERE v.estado IN ('publicado', 'en_curso')
 	  AND v.acepta_reservas = TRUE
 	  AND v.ruta_operativa IS NOT NULL
-	  AND ($6 = '' OR DATE(v.salida_programada_at AT TIME ZONE 'America/Lima') = NULLIF($6, '')::date)
+	  AND ($6::timestamptz IS NULL OR (v.salida_programada_at >= $6 AND v.salida_programada_at < $7))
+	  AND ST_DWithin(v.ruta_operativa, pts.pickup_geog, 50000.0)
+	  AND ST_DWithin(v.ruta_operativa, pts.dropoff_geog, 50000.0)
 	  AND ST_DWithin(v.ruta_operativa, pts.pickup_geog, v.desvio_maximo_km * 1000.0)
 	  AND ST_DWithin(v.ruta_operativa, pts.dropoff_geog, v.desvio_maximo_km * 1000.0)
+),
+candidates AS (
+	SELECT
+		g.id,
+		g.codigo,
+		g.estado,
+		g.origen_nombre,
+		g.destino_nombre,
+		g.salida_programada_at,
+		g.capacidad_total,
+		g.fraccion_avance_ruta,
+		g.tipo_tarifa,
+		g.tarifa_km,
+		g.precio_asiento_completo,
+		g.distancia_total_km,
+		g.desvio_maximo_km,
+		g.acepta_reservas,
+		g.aceptacion_automatica,
+		g.gps_confiable,
+		g.equipaje_permitido,
+		g.conductor_id,
+		g.conductor_nombre,
+		g.conductor_rating,
+		g.conductor_viajes,
+		g.identidad_verificada,
+		g.marca,
+		g.modelo,
+		g.anio,
+		g.veh_color,
+		g.placa,
+		g.veh_cap,
+		g.comodidades,
+		g.p_frac,
+		g.d_frac,
+		g.p_detour_km,
+		g.d_detour_km,
+		(ST_Length(
+			ST_LineSubstring(
+				g.ruta_operativa::geometry,
+				LEAST(g.p_frac, g.d_frac),
+				GREATEST(g.p_frac, g.d_frac)
+			)::geography
+		) / 1000.0)::double precision AS seg_km
+	FROM geo_matched g
+	WHERE g.p_frac >= g.fraccion_avance_ruta
+	  AND g.d_frac > g.p_frac
 ),
 scored AS (
 	SELECT
@@ -164,8 +241,6 @@ scored AS (
 			) occ
 		), 0))::int AS asientos_disponibles
 	FROM candidates c
-	WHERE c.p_frac >= c.fraccion_avance_ruta
-	  AND c.d_frac > c.p_frac
 )
 SELECT
 	s.id,
@@ -206,11 +281,15 @@ SELECT
 FROM scored s
 WHERE s.asientos_disponibles >= $5
 ORDER BY (s.p_detour_km + s.d_detour_km) ASC, s.salida_programada_at ASC
-LIMIT $7 OFFSET $8;`
+LIMIT $8 OFFSET $9;`
 
 func (r *Repository) searchTripsSpatial(ctx context.Context, q SearchTripsQuery) ([]tripSearchRow, int, error) {
+	dateStart, dateEnd, err := parseLimaDateRange(q.Date)
+	if err != nil {
+		return nil, 0, err
+	}
 	rows, err := r.pool.Query(ctx, listSearchSpatialSQL,
-		q.OriginLng, q.OriginLat, q.DestLng, q.DestLat, q.Seats, q.Date, q.Limit, q.Offset(),
+		q.OriginLng, q.OriginLat, q.DestLng, q.DestLat, q.Seats, dateStart, dateEnd, q.Limit, q.Offset(),
 	)
 	if err != nil {
 		return nil, 0, db.MapPgError(err)
@@ -286,7 +365,7 @@ WITH candidates AS (
 	JOIN vehiculo veh ON veh.id = v.vehiculo_id
 	WHERE v.estado IN ('publicado', 'en_curso')
 	  AND v.acepta_reservas = TRUE
-	  AND ($2 = '' OR DATE(v.salida_programada_at AT TIME ZONE 'America/Lima') = NULLIF($2, '')::date)
+	  AND ($2::timestamptz IS NULL OR (v.salida_programada_at >= $2 AND v.salida_programada_at < $3))
 )
 SELECT
 	c.id,
@@ -327,10 +406,14 @@ SELECT
 FROM candidates c
 WHERE c.asientos_disponibles >= $1
 ORDER BY c.salida_programada_at ASC
-LIMIT $3 OFFSET $4;`
+LIMIT $4 OFFSET $5;`
 
 func (r *Repository) searchTripsOpen(ctx context.Context, q SearchTripsQuery) ([]tripSearchRow, int, error) {
-	rows, err := r.pool.Query(ctx, listSearchOpenSQL, q.Seats, q.Date, q.Limit, q.Offset())
+	dateStart, dateEnd, err := parseLimaDateRange(q.Date)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.pool.Query(ctx, listSearchOpenSQL, q.Seats, dateStart, dateEnd, q.Limit, q.Offset())
 	if err != nil {
 		return nil, 0, db.MapPgError(err)
 	}
@@ -575,8 +658,7 @@ type tripBookingLockRow struct {
 	RutaOperativaEWKT     string
 }
 
-func (r *Repository) LockTripForBooking(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID) (*tripBookingLockRow, error) {
-	const sql = `
+const selectTripForBookingSQL = `
 		SELECT
 			v.id, v.conductor_id, v.moneda_id, v.estado, v.capacidad_total,
 			v.acepta_reservas, v.aceptacion_automatica, v.gps_confiable,
@@ -588,11 +670,16 @@ func (r *Repository) LockTripForBooking(ctx context.Context, tx pgx.Tx, viajeID 
 			COALESCE(ST_AsEWKT(v.ruta_operativa), ST_AsEWKT(rt.geometria), '')
 		FROM viaje v
 		JOIN ruta rt ON rt.id = v.ruta_id
-		WHERE v.id = $1
-		FOR UPDATE OF v;`
+		WHERE v.id = $1`
 
+const (
+	getTripForQuoteSQL    = selectTripForBookingSQL + `;`
+	lockTripForBookingSQL = selectTripForBookingSQL + "\n\t\tFOR UPDATE OF v;"
+)
+
+func queryTripBookingRow(ctx context.Context, q geo.QueryRower, sql string, viajeID uuid.UUID) (*tripBookingLockRow, error) {
 	var out tripBookingLockRow
-	err := tx.QueryRow(ctx, sql, viajeID).Scan(
+	err := q.QueryRow(ctx, sql, viajeID).Scan(
 		&out.ViajeID, &out.ConductorID, &out.MonedaID, &out.Estado, &out.CapacidadTotal,
 		&out.AceptaReservas, &out.AceptacionAutomatica, &out.GPSConfiable,
 		&out.FraccionAvanceRuta, &out.TipoTarifa, &out.PrecioAsientoCompleto,
@@ -602,6 +689,19 @@ func (r *Repository) LockTripForBooking(ctx context.Context, tx pgx.Tx, viajeID 
 		return nil, db.MapPgError(err)
 	}
 	return &out, nil
+}
+
+// GetTripForQuote obtiene los datos operativos del viaje en modo solo lectura para cotizar sin bloqueos.
+func (r *Repository) GetTripForQuote(ctx context.Context, viajeID uuid.UUID) (*tripBookingLockRow, error) {
+	qr := r.queryRower()
+	if qr == nil {
+		return nil, errors.New("search_bookings: pool de base de datos no configurado")
+	}
+	return queryTripBookingRow(ctx, qr, getTripForQuoteSQL, viajeID)
+}
+
+func (r *Repository) LockTripForBooking(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID) (*tripBookingLockRow, error) {
+	return queryTripBookingRow(ctx, tx, lockTripForBookingSQL, viajeID)
 }
 
 // MaxOccupiedSeatsInInterval replica el algoritmo exacto de fn_validar_capacidad_reserva

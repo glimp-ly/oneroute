@@ -2,6 +2,7 @@ package paymentswallets
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 )
 
 func floatPointer(value float64) *float64 {
@@ -487,4 +492,410 @@ func TestParseIdempotencyHeaderAndWithdrawalIDDeterminism(t *testing.T) {
 	if w1 != w2 || w1 == w3 || w1 == uuid.Nil {
 		t.Fatalf("determinismo de withdrawalIDForClientEvent fallo: w1=%v w2=%v w3=%v", w1, w2, w3)
 	}
+}
+
+type paymentGatewaySpy struct {
+	inTxPtr        *bool
+	chargeCalls    int
+	chargeInTxLog  []bool
+	chargeStatus   string
+	chargeErr      error
+	lastChargeReq  providers.ChargeRequest
+}
+
+func (g *paymentGatewaySpy) ChargeDigital(_ context.Context, req providers.ChargeRequest) (*providers.ChargeResult, error) {
+	g.chargeCalls++
+	g.lastChargeReq = req
+	if g.inTxPtr != nil {
+		g.chargeInTxLog = append(g.chargeInTxLog, *g.inTxPtr)
+	}
+	if g.chargeErr != nil {
+		return nil, g.chargeErr
+	}
+	status := g.chargeStatus
+	if status == "" {
+		status = "succeeded"
+	}
+	return &providers.ChargeResult{
+		Status:      status,
+		ExternalRef: "mock-ext-ref",
+	}, nil
+}
+
+func (g *paymentGatewaySpy) RefundDigital(_ context.Context, _ string, _ float64) (*providers.RefundResult, error) {
+	return &providers.RefundResult{Status: "succeeded", ExternalRef: "mock-refund"}, nil
+}
+
+func (g *paymentGatewaySpy) DisburseWithdrawal(_ context.Context, _ providers.WithdrawalRequest) (*providers.WithdrawalResult, error) {
+	return &providers.WithdrawalResult{Status: "succeeded", ExternalRef: "mock-withdraw"}, nil
+}
+
+type paymentStubTx struct {
+	pgx.Tx
+	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
+	execFn     func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (t *paymentStubTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return t.queryRowFn(ctx, sql, args...)
+}
+
+func (t *paymentStubTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return t.execFn(ctx, sql, args...)
+}
+
+func (t *paymentStubTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, errors.New("unexpected Query call")
+}
+
+type paymentStubReadDB struct {
+	queryRowFn func(ctx context.Context, sql string, args ...any) pgx.Row
+	execFn     func(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (r *paymentStubReadDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return r.queryRowFn(ctx, sql, args...)
+}
+
+func (r *paymentStubReadDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if r.execFn != nil {
+		return r.execFn(ctx, sql, args...)
+	}
+	return pgconn.NewCommandTag("OK"), nil
+}
+
+func (r *paymentStubReadDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return nil, errors.New("unexpected Query call")
+}
+
+type paymentTestFixture struct {
+	pagoID      uuid.UUID
+	reservaID   uuid.UUID
+	viajeID     uuid.UUID
+	pasajeroID  uuid.UUID
+	conductorID uuid.UUID
+	monedaID    uuid.UUID
+	walletID    uuid.UUID
+	movementID  uuid.UUID
+
+	resEstado     string
+	pagoEstado    string
+	montoTotal    float64
+	inTx          bool
+	txRuns        int
+	readSQLs      []string
+	txSQLs        []string
+	txExecSQLs    []string
+}
+
+func newPaymentTestFixture(resEstado, pagoEstado string, montoTotal float64) *paymentTestFixture {
+	return &paymentTestFixture{
+		pagoID:      uuid.New(),
+		reservaID:   uuid.New(),
+		viajeID:     uuid.New(),
+		pasajeroID:  uuid.New(),
+		conductorID: uuid.New(),
+		monedaID:    uuid.New(),
+		walletID:    uuid.New(),
+		movementID:  uuid.New(),
+		resEstado:   resEstado,
+		pagoEstado:  pagoEstado,
+		montoTotal:  montoTotal,
+	}
+}
+
+func (f *paymentTestFixture) queryRow(isTx bool) func(context.Context, string, ...any) pgx.Row {
+	return func(_ context.Context, sql string, _ ...any) pgx.Row {
+		if isTx {
+			f.txSQLs = append(f.txSQLs, sql)
+		} else {
+			f.readSQLs = append(f.readSQLs, sql)
+		}
+
+		switch {
+		case strings.Contains(sql, "SELECT reserva_id FROM pago WHERE id = $1"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = f.reservaID
+				return nil
+			}}
+		case strings.Contains(sql, "FROM reserva r"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = f.reservaID
+				*(dest[1].(*uuid.UUID)) = f.viajeID
+				*(dest[2].(*uuid.UUID)) = f.pasajeroID
+				*(dest[3].(*uuid.UUID)) = f.conductorID
+				*(dest[4].(*uuid.UUID)) = f.monedaID
+				*(dest[5].(*float64)) = f.montoTotal
+				*(dest[6].(*float64)) = f.montoTotal
+				*(dest[7].(*string)) = f.resEstado
+				return nil
+			}}
+		case strings.Contains(sql, "COALESCE(MAX(numero_intento), 0) + 1"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*int)) = 2
+				return nil
+			}}
+		case sql == findInitialPaymentSQL, strings.Contains(sql, "FROM pago_intento"):
+			return stubRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
+		case strings.Contains(sql, "FROM pago") && strings.Contains(sql, "metodo_original") && strings.Contains(sql, "tipo_concepto"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = f.pagoID
+				*(dest[1].(*uuid.UUID)) = f.reservaID
+				*(dest[2].(*uuid.UUID)) = f.pasajeroID
+				*(dest[3].(*uuid.UUID)) = f.monedaID
+				*(dest[4].(*string)) = "reserva_inicial"
+				*(dest[5].(*string)) = PaymentMethodDigital
+				*(dest[6].(*string)) = f.pagoEstado
+				*(dest[7].(*float64)) = f.montoTotal
+				*(dest[8].(*float64)) = 0
+				*(dest[9].(*float64)) = f.montoTotal
+				*(dest[10].(*float64)) = 0
+				*(dest[11].(*float64)) = f.montoTotal
+				*(dest[12].(*float64)) = 0
+				return nil
+			}}
+		case strings.Contains(sql, "FROM pago p") && strings.Contains(sql, "comision_viaje"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = f.pagoID
+				*(dest[1].(*string)) = f.pagoEstado
+				*(dest[2].(*string)) = PaymentMethodDigital
+				*(dest[3].(*string)) = PaymentMethodDigital
+				*(dest[4].(*float64)) = f.montoTotal
+				*(dest[5].(*float64)) = 0
+				*(dest[6].(*float64)) = f.montoTotal
+				*(dest[7].(*float64)) = 0
+				*(dest[8].(*float64)) = f.montoTotal
+				*(dest[9].(*float64)) = 0
+				*(dest[10].(*float64)) = roundMoney(f.montoTotal * 0.10)
+				return nil
+			}}
+		case strings.Contains(sql, "FROM pago p"):
+			return stubRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
+		case strings.Contains(sql, "SELECT EXISTS (SELECT 1 FROM comision_viaje"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*bool)) = false
+				return nil
+			}}
+		case strings.Contains(sql, "FROM promocion_aplicacion"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*float64)) = 0
+				return nil
+			}}
+		case strings.Contains(sql, "FROM tarifa_comision"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*float64)) = 10.0
+				return nil
+			}}
+		case strings.Contains(sql, "SELECT EXISTS") && strings.Contains(sql, "movimiento_billetera"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*bool)) = false
+				return nil
+			}}
+		case strings.Contains(sql, "FOR UPDATE OF b"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = f.walletID
+				*(dest[1].(*uuid.UUID)) = f.monedaID
+				*(dest[2].(*float64)) = 0
+				*(dest[3].(*bool)) = true
+				*(dest[4].(*bool)) = false
+				return nil
+			}}
+		case strings.Contains(sql, "INSERT INTO movimiento_billetera"):
+			return stubRow{scanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = f.movementID
+				return nil
+			}}
+		default:
+			return stubRow{scanFn: func(_ ...any) error { return pgx.ErrNoRows }}
+		}
+	}
+}
+
+func (f *paymentTestFixture) exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	f.txExecSQLs = append(f.txExecSQLs, sql)
+	if strings.Contains(sql, "UPDATE pago") && len(args) >= 2 {
+		if st, ok := args[1].(string); ok {
+			f.pagoEstado = st
+		}
+	}
+	if strings.Contains(sql, "INSERT INTO pago ") && len(args) >= 13 {
+		if st, ok := args[12].(string); ok {
+			f.pagoEstado = st
+		}
+		if id, ok := args[0].(uuid.UUID); ok {
+			f.pagoID = id
+		}
+	}
+	return pgconn.NewCommandTag("OK"), nil
+}
+
+func (f *paymentTestFixture) paymentDB() paymentDB {
+	return paymentDB{
+		read: &paymentStubReadDB{
+			queryRowFn: f.queryRow(false),
+		},
+		runTx: func(ctx context.Context, fn func(pgx.Tx) error) error {
+			f.txRuns++
+			f.inTx = true
+			defer func() { f.inTx = false }()
+			tx := &paymentStubTx{
+				queryRowFn: f.queryRow(true),
+				execFn:     f.exec,
+			}
+			return fn(tx)
+		},
+	}
+}
+
+func TestRetryPaymentChargesDigitalOutsideTx(t *testing.T) {
+	fx := newPaymentTestFixture("confirmada", "fallido", 40.0)
+	spy := &paymentGatewaySpy{inTxPtr: &fx.inTx, chargeStatus: "succeeded"}
+	port := NewPortWithGateway(nil, spy)
+	eventID := uuid.New()
+
+	res, err := port.retryPayment(context.Background(), fx.paymentDB(), fx.pagoID, fx.pasajeroID, RetryPaymentRequest{
+		ClientEventID: &eventID,
+	})
+	if err != nil {
+		t.Fatalf("retryPayment returned error: %v", err)
+	}
+	if res == nil || res.Estado != "pagado" {
+		t.Fatalf("unexpected retry result: %+v", res)
+	}
+	if spy.chargeCalls != 1 || len(spy.chargeInTxLog) != 1 || spy.chargeInTxLog[0] {
+		t.Fatalf("expected ChargeDigital once outside tx, got calls=%d inTx=%v", spy.chargeCalls, spy.chargeInTxLog)
+	}
+	if fx.txRuns != 1 {
+		t.Fatalf("expected 1 short Phase 3 transaction, got %d", fx.txRuns)
+	}
+	for i, sql := range fx.readSQLs {
+		if strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
+			t.Fatalf("Phase 1 read query %d unexpectedly used FOR UPDATE: %s", i, sql)
+		}
+	}
+	var lockedInTx bool
+	for _, sql := range fx.txSQLs {
+		if strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
+			lockedInTx = true
+			break
+		}
+	}
+	if !lockedInTx {
+		t.Fatal("Phase 3 transaction must lock payment/reservation with FOR UPDATE")
+	}
+}
+
+func TestSettleRidePaymentChargesDigitalOutsideTxWhenTxIsNil(t *testing.T) {
+	fx := newPaymentTestFixture("confirmada", "pagado", 50.0)
+	spy := &paymentGatewaySpy{inTxPtr: &fx.inTx, chargeStatus: "succeeded"}
+	port := NewPortWithGateway(nil, spy)
+
+	res, err := port.settleRidePaymentOutOfTx(context.Background(), fx.paymentDB(), contracts.SettlePaymentCmd{
+		ReservaID:      fx.reservaID,
+		PasajeroID:     fx.pasajeroID,
+		ConductorID:    fx.conductorID,
+		MetodoOriginal: PaymentMethodDigital,
+		Amount:         50.0,
+		Currency:       "PEN",
+	}, PaymentMethodDigital)
+	if err != nil {
+		t.Fatalf("settleRidePaymentOutOfTx returned error: %v", err)
+	}
+	if res == nil || res.Estado != "pagado" {
+		t.Fatalf("unexpected settle result: %+v", res)
+	}
+	if spy.chargeCalls != 1 || len(spy.chargeInTxLog) != 1 || spy.chargeInTxLog[0] {
+		t.Fatalf("expected ChargeDigital once outside tx when tx==nil, got calls=%d inTx=%v", spy.chargeCalls, spy.chargeInTxLog)
+	}
+	if fx.txRuns != 1 {
+		t.Fatalf("expected 1 short Phase 3 transaction, got %d", fx.txRuns)
+	}
+	for i, sql := range fx.readSQLs {
+		if strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
+			t.Fatalf("Phase 1 read query %d unexpectedly used FOR UPDATE: %s", i, sql)
+		}
+	}
+}
+
+func TestSettleRidePaymentPreservesAtomicFlowWhenTxProvided(t *testing.T) {
+	fx := newPaymentTestFixture("en_curso", "pagado", 30.0)
+	fx.inTx = true
+	spy := &paymentGatewaySpy{inTxPtr: &fx.inTx, chargeStatus: "succeeded"}
+	port := NewPortWithGateway(nil, spy)
+	callerTx := &paymentStubTx{
+		queryRowFn: fx.queryRow(true),
+		execFn:     fx.exec,
+	}
+
+	res, err := port.SettleRidePayment(context.Background(), callerTx, contracts.SettlePaymentCmd{
+		ReservaID:      fx.reservaID,
+		PasajeroID:     fx.pasajeroID,
+		ConductorID:    fx.conductorID,
+		MetodoOriginal: PaymentMethodDigital,
+		Amount:         30.0,
+		Currency:       "PEN",
+	})
+	if err != nil {
+		t.Fatalf("SettleRidePayment with caller tx returned error: %v", err)
+	}
+	if res == nil || res.Estado != "pagado" {
+		t.Fatalf("unexpected settle result: %+v", res)
+	}
+	if spy.chargeCalls != 1 || len(spy.chargeInTxLog) != 1 || !spy.chargeInTxLog[0] {
+		t.Fatalf("expected ChargeDigital inside caller tx when tx!=nil, got calls=%d inTx=%v", spy.chargeCalls, spy.chargeInTxLog)
+	}
+}
+
+func TestProcessTipPaymentChargesDigitalOutsideTxWhenTxIsNil(t *testing.T) {
+	t.Run("exitoso abre tx corta solo despues de ChargeDigital", func(t *testing.T) {
+		fx := newPaymentTestFixture("completada", "pagado", 10.0)
+		spy := &paymentGatewaySpy{inTxPtr: &fx.inTx, chargeStatus: "succeeded"}
+		port := NewPortWithGateway(nil, spy)
+
+		pagoID, err := port.processTipPaymentOutOfTx(context.Background(), fx.paymentDB(), contracts.TipCmd{
+			ReservaID:   fx.reservaID,
+			EvaluadorID: fx.pasajeroID,
+			EvaluadoID:  fx.conductorID,
+			Amount:      10.0,
+			Metodo:      PaymentMethodDigital,
+		}, PaymentMethodDigital, 10.0)
+		if err != nil {
+			t.Fatalf("processTipPaymentOutOfTx returned error: %v", err)
+		}
+		if pagoID == uuid.Nil {
+			t.Fatal("expected non-nil pagoID")
+		}
+		if spy.chargeCalls != 1 || len(spy.chargeInTxLog) != 1 || spy.chargeInTxLog[0] {
+			t.Fatalf("expected ChargeDigital once outside tx, got calls=%d inTx=%v", spy.chargeCalls, spy.chargeInTxLog)
+		}
+		if fx.txRuns != 1 {
+			t.Fatalf("expected 1 short Phase 3 transaction, got %d", fx.txRuns)
+		}
+		for i, sql := range fx.readSQLs {
+			if strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
+				t.Fatalf("Phase 1 read query %d unexpectedly used FOR UPDATE: %s", i, sql)
+			}
+		}
+	})
+
+	t.Run("fallido no abre transaccion de escritura", func(t *testing.T) {
+		fx := newPaymentTestFixture("completada", "fallido", 10.0)
+		spy := &paymentGatewaySpy{inTxPtr: &fx.inTx, chargeStatus: "failed"}
+		port := NewPortWithGateway(nil, spy)
+
+		_, err := port.processTipPaymentOutOfTx(context.Background(), fx.paymentDB(), contracts.TipCmd{
+			ReservaID:   fx.reservaID,
+			EvaluadorID: fx.pasajeroID,
+			EvaluadoID:  fx.conductorID,
+			Amount:      10.0,
+			Metodo:      PaymentMethodDigital,
+		}, PaymentMethodDigital, 10.0)
+		var coder httpx.HTTPStatusCoder
+		if !errors.As(err, &coder) || coder.ErrorCode() != "PAYMENT_FAILED" {
+			t.Fatalf("expected PAYMENT_FAILED, got %v", err)
+		}
+		if fx.txRuns != 0 {
+			t.Fatalf("expected 0 write transactions when tip charge fails, got %d", fx.txRuns)
+		}
+	})
 }

@@ -485,12 +485,15 @@ fun NoShowWaitDialog(
 
     val reservationId = trip.reservationId.ifBlank { trip.id }
 
-    LaunchedEffect(trip.id, trip.waitExtendedMinutes) {
+    LaunchedEffect(trip.id) {
         if (state.isAuthenticated && trackingController != null) {
             trackingController.markArrived(reservationId)
         } else {
             state.markDriverArrived(trip.id)
         }
+    }
+
+    LaunchedEffect(trip.id, trip.waitExtendedMinutes) {
         while (totalSeconds > 0) {
             delay(1000L)
             totalSeconds--
