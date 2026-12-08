@@ -27,6 +27,8 @@ import com.oneroute.data.remote.tracking.RealtimeTrackingSocket
 import com.oneroute.data.remote.tracking.TrackingApi
 import com.oneroute.data.remote.tracking.TrackingController
 import com.oneroute.data.remote.tracking.TrackingRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     val state = AppState()
@@ -37,10 +39,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val networkModule: NetworkModule = NetworkModule(
         tokenStore = tokenStore,
         onSessionExpired = {
-            paymentsController.resetSession()
-            authController.handleSessionExpired {
-                if (navigator.current != Route.Login) {
-                    navigator.resetTo(Route.Login)
+            viewModelScope.launch(Dispatchers.Main.immediate) {
+                paymentsController.resetSession()
+                trackingController.resetSession()
+                messagingController.resetSession()
+                authController.handleSessionExpired {
+                    if (navigator.current != Route.Login) {
+                        navigator.resetTo(Route.Login)
+                    }
                 }
             }
         }
@@ -105,7 +111,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         state = state,
         repository = trackingRepository,
         webSocketClient = RealtimeTrackingSocket(networkModule.webSocketClient),
-        scope = viewModelScope
+        scope = viewModelScope,
+        gson = networkModule.gson
     )
 
     // Modulo 5 (payments_wallets)

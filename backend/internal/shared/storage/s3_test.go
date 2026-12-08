@@ -3,8 +3,11 @@ package storage_test
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -136,6 +139,13 @@ func TestS3Storage_GeneratePresignedUploadURL(t *testing.T) {
 		if parsed.Query().Get("X-Amz-Signature") == "" {
 			t.Errorf("expected SigV4 signature query param in URL")
 		}
+		const wantCacheControl = "public, max-age=31536000, immutable"
+		if got := res.Headers["Cache-Control"]; got != wantCacheControl {
+			t.Errorf("Headers[Cache-Control] = %q, want %q", got, wantCacheControl)
+		}
+		if signedHeaders := parsed.Query().Get("X-Amz-SignedHeaders"); !strings.Contains(signedHeaders, "cache-control") {
+			t.Errorf("X-Amz-SignedHeaders = %q, want cache-control included", signedHeaders)
+		}
 	})
 
 	t.Run("private docs PDF omits PublicURL", func(t *testing.T) {
@@ -156,6 +166,16 @@ func TestS3Storage_GeneratePresignedUploadURL(t *testing.T) {
 		}
 		if !strings.HasSuffix(res.ObjectKey, ".pdf") {
 			t.Errorf("ObjectKey = %q, want .pdf suffix", res.ObjectKey)
+		}
+		if got, exists := res.Headers["Cache-Control"]; exists {
+			t.Errorf("Headers[Cache-Control] should be absent for private upload, got %q", got)
+		}
+		parsed, err := url.Parse(res.URL)
+		if err != nil {
+			t.Fatalf("invalid presigned URL: %v", err)
+		}
+		if signedHeaders := parsed.Query().Get("X-Amz-SignedHeaders"); strings.Contains(signedHeaders, "cache-control") {
+			t.Errorf("X-Amz-SignedHeaders = %q, must not include cache-control for private upload", signedHeaders)
 		}
 	})
 
@@ -415,4 +435,88 @@ func TestS3Storage_BuildPublicURL(t *testing.T) {
 			t.Errorf("BuildPublicURL = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestS3Storage_UploadCacheControl(t *testing.T) {
+	type capturedRequest struct {
+		path         string
+		cacheControl string
+		contentType  string
+	}
+	var (
+		mu       sync.Mutex
+		requests []capturedRequest
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, capturedRequest{
+			path:         r.URL.Path,
+			cacheControl: r.Header.Get("Cache-Control"),
+			contentType:  r.Header.Get("Content-Type"),
+		})
+		mu.Unlock()
+		w.Header().Set("ETag", `"test-etag"`)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	store, err := storage.NewS3Storage(context.Background(), storage.S3Config{
+		Endpoint:        srv.URL,
+		PublicURL:       "https://pub-123.r2.dev",
+		Region:          "auto",
+		AccessKeyID:     "r2-access-key",
+		SecretAccessKey: "r2-secret-key",
+		PublicBucket:    "public-media",
+		PrivateBucket:   "private-docs",
+		UsePathStyle:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewS3Storage failed: %v", err)
+	}
+
+	ctx := context.Background()
+	pubPayload := "fake-webp-bytes"
+	pubURL, err := store.UploadPublic(ctx, "profiles/avatar.webp", strings.NewReader(pubPayload), int64(len(pubPayload)), "image/webp")
+	if err != nil {
+		t.Fatalf("UploadPublic failed: %v", err)
+	}
+	if pubURL != "https://pub-123.r2.dev/profiles/avatar.webp" {
+		t.Errorf("UploadPublic URL = %q", pubURL)
+	}
+
+	privPayload := "fake-pdf-bytes"
+	privKey, err := store.UploadPrivate(ctx, "dni/doc.pdf", strings.NewReader(privPayload), int64(len(privPayload)), "application/pdf")
+	if err != nil {
+		t.Fatalf("UploadPrivate failed: %v", err)
+	}
+	if privKey != "dni/doc.pdf" {
+		t.Errorf("UploadPrivate key = %q, want dni/doc.pdf", privKey)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("captured %d requests, want 2", len(requests))
+	}
+
+	if requests[0].path != "/public-media/profiles/avatar.webp" {
+		t.Errorf("public request path = %q", requests[0].path)
+	}
+	if requests[0].cacheControl != "public, max-age=31536000, immutable" {
+		t.Errorf("public Cache-Control = %q, want public, max-age=31536000, immutable", requests[0].cacheControl)
+	}
+	if requests[0].contentType != "image/webp" {
+		t.Errorf("public Content-Type = %q, want image/webp", requests[0].contentType)
+	}
+
+	if requests[1].path != "/private-docs/dni/doc.pdf" {
+		t.Errorf("private request path = %q", requests[1].path)
+	}
+	if requests[1].cacheControl != "private, no-store" {
+		t.Errorf("private Cache-Control = %q, want private, no-store", requests[1].cacheControl)
+	}
+	if requests[1].contentType != "application/pdf" {
+		t.Errorf("private Content-Type = %q, want application/pdf", requests[1].contentType)
+	}
 }

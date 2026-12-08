@@ -106,6 +106,7 @@ private class FakeSocket : TrackingSocket {
     private val _events = MutableSharedFlow<WsEventEnvelope>(extraBufferCapacity = 16)
     override val events: SharedFlow<WsEventEnvelope> = _events
     var subscribed: String? = null
+    val unsubscribedRooms = mutableListOf<String>()
 
     override fun subscribe(room: String): Boolean {
         subscribed = room
@@ -114,6 +115,7 @@ private class FakeSocket : TrackingSocket {
 
     override fun unsubscribe(room: String): Boolean {
         if (subscribed == room) subscribed = null
+        unsubscribedRooms.add(room)
         return true
     }
 
@@ -210,5 +212,22 @@ class TrackingControllerTest {
 
         assertEquals("res-9", repository.capturedRateReservation)
         assertFalse(state.scheduledTrips.any { it.id == "res-9" })
+    }
+
+    @Test
+    fun resetSession_unsubscribesTripsAndClearsTrackingLinks() = runTest(UnconfinedTestDispatcher()) {
+        val state = AppState()
+        state.applyRemoteProfile("user-1", "Usuario Prueba", "usuario@oneroute.pe", "999888777", true)
+        val socket = FakeSocket()
+        val controller = TrackingController(state, FakeRepository(), socket, controllerScope)
+
+        controller.createTrackingLink("trip-1")
+        controller.subscribeTrip("trip-2")
+        assertEquals("link-1", controller.linkIdForTrip("trip-1"))
+
+        controller.resetSession()
+
+        assertEquals(listOf("trip:trip-1", "trip:trip-2"), socket.unsubscribedRooms)
+        assertNull(controller.linkIdForTrip("trip-1"))
     }
 }

@@ -56,11 +56,22 @@ var _ messagingStore = (*Repository)(nil)
 
 type Repository struct {
 	pool          *pgxpool.Pool
+	queryDB       db.DBTX
 	reviewerQueue contracts.ReviewerQueuePort
 }
 
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
+}
+
+func (r *Repository) runner() db.DBTX {
+	if r != nil && r.queryDB != nil {
+		return r.queryDB
+	}
+	if r != nil && r.pool != nil {
+		return r.pool
+	}
+	return nil
 }
 
 // SetReviewerQueue attaches the reviewer assignment port for new reports.
@@ -122,7 +133,7 @@ func (r *Repository) userHasSupportRole(ctx context.Context, runner db.DBTX, use
 
 func (r *Repository) getDefenseDeadlineDays(ctx context.Context) int {
 	var plazo int
-	err := r.pool.QueryRow(ctx, `
+	err := r.runner().QueryRow(ctx, `
 		SELECT COALESCE((valor #>> '{}')::INTEGER, 7)
 		FROM configuracion
 		WHERE clave = 'reporte.plazo_descargo_dias'
@@ -318,15 +329,23 @@ func (r *Repository) CloseReservationChat(ctx context.Context, tx pgx.Tx, reserv
 func (r *Repository) GetUserChats(ctx context.Context, userID uuid.UUID) ([]ChatSummaryDTO, error) {
 	query := `
 		SELECT c.id, c.reserva_id, c.activo, c.created_at, c.cerrado_at,
-		       (SELECT m.contenido FROM mensaje_chat m WHERE m.chat_id = c.id ORDER BY m.enviado_at DESC LIMIT 1) as ultimo_mensaje,
-		       (SELECT m.enviado_at FROM mensaje_chat m WHERE m.chat_id = c.id ORDER BY m.enviado_at DESC LIMIT 1) as ultimo_enviado_at
+		       lm.contenido as ultimo_mensaje,
+		       lm.enviado_at as ultimo_enviado_at
 		FROM chat_reserva c
 		JOIN reserva r ON r.id = c.reserva_id
 		JOIN viaje v ON v.id = r.viaje_id
+		LEFT JOIN LATERAL (
+			SELECT m.contenido, m.enviado_at
+			FROM mensaje_chat m
+			WHERE m.chat_id = c.id
+			ORDER BY m.enviado_at DESC
+			LIMIT 1
+		) lm ON TRUE
 		WHERE r.pasajero_id = $1 OR v.conductor_id = $1
 		ORDER BY c.created_at DESC
+		LIMIT 50
 	`
-	rows, err := r.pool.Query(ctx, query, userID)
+	rows, err := r.runner().Query(ctx, query, userID)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
@@ -347,9 +366,18 @@ func (r *Repository) GetUserChats(ctx context.Context, userID uuid.UUID) ([]Chat
 }
 
 func (r *Repository) GetChatMessages(ctx context.Context, reservaID, userID uuid.UUID, limit, offset int) ([]ChatMessageDTO, error) {
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 100 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
 	var chatID uuid.UUID
 	var pasajeroID, conductorID uuid.UUID
-	err := r.pool.QueryRow(ctx, `
+	err := r.runner().QueryRow(ctx, `
 		SELECT c.id, r.pasajero_id, v.conductor_id
 		FROM chat_reserva c
 		JOIN reserva r ON r.id = c.reserva_id
@@ -376,7 +404,7 @@ func (r *Repository) GetChatMessages(ctx context.Context, reservaID, userID uuid
 		ORDER BY m.enviado_at ASC
 		LIMIT $2 OFFSET $3
 	`
-	rows, err := r.pool.Query(ctx, query, chatID, limit, offset)
+	rows, err := r.runner().Query(ctx, query, chatID, limit, offset)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
@@ -892,8 +920,9 @@ func (r *Repository) GetReceivedReports(ctx context.Context, userID uuid.UUID) (
 		FROM reporte
 		WHERE reportado_id = $1
 		ORDER BY created_at DESC
+		LIMIT 100
 	`
-	rows, err := r.pool.Query(ctx, query, userID)
+	rows, err := r.runner().Query(ctx, query, userID)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
@@ -922,7 +951,7 @@ func (r *Repository) GetReceivedReports(ctx context.Context, userID uuid.UUID) (
 	}
 
 	if len(reportIDs) > 0 {
-		evRows, err := r.pool.Query(ctx, `
+		evRows, err := r.runner().Query(ctx, `
 			SELECT reporte_id, archivo
 			FROM reporte_evidencia
 			WHERE reporte_id = ANY($1)
@@ -1056,8 +1085,9 @@ func (r *Repository) GetUserTickets(ctx context.Context, userID uuid.UUID) ([]Ti
 		FROM ticket_soporte
 		WHERE usuario_id = $1
 		ORDER BY updated_at DESC
+		LIMIT 100
 	`
-	rows, err := r.pool.Query(ctx, query, userID)
+	rows, err := r.runner().Query(ctx, query, userID)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
@@ -1145,7 +1175,7 @@ func (r *Repository) AddTicketMessage(ctx context.Context, ticketID, autorID uui
 
 func (r *Repository) GetTicketMessages(ctx context.Context, ticketID, userID uuid.UUID) ([]TicketMessageDTO, error) {
 	var ownerID uuid.UUID
-	err := r.pool.QueryRow(ctx, `SELECT usuario_id FROM ticket_soporte WHERE id = $1`, ticketID).Scan(&ownerID)
+	err := r.runner().QueryRow(ctx, `SELECT usuario_id FROM ticket_soporte WHERE id = $1`, ticketID).Scan(&ownerID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, httpx.NotFound("El ticket de soporte no existe.")
@@ -1155,7 +1185,7 @@ func (r *Repository) GetTicketMessages(ctx context.Context, ticketID, userID uui
 
 	isStaff := false
 	if ownerID != userID {
-		isStaff, err = r.userHasSupportRole(ctx, r.pool, userID)
+		isStaff, err = r.userHasSupportRole(ctx, r.runner(), userID)
 		if err != nil {
 			return nil, err
 		}
@@ -1169,8 +1199,9 @@ func (r *Repository) GetTicketMessages(ctx context.Context, ticketID, userID uui
 		FROM ticket_mensaje tm
 		WHERE tm.ticket_id = $1 AND ($2::boolean OR tm.interno = FALSE)
 		ORDER BY tm.created_at ASC
+		LIMIT 200
 	`
-	rows, err := r.pool.Query(ctx, query, ticketID, isStaff)
+	rows, err := r.runner().Query(ctx, query, ticketID, isStaff)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
@@ -1195,7 +1226,7 @@ func (r *Repository) GetTicketMessages(ctx context.Context, ticketID, userID uui
 	}
 
 	if len(msgIDs) > 0 {
-		attRows, err := r.pool.Query(ctx, `
+		attRows, err := r.runner().Query(ctx, `
 			SELECT mensaje_id, archivo
 			FROM ticket_adjunto
 			WHERE ticket_id = $1 AND mensaje_id = ANY($2)

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,7 @@ const (
 	defaultMaxInboundMsgsPerWindow = 20
 	defaultInboundRateWindow       = 10 * time.Second
 	defaultMaxInboundViolations    = 3
+	defaultMaxDroppedMessages      = 16
 )
 
 // HubOptions configures connection and inbound rate limits for Hub.
@@ -32,6 +34,7 @@ type HubOptions struct {
 	MaxConnectionsPerUser   int
 	MaxInboundMsgsPerWindow int
 	InboundRateWindow       time.Duration
+	MaxDroppedMessages      int
 }
 
 // EventEnvelope wraps all server-to-client WebSocket messages.
@@ -89,9 +92,10 @@ type Client struct {
 	conn   *websocket.Conn
 	userID uuid.UUID
 
-	send   chan []byte
-	sendMu sync.RWMutex
-	closed bool
+	send        chan []byte
+	sendMu      sync.RWMutex
+	closed      bool
+	droppedMsgs atomic.Int32
 
 	roomsMu sync.Mutex
 	rooms   map[string]struct{}
@@ -126,6 +130,7 @@ func (c *Client) trySend(data []byte) bool {
 	}
 	select {
 	case c.send <- data:
+		c.droppedMsgs.Store(0)
 		return true
 	default:
 		return false
@@ -319,6 +324,7 @@ type Hub struct {
 	maxInboundMsgsPerWindow int
 	inboundRateWindow       time.Duration
 	maxInboundViolations    int
+	maxDroppedMessages      int32
 }
 
 // NewHub constructs a new WebSocket Hub with default keepalive, limits, and buffer settings.
@@ -347,6 +353,10 @@ func NewHubWithOptions(logger *slog.Logger, opts HubOptions) *Hub {
 	if rateWindow <= 0 {
 		rateWindow = defaultInboundRateWindow
 	}
+	maxDropped := opts.MaxDroppedMessages
+	if maxDropped <= 0 {
+		maxDropped = defaultMaxDroppedMessages
+	}
 	return &Hub{
 		logger:    logger,
 		clients:   make(map[*Client]struct{}),
@@ -369,6 +379,7 @@ func NewHubWithOptions(logger *slog.Logger, opts HubOptions) *Hub {
 		maxInboundMsgsPerWindow: maxInbound,
 		inboundRateWindow:       rateWindow,
 		maxInboundViolations:    defaultMaxInboundViolations,
+		maxDroppedMessages:      int32(maxDropped),
 	}
 }
 
@@ -572,6 +583,18 @@ func (h *Hub) Publish(room string, event string, payload any) {
 
 	for _, client := range targets {
 		if !client.trySend(data) {
+			dropped := client.droppedMsgs.Add(1)
+			if dropped >= h.maxDroppedMessages {
+				if dropped == h.maxDroppedMessages {
+					h.logger.Warn("evicting slow websocket client",
+						slog.String("user_id", client.userID.String()),
+						slog.String("room", room),
+						slog.Int("dropped_messages", int(dropped)),
+					)
+					go h.unregisterClient(client)
+				}
+				continue
+			}
 			h.logger.Warn("websocket client send buffer full, dropping message",
 				slog.String("user_id", client.userID.String()),
 				slog.String("room", room),

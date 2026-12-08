@@ -32,6 +32,13 @@ class MessagingController(
     var receivedReportEvidenceUrls by mutableStateOf<Map<String, List<String>>>(emptyMap())
         private set
 
+    fun resetSession() {
+        supportTickets = emptyList()
+        activeTicketMessages = emptyList()
+        receivedReportEvidenceUrls = emptyMap()
+        busy = false
+    }
+
     fun syncChats() {
         if (!state.isAuthenticated) return
         scope.launch {
@@ -155,6 +162,7 @@ class MessagingController(
             onResult(ok, if (ok) "Descargo registrado" else "No se pudo registrar el descargo")
             return
         }
+        val appContext = context?.applicationContext
         scope.launch {
             busy = true
             state.beginBlockingOperation(
@@ -163,7 +171,7 @@ class MessagingController(
                 badge = "Descargo"
             )
             try {
-                val objectKey = uploadOptionalEvidence(context, evidenceUri, "descargo").getOrElse { err ->
+                val objectKey = uploadOptionalEvidence(appContext, evidenceUri, "descargo").getOrElse { err ->
                     state.endBlockingOperation()
                     busy = false
                     onResult(false, err.message ?: "No se pudo subir la evidencia.")
@@ -257,6 +265,7 @@ class MessagingController(
             onResult(ok, if (ok) "Incidente registrado" else "Describe el incidente")
             return
         }
+        val appContext = context?.applicationContext
         scope.launch {
             busy = true
             state.beginBlockingOperation(
@@ -265,7 +274,7 @@ class MessagingController(
                 badge = "Seguridad"
             )
             try {
-                val objectKey = uploadOptionalEvidence(context, evidenceUri, "incidente").getOrElse { err ->
+                val objectKey = uploadOptionalEvidence(appContext, evidenceUri, "incidente").getOrElse { err ->
                     state.endBlockingOperation()
                     busy = false
                     onResult(false, err.message ?: "No se pudo subir la evidencia.")
@@ -327,6 +336,7 @@ class MessagingController(
             onResult(false, "Selecciona un viaje con reserva activa para enviar el reporte formal.")
             return
         }
+        val appContext = context?.applicationContext
         scope.launch {
             busy = true
             state.beginBlockingOperation(
@@ -335,7 +345,7 @@ class MessagingController(
                 badge = "Reclamo"
             )
             try {
-                val objectKey = uploadOptionalEvidence(context, evidenceUri, "reporte").getOrElse { err ->
+                val objectKey = uploadOptionalEvidence(appContext, evidenceUri, "reporte").getOrElse { err ->
                     state.endBlockingOperation()
                     busy = false
                     onResult(false, err.message ?: "No se pudo subir la evidencia.")
@@ -484,9 +494,10 @@ class MessagingController(
             onResult(true, "Mensaje enviado")
             return
         }
+        val appContext = context?.applicationContext
         scope.launch {
             busy = true
-            val objectKey = uploadOptionalEvidence(context, attachmentUri, "ticket").getOrElse { err ->
+            val objectKey = uploadOptionalEvidence(appContext, attachmentUri, "ticket").getOrElse { err ->
                 busy = false
                 onResult(false, err.message ?: "No se pudo subir el archivo adjunto.")
                 return@launch

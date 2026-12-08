@@ -50,7 +50,7 @@ object PresignedFileUploader {
     private val IMAGE_COMPRESSIBLE_MIMES = setOf("image/jpeg", "image/png", "image/webp")
 
     // Dedicated client WITHOUT AuthInterceptor so OneRoute Bearer JWT is never sent to R2/S3.
-    private val uploadClient: OkHttpClient = OkHttpClient.Builder()
+    private val uploadClient: OkHttpClient = SharedHttpRuntime.baseOkHttpClient.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)

@@ -14,6 +14,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
+const (
+	publicMediaCacheControl = "public, max-age=31536000, immutable"
+	privateDocsCacheControl = "private, no-store"
+)
+
 var (
 	_ StorageProvider        = (*S3Storage)(nil)
 	_ PresignedStorage       = (*S3Storage)(nil)
@@ -143,9 +148,15 @@ func (s *S3Storage) GeneratePresignedUploadURL(ctx context.Context, req Presigne
 
 	bucket := s.privateBucket
 	var pubURL string
+	var cacheControl *string
+	headers := map[string]string{
+		"Content-Type": mimeType,
+	}
 	if req.Target == BucketTargetPublic {
 		bucket = s.publicBucket
 		pubURL = buildObjectPublicURL(s.publicURL, s.publicBucket, objectKey, s.includeBucketInPublicURL)
+		cacheControl = aws.String(publicMediaCacheControl)
+		headers["Cache-Control"] = publicMediaCacheControl
 	}
 
 	presigned, err := s.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
@@ -153,13 +164,10 @@ func (s *S3Storage) GeneratePresignedUploadURL(ctx context.Context, req Presigne
 		Key:           aws.String(objectKey),
 		ContentType:   aws.String(mimeType),
 		ContentLength: aws.Int64(req.ContentLength),
+		CacheControl:  cacheControl,
 	}, s3.WithPresignExpires(ttl))
 	if err != nil {
 		return nil, fmt.Errorf("storage: presign put %s/%s: %w", bucket, objectKey, err)
-	}
-
-	headers := map[string]string{
-		"Content-Type": mimeType,
 	}
 
 	return &PresignedUploadResult{
@@ -242,11 +250,20 @@ func (s *S3Storage) putObject(ctx context.Context, bucket, key string, r io.Read
 		ct = "application/octet-stream"
 	}
 
+	var cacheControl *string
+	switch bucket {
+	case s.publicBucket:
+		cacheControl = aws.String(publicMediaCacheControl)
+	case s.privateBucket:
+		cacheControl = aws.String(privateDocsCacheControl)
+	}
+
 	input := &s3.PutObjectInput{
-		Bucket:      aws.String(bucket),
-		Key:         aws.String(cleanKey),
-		Body:        r,
-		ContentType: aws.String(ct),
+		Bucket:       aws.String(bucket),
+		Key:          aws.String(cleanKey),
+		Body:         r,
+		ContentType:  aws.String(ct),
+		CacheControl: cacheControl,
 	}
 	if size >= 0 {
 		input.ContentLength = aws.Int64(size)

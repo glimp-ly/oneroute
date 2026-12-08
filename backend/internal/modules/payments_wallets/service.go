@@ -7,11 +7,30 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 )
+
+type walletStore interface {
+	GetWallets(ctx context.Context, userID uuid.UUID) ([]WalletDTO, error)
+	GetRetainedCredits(ctx context.Context, userID uuid.UUID) ([]RetainedCreditDTO, error)
+	ListMovements(ctx context.Context, userID uuid.UUID, walletType string, limit, offset int) ([]WalletMovementDTO, int64, error)
+	CreateRecharge(ctx context.Context, userID uuid.UUID, req RechargeRequest) (*RechargeDTO, error)
+	prepareWithdrawal(ctx context.Context, userID uuid.UUID, req WithdrawalRequest) (*WithdrawalDTO, bool, error)
+	FailWithdrawal(ctx context.Context, withdrawalID, userID uuid.UUID, reason string) error
+	CompleteWithdrawal(ctx context.Context, withdrawalID, userID uuid.UUID, externalRef string) error
+}
+
+type walletPort interface {
+	EnsureUserWallets(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error
+	RetryPayment(ctx context.Context, pagoID, userID uuid.UUID, req RetryPaymentRequest) (*PaymentResultDTO, error)
+	SwitchPaymentToCash(ctx context.Context, pagoID, userID uuid.UUID, req SwitchCashRequest) (*PaymentResultDTO, error)
+	ConfirmCashPayment(ctx context.Context, pagoID, userID uuid.UUID) (*PaymentResultDTO, error)
+	ValidatePromotion(ctx context.Context, userID uuid.UUID, req ValidatePromotionRequest) (*PromotionValidationDTO, error)
+}
 
 // Dependencies groups the cross-module ports consumed by payments_wallets.
 type Dependencies struct {
@@ -23,8 +42,9 @@ type Dependencies struct {
 
 // Service implements the payments_wallets REST use cases for the Android app.
 type Service struct {
-	repo     *Repository
-	port     *Port
+	repo     walletStore
+	rawRepo  *Repository
+	port     walletPort
 	gateway  providers.PaymentGateway
 	notifier contracts.NotificationPort
 	logger   *slog.Logger
@@ -47,9 +67,18 @@ func NewService(repo *Repository, deps Dependencies) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	var store walletStore
+	if repo != nil {
+		store = repo
+	}
+	var wp walletPort
+	if port != nil {
+		wp = port
+	}
 	return &Service{
-		repo:     repo,
-		port:     port,
+		repo:     store,
+		rawRepo:  repo,
+		port:     wp,
 		gateway:  gateway,
 		notifier: deps.Notification,
 		logger:   logger,
@@ -58,15 +87,22 @@ func NewService(repo *Repository, deps Dependencies) *Service {
 
 // GetWallets returns the user's three wallets and the 24h retained credits.
 func (s *Service) GetWallets(ctx context.Context, userID uuid.UUID) (*WalletOverviewDTO, error) {
-	if s.port != nil {
-		if err := s.port.EnsureUserWallets(ctx, nil, userID); err != nil {
-			return nil, err
-		}
+	if s.repo == nil {
+		return nil, httpx.Internal(errors.New("payments_wallets: repository no configurado"))
 	}
 
 	wallets, err := s.repo.GetWallets(ctx, userID)
 	if err != nil {
 		return nil, err
+	}
+	if len(wallets) < 3 && s.port != nil {
+		if err := s.port.EnsureUserWallets(ctx, nil, userID); err != nil {
+			return nil, err
+		}
+		wallets, err = s.repo.GetWallets(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	credits, err := s.repo.GetRetainedCredits(ctx, userID)
 	if err != nil {
@@ -189,9 +225,13 @@ func (s *Service) Withdraw(ctx context.Context, userID uuid.UUID, req Withdrawal
 	if err := s.repo.CompleteWithdrawal(ctx, dto.ID, userID, result.ExternalRef); err != nil {
 		return nil, err
 	}
-	completed, err := getWithdrawalByID(ctx, s.repo.pool, dto.ID)
-	if err != nil {
-		return nil, err
+	completed := dto
+	if s.rawRepo != nil {
+		var loadErr error
+		completed, loadErr = getWithdrawalByID(ctx, s.rawRepo.pool, dto.ID)
+		if loadErr != nil {
+			return nil, loadErr
+		}
 	}
 
 	s.notify(ctx, userID, "Retiro procesado", "Tu retiro fue enviado al metodo seleccionado.", map[string]any{

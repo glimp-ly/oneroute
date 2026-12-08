@@ -2,6 +2,7 @@ package com.oneroute.core.maps
 
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
+import com.oneroute.core.network.SharedHttpRuntime
 import com.oneroute.data.remote.bookings.LimaPlaceCatalog
 import com.oneroute.data.remote.bookings.PointRequestDto
 import kotlinx.coroutines.Dispatchers
@@ -10,7 +11,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -113,18 +113,46 @@ fun interpolatePointAlongRoute(points: List<MapLatLng>, progress: Float): MapLat
     return points.last()
 }
 
+class BoundedLruCache<K, V>(private val maxEntries: Int) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
+    private val map = object : LinkedHashMap<K, V>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean {
+            return size > maxEntries
+        }
+    }
+
+    @Synchronized
+    operator fun get(key: K): V? = map[key]
+
+    @Synchronized
+    operator fun set(key: K, value: V) {
+        map[key] = value
+    }
+
+    @Synchronized
+    fun size(): Int = map.size
+
+    @Synchronized
+    fun clear() {
+        map.clear()
+    }
+}
+
 class PublicMapsClient(
     private val client: OkHttpClient = defaultHttpClient(),
     osrmBaseUrl: String = "https://router.project-osrm.org",
     nominatimBaseUrl: String = "https://nominatim.openstreetmap.org",
-    private val gson: Gson = Gson()
+    private val gson: Gson = SharedHttpRuntime.sharedGson
 ) {
     private val osrmBase = osrmBaseUrl.trimEnd('/')
     private val nominatimBase = nominatimBaseUrl.trimEnd('/')
 
-    private val routeCache = ConcurrentHashMap<String, RoutePreviewResult>()
-    private val reverseCache = ConcurrentHashMap<String, GeocodedPlace>()
-    private val searchCache = ConcurrentHashMap<String, GeocodedPlace>()
+    private val routeCache = BoundedLruCache<String, RoutePreviewResult>(48)
+    private val reverseCache = BoundedLruCache<String, GeocodedPlace>(64)
+    private val searchCache = BoundedLruCache<String, GeocodedPlace>(64)
 
     suspend fun fetchRoute(origin: MapLatLng, destination: MapLatLng): RoutePreviewResult {
         val key = "${coordKey(origin)}->${coordKey(destination)}"
@@ -299,7 +327,7 @@ class PublicMapsClient(
     companion object {
         val shared: PublicMapsClient by lazy { PublicMapsClient() }
 
-        private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        private fun defaultHttpClient(): OkHttpClient = SharedHttpRuntime.baseOkHttpClient.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .addInterceptor { chain ->

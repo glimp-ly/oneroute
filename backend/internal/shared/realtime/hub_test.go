@@ -1,11 +1,15 @@
 package realtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,6 +40,9 @@ func TestHubLimitsDefaultsAndPublishZeroMarshal(t *testing.T) {
 	}
 	if hub.inboundRateWindow != 10*time.Second {
 		t.Fatalf("inboundRateWindow = %v, want 10s", hub.inboundRateWindow)
+	}
+	if hub.maxDroppedMessages != 16 {
+		t.Fatalf("maxDroppedMessages = %d, want 16", hub.maxDroppedMessages)
 	}
 
 	payload := &countingMarshaler{}
@@ -268,4 +275,80 @@ func TestHubInboundRateLimitAndDisconnect(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool {
 		return hub.RoomSubscriberCount(UserRoom(userID)) == 0
 	}, "abusive client disconnected and unregistered")
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func TestHubEvictsSlowClientAfterMaxDroppedMessages(t *testing.T) {
+	var logBuf syncBuffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	hub := NewHubWithOptions(logger, HubOptions{
+		MaxDroppedMessages: 3,
+	})
+
+	slowUser := uuid.New()
+	slowClient := newClient(hub, nil, slowUser, 2, nil)
+	room := TripRoom(uuid.New())
+	hub.Subscribe(slowClient, room)
+
+	// Fill the 2-slot send buffer: 0 dropped.
+	hub.Publish(room, "trip.gps_updated", map[string]int{"seq": 1})
+	hub.Publish(room, "trip.gps_updated", map[string]int{"seq": 2})
+	if got := slowClient.droppedMsgs.Load(); got != 0 {
+		t.Fatalf("droppedMsgs = %d, want 0 after buffer fill", got)
+	}
+
+	// Drop 2 messages (< MaxDroppedMessages=3): client stays subscribed.
+	hub.Publish(room, "trip.gps_updated", map[string]int{"seq": 3})
+	hub.Publish(room, "trip.gps_updated", map[string]int{"seq": 4})
+	if got := slowClient.droppedMsgs.Load(); got != 2 {
+		t.Fatalf("droppedMsgs = %d, want 2", got)
+	}
+	if got := hub.RoomSubscriberCount(room); got != 1 {
+		t.Fatalf("RoomSubscriberCount = %d, want 1 before threshold", got)
+	}
+
+	// Drain 1 message and publish successfully: droppedMsgs must reset to 0.
+	<-slowClient.send
+	hub.Publish(room, "trip.gps_updated", map[string]int{"seq": 5})
+	if got := slowClient.droppedMsgs.Load(); got != 0 {
+		t.Fatalf("droppedMsgs = %d, want 0 after successful send", got)
+	}
+
+	// Saturate again and drop MaxDroppedMessages (3) consecutive times to trigger eviction.
+	for i := 6; i <= 8; i++ {
+		hub.Publish(room, "trip.gps_updated", map[string]int{"seq": i})
+	}
+
+	waitForCondition(t, time.Second, func() bool {
+		return hub.RoomSubscriberCount(room) == 0
+	}, "slow client evicted and unregistered from room")
+
+	// Send channel should be closed after draining the 2 buffered frames.
+	for i := 0; i < 2; i++ {
+		if _, ok := <-slowClient.send; !ok {
+			t.Fatalf("expected buffered frame %d before channel close", i)
+		}
+	}
+	if _, ok := <-slowClient.send; ok {
+		t.Fatal("expected slowClient.send channel to be closed after eviction")
+	}
+	if !strings.Contains(logBuf.String(), "evicting slow websocket client") {
+		t.Fatalf("expected eviction warning log, got %q", logBuf.String())
+	}
 }

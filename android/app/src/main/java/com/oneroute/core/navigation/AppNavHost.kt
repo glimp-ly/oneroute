@@ -88,6 +88,8 @@ fun AppNavHost(
             messagingController?.syncNotifications()
         } else {
             paymentsController?.resetSession()
+            trackingController?.resetSession()
+            messagingController?.resetSession()
         }
     }
 

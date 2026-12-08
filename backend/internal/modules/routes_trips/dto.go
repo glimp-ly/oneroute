@@ -4,6 +4,7 @@
 package routestrips
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -109,9 +110,9 @@ func (r PreviewRouteRequest) Validate() error {
 
 // PreviewRouteResponse es la respuesta de POST /routes/preview.
 type PreviewRouteResponse struct {
-	GeoJSON     any     `json:"geojson"`
-	DistanciaKm float64 `json:"distancia_km"`
-	DuracionMin int     `json:"duracion_min"`
+	GeoJSON     json.RawMessage `json:"geojson"`
+	DistanciaKm float64         `json:"distancia_km"`
+	DuracionMin int             `json:"duracion_min"`
 }
 
 // CreateRouteRequest es el cuerpo de POST /routes.
@@ -186,7 +187,7 @@ type CreateRouteResponse struct {
 	DistanciaKm   float64              `json:"distancia_km"`
 	DuracionMin   int                  `json:"duracion_min"`
 	Puntos        []RoutePointResponse `json:"puntos"`
-	GeoJSON       any                  `json:"geojson"`
+	GeoJSON       json.RawMessage      `json:"geojson"`
 	CreatedAt     string               `json:"created_at"`
 }
 

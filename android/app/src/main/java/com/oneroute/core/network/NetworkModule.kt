@@ -1,7 +1,6 @@
 package com.oneroute.core.network
 
 import com.google.gson.Gson
-import com.google.gson.GsonBuilder
 import com.oneroute.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -21,15 +20,15 @@ class NetworkModule(
 ) {
     val normalizedBaseUrl: String = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
 
-    val gson: Gson = GsonBuilder().create()
+    val gson: Gson = SharedHttpRuntime.sharedGson
 
-    private val refreshClient: OkHttpClient = OkHttpClient.Builder()
+    private val refreshClient: OkHttpClient = SharedHttpRuntime.baseOkHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder().apply {
+    val okHttpClient: OkHttpClient = SharedHttpRuntime.baseOkHttpClient.newBuilder().apply {
         connectTimeout(15, TimeUnit.SECONDS)
         readTimeout(15, TimeUnit.SECONDS)
         writeTimeout(15, TimeUnit.SECONDS)
@@ -46,6 +45,11 @@ class NetworkModule(
         attachDebugLogging(enableLogging)
     }.build()
 
+    private val wsClient: OkHttpClient = okHttpClient.newBuilder()
+        .pingInterval(25, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .build()
+
     val retrofit: Retrofit = Retrofit.Builder()
         .baseUrl(normalizedBaseUrl)
         .client(okHttpClient)
@@ -54,7 +58,7 @@ class NetworkModule(
 
     val webSocketClient: RealtimeWebSocketClient = RealtimeWebSocketClient(
         wsUrl = wsUrl,
-        okHttpClient = okHttpClient,
+        okHttpClient = wsClient,
         gson = gson
     )
 

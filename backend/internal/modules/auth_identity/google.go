@@ -22,12 +22,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
-	defaultGoogleJWKSURL  = "https://www.googleapis.com/oauth2/v3/certs"
-	defaultGoogleCacheTTL = time.Hour
-	maxGoogleJWKSBytes    = 1 << 20
+	defaultGoogleJWKSURL        = "https://www.googleapis.com/oauth2/v3/certs"
+	defaultGoogleCacheTTL       = time.Hour
+	defaultGoogleRefreshCooldown = 30 * time.Second
+	maxGoogleJWKSBytes          = 1 << 20
 )
 
 // GoogleIdentity holds the verified identity attributes extracted from a Google ID token.
@@ -54,9 +56,13 @@ type GoogleJWKSIDTokenVerifier struct {
 	jwksURL          string
 	httpClient       *http.Client
 
-	mu        sync.RWMutex
-	keys      map[string]*rsa.PublicKey
-	expiresAt time.Time
+	sf              singleflight.Group
+	mu              sync.RWMutex
+	keys            map[string]*rsa.PublicKey
+	expiresAt       time.Time
+	lastRefreshAt   time.Time
+	refreshCooldown time.Duration
+	nowFn           func() time.Time
 }
 
 // NewGoogleJWKSIDTokenVerifier constructs a verifier backed by Google's public JWKS endpoint.
@@ -84,7 +90,31 @@ func NewGoogleJWKSIDTokenVerifierWithURL(allowedAudiences []string, jwksURL stri
 		jwksURL:          jwksURL,
 		httpClient:       client,
 		keys:             make(map[string]*rsa.PublicKey),
+		refreshCooldown:  defaultGoogleRefreshCooldown,
+		nowFn:            time.Now,
 	}
+}
+
+func (v *GoogleJWKSIDTokenVerifier) now() time.Time {
+	v.mu.RLock()
+	fn := v.nowFn
+	v.mu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
+}
+
+func (v *GoogleJWKSIDTokenVerifier) setRefreshCooldown(d time.Duration) {
+	v.mu.Lock()
+	v.refreshCooldown = d
+	v.mu.Unlock()
+}
+
+func (v *GoogleJWKSIDTokenVerifier) setNowFn(fn func() time.Time) {
+	v.mu.Lock()
+	v.nowFn = fn
+	v.mu.Unlock()
 }
 
 type googleClaims struct {
@@ -171,9 +201,10 @@ func (v *GoogleJWKSIDTokenVerifier) VerifyIDToken(ctx context.Context, idToken s
 }
 
 func (v *GoogleJWKSIDTokenVerifier) publicKey(ctx context.Context, kid string, allowRefresh bool) (*rsa.PublicKey, error) {
+	now := v.now()
 	v.mu.RLock()
 	key := v.keys[kid]
-	expired := time.Now().After(v.expiresAt)
+	expired := len(v.keys) == 0 || now.After(v.expiresAt)
 	v.mu.RUnlock()
 
 	if key != nil && !expired {
@@ -195,69 +226,86 @@ func (v *GoogleJWKSIDTokenVerifier) publicKey(ctx context.Context, kid string, a
 }
 
 func (v *GoogleJWKSIDTokenVerifier) refreshKeys(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	resp, err := v.httpClient.Do(req)
-	if err != nil {
-		return &httpx.AppError{
-			Status:  http.StatusServiceUnavailable,
-			Code:    "SERVICE_UNAVAILABLE",
-			Message: "No se pudo validar las llaves publicas de Google en este momento.",
+	_, err, _ := v.sf.Do("jwks", func() (any, error) {
+		now := v.now()
+		v.mu.RLock()
+		cacheValid := len(v.keys) > 0 && !now.After(v.expiresAt)
+		withinCooldown := !v.lastRefreshAt.IsZero() && v.refreshCooldown > 0 && now.Sub(v.lastRefreshAt) < v.refreshCooldown
+		v.mu.RUnlock()
+		if cacheValid && withinCooldown {
+			return nil, nil
 		}
-	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return &httpx.AppError{
-			Status:  http.StatusServiceUnavailable,
-			Code:    "SERVICE_UNAVAILABLE",
-			Message: "No se pudo validar las llaves publicas de Google en este momento.",
-		}
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGoogleJWKSBytes))
-	if err != nil {
-		return err
-	}
-	var payload struct {
-		Keys []struct {
-			Kid string `json:"kid"`
-			Kty string `json:"kty"`
-			N   string `json:"n"`
-			E   string `json:"e"`
-		} `json:"keys"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return err
-	}
-
-	parsed := make(map[string]*rsa.PublicKey, len(payload.Keys))
-	for _, k := range payload.Keys {
-		if k.Kty != "RSA" || strings.TrimSpace(k.Kid) == "" || k.N == "" || k.E == "" {
-			continue
-		}
-		pub, err := parseRSAPublicKey(k.N, k.E)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		parsed[k.Kid] = pub
-	}
-	if len(parsed) == 0 {
-		return fmt.Errorf("jwks response contained no RSA keys")
-	}
+		resp, err := v.httpClient.Do(req)
+		if err != nil {
+			return nil, &httpx.AppError{
+				Status:  http.StatusServiceUnavailable,
+				Code:    "SERVICE_UNAVAILABLE",
+				Message: "No se pudo validar las llaves publicas de Google en este momento.",
+			}
+		}
+		defer resp.Body.Close()
 
-	ttl := parseCacheControlMaxAge(resp.Header.Get("Cache-Control"))
-	if ttl <= 0 {
-		ttl = defaultGoogleCacheTTL
-	}
+		if resp.StatusCode != http.StatusOK {
+			return nil, &httpx.AppError{
+				Status:  http.StatusServiceUnavailable,
+				Code:    "SERVICE_UNAVAILABLE",
+				Message: "No se pudo validar las llaves publicas de Google en este momento.",
+			}
+		}
 
-	v.mu.Lock()
-	v.keys = parsed
-	v.expiresAt = time.Now().Add(ttl)
-	v.mu.Unlock()
-	return nil
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxGoogleJWKSBytes))
+		if err != nil {
+			return nil, err
+		}
+		var payload struct {
+			Keys []struct {
+				Kid string `json:"kid"`
+				Kty string `json:"kty"`
+				N   string `json:"n"`
+				E   string `json:"e"`
+			} `json:"keys"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+
+		parsed := make(map[string]*rsa.PublicKey, len(payload.Keys))
+		for _, k := range payload.Keys {
+			if k.Kty != "RSA" || strings.TrimSpace(k.Kid) == "" || k.N == "" || k.E == "" {
+				continue
+			}
+			pub, err := parseRSAPublicKey(k.N, k.E)
+			if err != nil {
+				continue
+			}
+			parsed[k.Kid] = pub
+		}
+		if len(parsed) == 0 {
+			return nil, fmt.Errorf("jwks response contained no RSA keys")
+		}
+
+		ttl := parseCacheControlMaxAge(resp.Header.Get("Cache-Control"))
+		if ttl <= 0 {
+			ttl = defaultGoogleCacheTTL
+		}
+
+		fetchedAt := v.now()
+		v.mu.Lock()
+		v.keys = parsed
+		v.expiresAt = fetchedAt.Add(ttl)
+		v.lastRefreshAt = fetchedAt
+		v.mu.Unlock()
+		return nil, nil
+	})
+	return err
 }
 
 func parseRSAPublicKey(nEnc, eEnc string) (*rsa.PublicKey, error) {

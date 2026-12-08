@@ -8,6 +8,7 @@ import com.oneroute.BuildConfig
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.RealtimeWebSocketClient
+import com.oneroute.core.network.SharedHttpRuntime
 import com.oneroute.core.network.WsEventEnvelope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharedFlow
@@ -53,9 +54,9 @@ class TrackingController(
     private val state: AppState,
     private val repository: TrackingRepositoryContract,
     private val webSocketClient: TrackingSocket,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val gson: Gson = SharedHttpRuntime.sharedGson
 ) {
-    private val gson = Gson()
     private val linkIdsByTrip = mutableMapOf<String, String>()
     private val subscribedTrips = mutableSetOf<String>()
 
@@ -113,6 +114,14 @@ class TrackingController(
     fun unsubscribeTrip(tripId: String) {
         if (!subscribedTrips.remove(tripId)) return
         webSocketClient.unsubscribe("trip:$tripId")
+    }
+
+    fun resetSession() {
+        subscribedTrips.toList().forEach { tripId ->
+            runCatching { webSocketClient.unsubscribe("trip:$tripId") }
+        }
+        subscribedTrips.clear()
+        linkIdsByTrip.clear()
     }
 
     /** Id del enlace remoto, necesario para revocarlo en el backend. */

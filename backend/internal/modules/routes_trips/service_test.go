@@ -1,6 +1,7 @@
 package routestrips
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -180,6 +181,104 @@ type spyNotifier struct {
 func (s *spyNotifier) Notify(_ context.Context, cmd contracts.NotifyCmd) error {
 	s.cmds = append(s.cmds, cmd)
 	return nil
+}
+
+type staticRoutingProvider struct {
+	geom *geo.RouteGeometry
+}
+
+func (s staticRoutingProvider) ComputeRoute(context.Context, geo.Point, geo.Point, []geo.Point) (*geo.RouteGeometry, error) {
+	return s.geom, nil
+}
+
+func TestGeoJSONRawMessageSerializationAndValidation(t *testing.T) {
+	rawGeo := []byte(`{"type":"LineString","coordinates":[[-79.8409,-6.7714],[-79.934,-6.837]]}`)
+	sourceCopy := bytes.Clone(rawGeo)
+	svc := NewService(nil, Dependencies{
+		Routing: staticRoutingProvider{
+			geom: &geo.RouteGeometry{
+				GeoJSON:     sourceCopy,
+				DistanceKm:  14.2,
+				DurationMin: 22,
+			},
+		},
+	})
+
+	previewOut, err := svc.PreviewRoute(context.Background(), PreviewRouteRequest{
+		Origen:  chiclayo,
+		Destino: pimentel,
+	})
+	if err != nil {
+		t.Fatalf("PreviewRoute failed: %v", err)
+	}
+	// Mutating the provider buffer must not alter the cloned response.
+	sourceCopy[0] = 'X'
+
+	if string(previewOut.GeoJSON) != string(rawGeo) {
+		t.Fatalf("PreviewRoute GeoJSON = %s, want %s", previewOut.GeoJSON, rawGeo)
+	}
+
+	previewJSON, err := json.Marshal(previewOut)
+	if err != nil {
+		t.Fatalf("json.Marshal(PreviewRouteResponse) failed: %v", err)
+	}
+
+	clonedForCreate, err := cloneValidGeoJSON(rawGeo)
+	if err != nil {
+		t.Fatalf("cloneValidGeoJSON failed: %v", err)
+	}
+	createOut := &CreateRouteResponse{
+		ID:            uuid.NewString(),
+		Nombre:        "Chiclayo - Pimentel",
+		OrigenNombre:  chiclayo.Nombre,
+		DestinoNombre: pimentel.Nombre,
+		DistanciaKm:   previewOut.DistanciaKm,
+		DuracionMin:   previewOut.DuracionMin,
+		Puntos:        []RoutePointResponse{},
+		GeoJSON:       clonedForCreate,
+		CreatedAt:     "2026-12-08T12:00:00Z",
+	}
+	createJSON, err := json.Marshal(createOut)
+	if err != nil {
+		t.Fatalf("json.Marshal(CreateRouteResponse) failed: %v", err)
+	}
+
+	wantSubstr := `"geojson":` + string(rawGeo)
+	if !strings.Contains(string(previewJSON), wantSubstr) {
+		t.Fatalf("preview JSON = %s, want substring %s", previewJSON, wantSubstr)
+	}
+	if !strings.Contains(string(createJSON), wantSubstr) {
+		t.Fatalf("create JSON = %s, want substring %s", createJSON, wantSubstr)
+	}
+
+	var previewParsed, createParsed map[string]json.RawMessage
+	if err := json.Unmarshal(previewJSON, &previewParsed); err != nil {
+		t.Fatalf("unmarshal previewJSON: %v", err)
+	}
+	if err := json.Unmarshal(createJSON, &createParsed); err != nil {
+		t.Fatalf("unmarshal createJSON: %v", err)
+	}
+	if !bytes.Equal(previewParsed["geojson"], createParsed["geojson"]) {
+		t.Fatalf("geojson mismatch between PreviewRoute and CreateRoute: %s vs %s", previewParsed["geojson"], createParsed["geojson"])
+	}
+
+	badSvc := NewService(nil, Dependencies{
+		Routing: staticRoutingProvider{
+			geom: &geo.RouteGeometry{
+				GeoJSON:     []byte(`{invalid-geojson`),
+				DistanceKm:  10,
+				DurationMin: 15,
+			},
+		},
+	})
+	_, err = badSvc.PreviewRoute(context.Background(), PreviewRouteRequest{
+		Origen:  chiclayo,
+		Destino: pimentel,
+	})
+	var appErr *httpx.AppError
+	if !errors.As(err, &appErr) || appErr.Status != http.StatusInternalServerError {
+		t.Fatalf("expected 500 AppError for invalid geojson, got %v", err)
+	}
 }
 
 func TestBuildRejectNotificationAndNotifyDelivery(t *testing.T) {

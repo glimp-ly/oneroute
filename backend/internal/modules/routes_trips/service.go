@@ -1,6 +1,7 @@
 package routestrips
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,6 +116,10 @@ func (s *Service) CreateRoute(ctx context.Context, creatorID uuid.UUID, req Crea
 	if len(route.GeoJSON) == 0 {
 		return nil, httpx.Internal(errors.New("routes_trips: el proveedor de ruteo no devolvio geometria"))
 	}
+	geoJSON, err := cloneValidGeoJSON(route.GeoJSON)
+	if err != nil {
+		return nil, err
+	}
 
 	var (
 		created *routeRow
@@ -161,11 +166,6 @@ func (s *Service) CreateRoute(ctx context.Context, creatorID uuid.UUID, req Crea
 	})
 	if txErr != nil {
 		return nil, txErr
-	}
-
-	var geoJSON any
-	if err := json.Unmarshal(route.GeoJSON, &geoJSON); err != nil {
-		return nil, httpx.Internal(err)
 	}
 
 	return &CreateRouteResponse{
@@ -744,10 +744,11 @@ func (s *Service) PreviewRoute(ctx context.Context, req PreviewRouteRequest) (*P
 		return nil, mapRoutingError(err)
 	}
 
-	var geoJSON any
+	var geoJSON json.RawMessage
 	if len(route.GeoJSON) > 0 {
-		if err := json.Unmarshal(route.GeoJSON, &geoJSON); err != nil {
-			return nil, httpx.Internal(err)
+		geoJSON, err = cloneValidGeoJSON(route.GeoJSON)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -756,6 +757,13 @@ func (s *Service) PreviewRoute(ctx context.Context, req PreviewRouteRequest) (*P
 		DistanciaKm: route.DistanceKm,
 		DuracionMin: route.DurationMin,
 	}, nil
+}
+
+func cloneValidGeoJSON(raw []byte) (json.RawMessage, error) {
+	if !json.Valid(raw) {
+		return nil, httpx.Internal(errors.New("routes_trips: geometria geojson invalida"))
+	}
+	return json.RawMessage(bytes.Clone(raw)), nil
 }
 
 // mapRoutingError traduce los fallos del proveedor de ruteo al contrato de error
