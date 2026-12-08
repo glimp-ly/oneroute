@@ -508,6 +508,8 @@ class AuthRepositoryTest {
         val body = req.body.readUtf8()
         assertTrue(body.contains(""""placa":"XYZ-987""""))
         assertTrue(body.contains(""""marca":"Hyundai""""))
+        assertTrue(body.contains(""""modelo":"Accent""""))
+        assertTrue(body.contains(""""color":"Blanco""""))
         assertTrue(body.contains(""""capacidad_pasajeros":4"""))
         assertTrue(body.contains(""""tipo_documento":"licencia""""))
         assertTrue(body.contains(""""tipo_documento":"soat""""))

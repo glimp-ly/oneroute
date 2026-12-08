@@ -628,7 +628,7 @@ class AuthSessionController(
         brand: String,
         model: String,
         year: Int?,
-        color: String?,
+        color: String,
         capacity: Int,
         licenseUri: Uri,
         soatUri: Uri,
@@ -639,8 +639,9 @@ class AuthSessionController(
         val cleanPlate = plate.trim().uppercase()
         val cleanBrand = brand.trim()
         val cleanModel = model.trim()
-        if (cleanPlate.isBlank() || cleanBrand.isBlank() || cleanModel.isBlank() || capacity !in 1..20) {
-            onResult(false, "Completa placa, marca, modelo y capacidad válidos.")
+        val cleanColor = color.trim()
+        if (cleanPlate.isBlank() || cleanBrand.isBlank() || cleanModel.isBlank() || cleanColor.isBlank() || capacity !in 1..20) {
+            onResult(false, "Completa placa, marca, modelo, color y capacidad validos.")
             return
         }
         val currentDniState = identityStatus?.estado.orEmpty()
@@ -767,7 +768,7 @@ class AuthSessionController(
                         marca = cleanBrand,
                         modelo = cleanModel,
                         anio = year,
-                        color = color?.trim()?.takeIf { it.isNotEmpty() },
+                        color = cleanColor,
                         capacidadPasajeros = capacity
                     ),
                     documentos = loadedDriverDocs.map { doc ->
@@ -825,7 +826,7 @@ class AuthSessionController(
         brand: String,
         model: String,
         year: Int?,
-        color: String?,
+        color: String,
         capacity: Int,
         licenseUri: Uri,
         soatUri: Uri,
@@ -836,8 +837,9 @@ class AuthSessionController(
         val cleanPlate = plate.trim().uppercase()
         val cleanBrand = brand.trim()
         val cleanModel = model.trim()
-        if (cleanPlate.isBlank() || cleanBrand.isBlank() || cleanModel.isBlank() || capacity !in 1..20) {
-            onResult(false, "Completa placa, marca, modelo y capacidad válidos.")
+        val cleanColor = color.trim()
+        if (cleanPlate.isBlank() || cleanBrand.isBlank() || cleanModel.isBlank() || cleanColor.isBlank() || capacity !in 1..20) {
+            onResult(false, "Completa placa, marca, modelo, color y capacidad validos.")
             return
         }
         val appContext = context.applicationContext ?: context
@@ -884,7 +886,7 @@ class AuthSessionController(
                         marca = cleanBrand,
                         modelo = cleanModel,
                         anio = year,
-                        color = color?.trim()?.takeIf { it.isNotEmpty() },
+                        color = cleanColor,
                         capacidadPasajeros = capacity
                     ),
                     documentos = loadedDocs.map { doc ->

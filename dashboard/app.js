@@ -605,7 +605,9 @@ function renderQueue() {
       );
       if (isDriver) {
         const car = item.vehiculo;
-        const carLine = car ? `${car.placa} - ${car.marca} ${car.modelo}` : "Sin vehiculo";
+        const carLine = car
+          ? `${car.placa} - ${car.marca} ${car.modelo}${car.color ? ` (${car.color})` : ""}`
+          : "Sin vehiculo";
         const dniLine = item.identidad ? `DNI ${item.identidad.numero_documento} (${formatStatusLabel(item.identidad.estado)})` : "Sin DNI";
         tdSecondary.append(
           createEl("div", "row-primary", carLine),

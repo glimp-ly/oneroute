@@ -184,7 +184,7 @@ func TestAccountLifecycleIntegration(t *testing.T) {
 	}
 	must("POST", reviewPath, token, decision{Estado: "aprobado"})
 	var driver applicationResult
-	application := driverRequest{vehicle{Placa: "T" + userID.String()[:8], Marca: "Prueba", Modelo: "Test", Capacidad: 3}, []document{doc("licencia"), doc("soat"), doc("tarjeta_propiedad")}}
+	application := driverRequest{vehicle{Placa: "T" + userID.String()[:8], Marca: "Prueba", Modelo: "Test", Color: "Blanco", Capacidad: 3}, []document{doc("licencia"), doc("soat"), doc("tarjeta_propiedad")}}
 	if json.Unmarshal(must("POST", "/driver/apply", token, application), &driver) != nil || len(driver.Documentos) != 3 {
 		t.Fatal("Solicitud de conductor incompleta.")
 	}

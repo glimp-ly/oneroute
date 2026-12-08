@@ -45,7 +45,7 @@ func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p d
 		ON CONFLICT(placa) DO UPDATE
 		SET marca=excluded.marca,modelo=excluded.modelo,anio=excluded.anio,color=excluded.color,capacidad_pasajeros=excluded.capacidad_pasajeros,estado='pendiente'
 		WHERE vehiculo.perfil_conductor_id=excluded.perfil_conductor_id AND vehiculo.estado='rechazado'
-		RETURNING id`, profile, strings.ToUpper(strings.TrimSpace(v.Placa)), v.Marca, v.Modelo, v.Anio, v.Color, v.Capacidad).Scan(&car)
+		RETURNING id`, profile, strings.ToUpper(strings.TrimSpace(v.Placa)), strings.TrimSpace(v.Marca), strings.TrimSpace(v.Modelo), v.Anio, strings.TrimSpace(v.Color), v.Capacidad).Scan(&car)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.Conflict("CONFLICT", "Placa registrada.")
 	}

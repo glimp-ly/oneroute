@@ -14,8 +14,8 @@ import (
 
 func (p driverRequest) validate() error {
 	v := p.Vehiculo
-	if strings.TrimSpace(v.Placa) == "" || strings.TrimSpace(v.Marca) == "" || strings.TrimSpace(v.Modelo) == "" || v.Capacidad < 1 || v.Capacidad > 20 {
-		return httpx.BadRequest("Vehiculo invalido.")
+	if strings.TrimSpace(v.Placa) == "" || strings.TrimSpace(v.Marca) == "" || strings.TrimSpace(v.Modelo) == "" || strings.TrimSpace(v.Color) == "" || v.Capacidad < 1 || v.Capacidad > 20 {
+		return httpx.BadRequest("Placa, marca, modelo, color y capacidad del vehiculo son obligatorios.")
 	}
 	required := map[string]bool{"licencia": true, "soat": true, "tarjeta_propiedad": true}
 	for _, d := range p.Documentos {

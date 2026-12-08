@@ -55,12 +55,12 @@ type verifyRequest struct {
 }
 
 type vehicle struct {
-	Placa     string  `json:"placa"`
-	Marca     string  `json:"marca"`
-	Modelo    string  `json:"modelo"`
-	Anio      *int    `json:"anio"`
-	Color     *string `json:"color"`
-	Capacidad int     `json:"capacidad_pasajeros"`
+	Placa     string `json:"placa"`
+	Marca     string `json:"marca"`
+	Modelo    string `json:"modelo"`
+	Anio      *int   `json:"anio"`
+	Color     string `json:"color"`
+	Capacidad int    `json:"capacidad_pasajeros"`
 }
 
 type driverRequest struct {

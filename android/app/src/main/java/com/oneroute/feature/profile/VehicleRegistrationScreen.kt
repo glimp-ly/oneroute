@@ -204,12 +204,14 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
         listOfNotNull(
             primaryVehicle.marca.takeIf { it.isNotBlank() },
             primaryVehicle.modelo.takeIf { it.isNotBlank() },
+            primaryVehicle.color?.takeIf { it.isNotBlank() },
             primaryVehicle.anio?.toString()
         ).joinToString(" • ").ifBlank { "Mi vehículo" }
     } else {
         listOfNotNull(
             brand.trim().takeIf { it.isNotBlank() },
             model.trim().takeIf { it.isNotBlank() },
+            colorText.trim().takeIf { it.isNotBlank() },
             yearText.trim().takeIf { it.length == 4 }
         ).joinToString(" • ").ifBlank { "Postulación de conductor" }
     }
@@ -224,6 +226,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
         plate.trim().length >= 5 &&
         brand.trim().isNotEmpty() &&
         model.trim().isNotEmpty() &&
+        colorText.trim().isNotEmpty() &&
         yearValid &&
         licenseUri != null &&
         soatUri != null &&
@@ -354,7 +357,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                             Column(Modifier.weight(1f)) {
                                 Text("Requisitos para ser conductor", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 Text(
-                                    "Inicias siempre como pasajero. Para activar las opciones de conductor debes enviar tu DNI (frente y reverso), datos del vehículo, licencia, SOAT y tarjeta de propiedad para visto bueno del revisor.",
+                                    "Inicias siempre como pasajero. Para activar las opciones de conductor debes enviar tu DNI (frente y reverso), placa, marca, modelo y color de tu vehículo, además de licencia, SOAT y tarjeta de propiedad para visto bueno del revisor.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -486,8 +489,8 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                             AppTextField(
                                 value = colorText,
                                 onValueChange = { colorText = it },
-                                label = "Color (opcional)",
-                                placeholder = "Azul",
+                                label = "Color",
+                                placeholder = "Ej. Blanco",
                                 leadingIcon = Icons.Rounded.Palette,
                                 modifier = Modifier.weight(1.2f)
                             )
@@ -560,7 +563,7 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
                                 brand = brand,
                                 model = model,
                                 year = parsedYear,
-                                color = colorText.trim().ifBlank { null },
+                                color = colorText.trim(),
                                 capacity = capacity,
                                 licenseUri = lic,
                                 soatUri = soat,

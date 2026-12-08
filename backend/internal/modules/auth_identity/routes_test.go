@@ -64,7 +64,7 @@ func TestPublicRoutesRejectUnknownFields(t *testing.T) {
 }
 
 func TestDriverDocuments(t *testing.T) {
-	v := vehicle{Placa: "ABC-123", Marca: "Toyota", Modelo: "Yaris", Capacidad: 4}
+	v := vehicle{Placa: "ABC-123", Marca: "Toyota", Modelo: "Yaris", Color: "Blanco", Capacidad: 4}
 	for _, tc := range []struct {
 		name  string
 		kinds []string
@@ -79,6 +79,49 @@ func TestDriverDocuments(t *testing.T) {
 			}
 			if (p.validate() == nil) != tc.valid {
 				t.Fatal("validacion de documentos incorrecta")
+			}
+		})
+	}
+}
+
+func TestDriverVehicleRequiredFields(t *testing.T) {
+	docs := []document{{Tipo: "licencia"}, {Tipo: "soat"}, {Tipo: "tarjeta_propiedad"}}
+	cases := []struct {
+		name  string
+		v     vehicle
+		valid bool
+	}{
+		{
+			name:  "complete",
+			v:     vehicle{Placa: "ABC-123", Marca: "Toyota", Modelo: "Yaris", Color: "Gris", Capacidad: 4},
+			valid: true,
+		},
+		{
+			name:  "missing plate",
+			v:     vehicle{Placa: "  ", Marca: "Toyota", Modelo: "Yaris", Color: "Gris", Capacidad: 4},
+			valid: false,
+		},
+		{
+			name:  "missing brand",
+			v:     vehicle{Placa: "ABC-123", Marca: "", Modelo: "Yaris", Color: "Gris", Capacidad: 4},
+			valid: false,
+		},
+		{
+			name:  "missing model",
+			v:     vehicle{Placa: "ABC-123", Marca: "Toyota", Modelo: "   ", Color: "Gris", Capacidad: 4},
+			valid: false,
+		},
+		{
+			name:  "missing color",
+			v:     vehicle{Placa: "ABC-123", Marca: "Toyota", Modelo: "Yaris", Color: "  ", Capacidad: 4},
+			valid: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := (driverRequest{Vehiculo: tc.v, Documentos: docs}).validate()
+			if (err == nil) != tc.valid {
+				t.Fatalf("validate(%+v) = %v, want valid=%v", tc.v, err, tc.valid)
 			}
 		})
 	}

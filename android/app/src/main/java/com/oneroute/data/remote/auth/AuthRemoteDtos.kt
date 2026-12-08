@@ -196,7 +196,7 @@ data class DriverVehicleRequestDto(
     @SerializedName("marca") val marca: String,
     @SerializedName("modelo") val modelo: String,
     @SerializedName("anio") val anio: Int? = null,
-    @SerializedName("color") val color: String? = null,
+    @SerializedName("color") val color: String,
     @SerializedName("capacidad_pasajeros") val capacidadPasajeros: Int
 )
 
