@@ -60,7 +60,7 @@ define run_go_env
 endef
 endif
 
-.PHONY: build test test-integration tidy docker-up docker-down sops-encrypt sops-edit sops-updatekeys run-dev test-neon
+.PHONY: build test test-integration tidy docker-up docker-down sops-encrypt sops-edit sops-updatekeys run-dev test-neon migrate-up migrate-status
 
 build:
 	$(call run_go,build ./...)
@@ -85,6 +85,56 @@ run-dev:
 
 test-neon:
 	@$(call run_go_env,test -tags=neon_integration -v -count=1 ./internal/shared/storage/...)
+
+migrate-up:
+	@set -euo pipefail; \
+	if [ -f "$(SOPS_ENV_FILE)" ]; then \
+		command -v sops >/dev/null 2>&1 || { echo "Error: sops no esta instalado." >&2; exit 1; }; \
+		sops_dir=$$(mktemp -d); \
+		trap 'rm -f "$$sops_dir/dev.env"; rmdir "$$sops_dir"' EXIT; \
+		ln -s "$$(realpath "$(SOPS_ENV_FILE)")" "$$sops_dir/dev.env"; \
+		if [ -z "$(GO_BIN)" ]; then \
+			mkdir -p "$(GO_CACHE_DIR)/mod" "$(GO_CACHE_DIR)/build"; \
+			sops exec-env "$$sops_dir/dev.env" 'docker run --rm --network host -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e GOMODCACHE=/cache/mod -e GOCACHE=/cache/build -e DATABASE_URL_DIRECT -v "$(CURDIR):/app" -v "$(GO_CACHE_DIR)/mod:/cache/mod" -v "$(GO_CACHE_DIR)/build:/cache/build" -w /app golang:1.23 sh -c '\''go run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir /app/migrations postgres "$$DATABASE_URL_DIRECT" up'\'''; \
+		else \
+			sops exec-env "$$sops_dir/dev.env" '$(GO_BIN) run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir ./migrations postgres "$$DATABASE_URL_DIRECT" up'; \
+		fi; \
+	elif [ -f ".env" ]; then \
+		set -a && source .env && set +a; \
+		if [ -z "$(GO_BIN)" ]; then \
+			$(call run_go,run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir /app/migrations postgres "$$DATABASE_URL_DIRECT" up); \
+		else \
+			$(GO_BIN) run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir ./migrations postgres "$$DATABASE_URL_DIRECT" up; \
+		fi; \
+	else \
+		echo "Error: falta $(SOPS_ENV_FILE) o .env en backend/." >&2; \
+		exit 1; \
+	fi
+
+migrate-status:
+	@set -euo pipefail; \
+	if [ -f "$(SOPS_ENV_FILE)" ]; then \
+		command -v sops >/dev/null 2>&1 || { echo "Error: sops no esta instalado." >&2; exit 1; }; \
+		sops_dir=$$(mktemp -d); \
+		trap 'rm -f "$$sops_dir/dev.env"; rmdir "$$sops_dir"' EXIT; \
+		ln -s "$$(realpath "$(SOPS_ENV_FILE)")" "$$sops_dir/dev.env"; \
+		if [ -z "$(GO_BIN)" ]; then \
+			mkdir -p "$(GO_CACHE_DIR)/mod" "$(GO_CACHE_DIR)/build"; \
+			sops exec-env "$$sops_dir/dev.env" 'docker run --rm --network host -u "$$(id -u):$$(id -g)" -e HOME=/tmp -e GOMODCACHE=/cache/mod -e GOCACHE=/cache/build -e DATABASE_URL_DIRECT -v "$(CURDIR):/app" -v "$(GO_CACHE_DIR)/mod:/cache/mod" -v "$(GO_CACHE_DIR)/build:/cache/build" -w /app golang:1.23 sh -c '\''go run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir /app/migrations postgres "$$DATABASE_URL_DIRECT" status'\'''; \
+		else \
+			sops exec-env "$$sops_dir/dev.env" '$(GO_BIN) run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir ./migrations postgres "$$DATABASE_URL_DIRECT" status'; \
+		fi; \
+	elif [ -f ".env" ]; then \
+		set -a && source .env && set +a; \
+		if [ -z "$(GO_BIN)" ]; then \
+			$(call run_go,run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir /app/migrations postgres "$$DATABASE_URL_DIRECT" status); \
+		else \
+			$(GO_BIN) run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir ./migrations postgres "$$DATABASE_URL_DIRECT" status; \
+		fi; \
+	else \
+		echo "Error: falta $(SOPS_ENV_FILE) o .env en backend/." >&2; \
+		exit 1; \
+	fi
 
 sops-encrypt:
 	@set -euo pipefail; \

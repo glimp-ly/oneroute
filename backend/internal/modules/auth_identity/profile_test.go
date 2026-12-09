@@ -1,6 +1,9 @@
 package authidentity
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateProfilePatch(t *testing.T) {
 	name, surname := " Glimp ", " "
@@ -21,5 +24,18 @@ func TestValidateProfilePatch(t *testing.T) {
 				t.Fatalf("validateProfilePatch returned %v, want error: %t", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestUpdateProfileSQLParameterCasts(t *testing.T) {
+	if strings.Contains(updateProfileSQL, "::text") {
+		t.Fatalf("updateProfileSQL should not cast varchar columns to ::text: %s", updateProfileSQL)
+	}
+	if !strings.Contains(updateProfileSQL, "COALESCE($6::varchar, departamento)") ||
+		!strings.Contains(updateProfileSQL, "$6::varchar IS NULL") {
+		t.Fatalf("expected consistent $6::varchar casts in updateProfileSQL: %s", updateProfileSQL)
+	}
+	if !strings.Contains(updateProfileSQL, "COALESCE($4::varchar, telefono)") {
+		t.Fatalf("expected consistent $4::varchar casts in updateProfileSQL: %s", updateProfileSQL)
 	}
 }

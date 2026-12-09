@@ -10,16 +10,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (r *Repository) updateProfile(ctx context.Context, user uuid.UUID, p profilePatch, photo *string) error {
-	_, err := r.pool.Exec(ctx, `
+const updateProfileSQL = `
 		UPDATE usuario
-		SET nombres=COALESCE($2,nombres),apellidos=COALESCE($3,apellidos),
-		telefono_verificado=CASE WHEN $4::text IS NOT NULL AND $4 IS DISTINCT FROM telefono THEN false ELSE telefono_verificado END,
-		telefono=COALESCE($4,telefono),foto_perfil=COALESCE($5,foto_perfil),
-        departamento=COALESCE($6,departamento),
-        perfil_inicial_pendiente=perfil_inicial_pendiente AND $6::text IS NULL
-		WHERE id=$1`, user, p.Nombres, p.Apellidos, p.Telefono, photo, p.Departamento)
-	return err
+		SET nombres = COALESCE($2, nombres),
+		    apellidos = COALESCE($3, apellidos),
+		    telefono_verificado = CASE WHEN $4::varchar IS NOT NULL AND $4::varchar IS DISTINCT FROM telefono THEN false ELSE telefono_verificado END,
+		    telefono = COALESCE($4::varchar, telefono),
+		    foto_perfil = COALESCE($5, foto_perfil),
+		    departamento = COALESCE($6::varchar, departamento),
+		    perfil_inicial_pendiente = perfil_inicial_pendiente AND $6::varchar IS NULL
+		WHERE id = $1`
+
+func (r *Repository) updateProfile(ctx context.Context, user uuid.UUID, p profilePatch, photo *string) error {
+	_, err := r.pool.Exec(ctx, updateProfileSQL, user, p.Nombres, p.Apellidos, p.Telefono, photo, p.Departamento)
+	if err != nil {
+		return db.MapPgError(err)
+	}
+	return nil
 }
 
 const profileQuerySQL = `
