@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
@@ -213,6 +214,11 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                                 icon = Icons.Rounded.DirectionsCar,
                                 onClick = { nav.selectTab(MainTab.MIS_VIAJES) }
                             )
+                            TonalPillButton(
+                                text = "Ver rutas solicitadas por pasajeros",
+                                icon = Icons.AutoMirrored.Rounded.AltRoute,
+                                onClick = { nav.navigate(Route.RouteRequests) }
+                            )
                         }
                     }
                 }
@@ -328,6 +334,44 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                                     ) ?: state.updateSearchFilters(origin, destination, passengers)
                                     nav.selectTab(MainTab.BUSCAR)
                                 }
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    AppCard(
+                        onClick = { nav.navigate(Route.RouteRequests) },
+                        container = SoftContainer,
+                        corner = 22
+                    ) {
+                        Row(
+                            Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            IconBubble(
+                                Icons.AutoMirrored.Rounded.AltRoute,
+                                size = 42,
+                                container = PrimaryContainer,
+                                tint = PrimaryBlueDark
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "Solicitar o unirse a una ruta",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    "Publica tu trayecto o súmate a una cola compartida",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = TextMuted
                             )
                         }
                     }

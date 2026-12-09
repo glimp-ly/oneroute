@@ -106,4 +106,52 @@ class RoutesRepository(
 
     suspend fun cancelTrip(tripId: String, reason: String): ApiResult<CancelTripResponseDto> =
         safeApiCall(gson) { api.cancelTrip(tripId, CancelTripRequestDto(motivo = reason.trim())) }
+
+    // ---------- Solicitudes de ruta publicadas por pasajeros ----------
+
+    suspend fun getDriverVehicles(): ApiResult<DriverVehiclesStatusDto> =
+        safeApiCall(gson) { api.getDriverVehicles() }
+
+    suspend fun listRouteRequests(
+        mine: Boolean = false,
+        originLat: Double? = null,
+        originLng: Double? = null,
+        destLat: Double? = null,
+        destLng: Double? = null,
+        radiusKm: Double? = null,
+        page: Int? = null,
+        limit: Int? = null
+    ): ApiResult<List<RouteRequestSummaryDto>> = safeApiCall(gson) {
+        api.listRouteRequests(
+            mine = if (mine) true else null,
+            originLat = originLat,
+            originLng = originLng,
+            destLat = destLat,
+            destLng = destLng,
+            radiusKm = radiusKm,
+            page = page,
+            limit = limit
+        )
+    }
+
+    suspend fun getRouteRequest(routeRequestId: String): ApiResult<RouteRequestSummaryDto> =
+        safeApiCall(gson) { api.getRouteRequest(routeRequestId) }
+
+    suspend fun createRouteRequest(request: CreatePassengerRouteRequestDto): ApiResult<RouteRequestSummaryDto> =
+        safeApiCall(gson) { api.createRouteRequest(request) }
+
+    suspend fun joinRouteRequest(
+        routeRequestId: String,
+        request: JoinRouteRequestDto
+    ): ApiResult<RouteRequestSummaryDto> =
+        safeApiCall(gson) { api.joinRouteRequest(routeRequestId, request) }
+
+    suspend fun leaveRouteRequest(routeRequestId: String): ApiResult<RouteRequestSummaryDto> =
+        safeApiCall(gson) { api.leaveRouteRequest(routeRequestId) }
+
+    suspend fun acceptRouteRequest(
+        routeRequestId: String,
+        request: AcceptRouteRequestDto
+    ): ApiResult<AcceptRouteRequestResultDto> =
+        safeApiCall(gson) { api.acceptRouteRequest(routeRequestId, request) }
 }

@@ -218,3 +218,93 @@ data class DriverVehicleDto(
     @SerializedName("capacidad_pasajeros") val capacidadPasajeros: Int = 0,
     @SerializedName("estado") val estado: String = ""
 )
+
+// ---------- Solicitudes de ruta publicadas por pasajeros (route_requests_dto.go) ----------
+
+data class CreatePassengerRouteRequestDto(
+    @SerializedName("origen") val origen: PointDto,
+    @SerializedName("destino") val destino: PointDto,
+    @SerializedName("asientos") val asientos: Int = 1,
+    @SerializedName("desvio_maximo_km") val desvioMaximoKm: Double? = null,
+    @SerializedName("punto_modificacion") val puntoModificacion: PointDto? = null,
+    @SerializedName("salida_deseada_at") val salidaDeseadaAt: String? = null,
+    @SerializedName("observaciones") val observaciones: String? = null
+)
+
+data class JoinRouteRequestDto(
+    @SerializedName("asientos") val asientos: Int = 1,
+    @SerializedName("punto_recogida") val puntoRecogida: PointDto? = null,
+    @SerializedName("punto_destino") val puntoDestino: PointDto? = null,
+    @SerializedName("punto_modificacion") val puntoModificacion: PointDto? = null
+)
+
+data class AcceptRouteRequestDto(
+    @SerializedName("vehiculo_id") val vehiculoId: String,
+    @SerializedName("capacidad_disponible") val capacidadDisponible: Int,
+    @SerializedName("desvio_maximo_km") val desvioMaximoKm: Double? = null,
+    @SerializedName("tipo_tarifa") val tipoTarifa: String = "por_km",
+    @SerializedName("tarifa_km") val tarifaKm: Double? = null,
+    @SerializedName("precio_asiento") val precioAsiento: Double? = null,
+    @SerializedName("observaciones") val observaciones: String? = null
+)
+
+data class RouteRequestPassengerDto(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("pasajero_id") val pasajeroId: String = "",
+    @SerializedName("nombre") val nombre: String = "",
+    @SerializedName("numero_orden") val numeroOrden: Int = 0,
+    @SerializedName("es_creador") val esCreador: Boolean = false,
+    @SerializedName("asientos_solicitados") val asientosSolicitados: Int = 1,
+    @SerializedName("nombre_recogida") val nombreRecogida: String = "",
+    @SerializedName("punto_recogida") val puntoRecogida: PointDto? = null,
+    @SerializedName("nombre_destino") val nombreDestino: String = "",
+    @SerializedName("punto_destino") val puntoDestino: PointDto? = null,
+    @SerializedName("punto_modificacion") val puntoModificacion: PointDto? = null,
+    @SerializedName("nombre_modificacion") val nombreModificacion: String = "",
+    @SerializedName("fraccion_ruta") val fraccionRuta: Double = 0.0,
+    @SerializedName("desvio_base_km") val desvioBaseKm: Double = 0.0,
+    @SerializedName("estado") val estado: String = "",
+    @SerializedName("viaje_id") val viajeId: String? = null,
+    @SerializedName("reserva_id") val reservaId: String? = null,
+    @SerializedName("created_at") val createdAt: String = ""
+)
+
+data class RouteRequestSummaryDto(
+    @SerializedName("id") val id: String = "",
+    @SerializedName("codigo") val codigo: String = "",
+    @SerializedName("creador_id") val creadorId: String = "",
+    @SerializedName("creador_nombre") val creadorNombre: String = "",
+    @SerializedName("origen_nombre") val origenNombre: String = "",
+    @SerializedName("destino_nombre") val destinoNombre: String = "",
+    @SerializedName("origen") val origen: PointDto = PointDto(0.0, 0.0),
+    @SerializedName("destino") val destino: PointDto = PointDto(0.0, 0.0),
+    @SerializedName("distancia_base_km") val distanciaBaseKm: Double = 0.0,
+    @SerializedName("distancia_actual_km") val distanciaActualKm: Double = 0.0,
+    @SerializedName("desvio_maximo_km") val desvioMaximoKm: Double = 0.0,
+    @SerializedName("salida_deseada_at") val salidaDeseadaAt: String? = null,
+    @SerializedName("observaciones") val observaciones: String? = null,
+    @SerializedName("estado") val estado: String = "",
+    @SerializedName("total_esperando") val totalEsperando: Int = 0,
+    @SerializedName("asientos_esperando") val asientosEsperando: Int = 0,
+    @SerializedName("mi_orden") val miOrden: Int? = null,
+    @SerializedName("mi_estado") val miEstado: String? = null,
+    @SerializedName("mi_reserva_id") val miReservaId: String? = null,
+    @SerializedName("mi_viaje_id") val miViajeId: String? = null,
+    @SerializedName("geojson_actual") val geojsonActual: JsonElement? = null,
+    @SerializedName("pasajeros") val pasajeros: List<RouteRequestPassengerDto> = emptyList(),
+    @SerializedName("created_at") val createdAt: String = "",
+    @SerializedName("updated_at") val updatedAt: String = ""
+)
+
+data class AcceptRouteRequestResultDto(
+    @SerializedName("viaje_id") val viajeId: String = "",
+    @SerializedName("codigo_viaje") val codigoViaje: String = "",
+    @SerializedName("solicitud_ruta_id") val solicitudRutaId: String = "",
+    @SerializedName("estado_solicitud_ruta") val estadoSolicitudRuta: String = "",
+    @SerializedName("asientos_tomados") val asientosTomados: Int = 0,
+    @SerializedName("pasajeros_aceptados") val pasajerosAceptados: List<RouteRequestPassengerDto> = emptyList(),
+    @SerializedName("pasajeros_omitidos") val pasajerosOmitidos: List<RouteRequestPassengerDto> = emptyList(),
+    @SerializedName("pasajeros_restantes") val pasajerosRestantes: Int = 0,
+    @SerializedName("total_esperando_restante") val totalEsperandoRestante: Int = 0,
+    @SerializedName("geojson_operativa") val geojsonOperativa: JsonElement? = null
+)

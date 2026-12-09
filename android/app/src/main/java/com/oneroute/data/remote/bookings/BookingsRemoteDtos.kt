@@ -1,5 +1,6 @@
 package com.oneroute.data.remote.bookings
 
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 
 data class PointRequestDto(
@@ -103,7 +104,8 @@ data class TripDetailDto(
     @SerializedName("conductor") val conductor: TripDriverDto = TripDriverDto(),
     @SerializedName("vehiculo") val vehiculo: TripVehicleDto = TripVehicleDto(),
     @SerializedName("paradas") val paradas: List<TripStopDto> = emptyList(),
-    @SerializedName("segmentos") val segmentos: List<TripSegmentDto> = emptyList()
+    @SerializedName("segmentos") val segmentos: List<TripSegmentDto> = emptyList(),
+    @SerializedName("ruta_operativa_geojson") val rutaOperativaGeoJson: JsonElement? = null
 )
 
 data class QuoteRequestDto(

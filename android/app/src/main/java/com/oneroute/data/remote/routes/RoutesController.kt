@@ -1,5 +1,8 @@
 package com.oneroute.data.remote.routes
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
@@ -24,6 +27,234 @@ class RoutesController(
     private val repository: RoutesRepository,
     private val scope: CoroutineScope
 ) {
+    var openRouteRequests by mutableStateOf<List<RouteRequestSummaryDto>>(emptyList())
+        private set
+    var myRouteRequests by mutableStateOf<List<RouteRequestSummaryDto>>(emptyList())
+        private set
+    var routeRequestsBusy by mutableStateOf(false)
+        private set
+    var routeRequestsError by mutableStateOf<String?>(null)
+        private set
+    var lastRouteAcceptResult by mutableStateOf<AcceptRouteRequestResultDto?>(null)
+        private set
+    var driverApprovedVehicles by mutableStateOf<List<DriverVehicleDto>>(emptyList())
+        private set
+
+    fun clearRouteRequestsError() {
+        routeRequestsError = null
+    }
+
+    fun clearLastRouteAcceptResult() {
+        lastRouteAcceptResult = null
+    }
+
+    fun refreshRouteRequests(
+        originLat: Double? = null,
+        originLng: Double? = null,
+        destLat: Double? = null,
+        destLng: Double? = null,
+        radiusKm: Double? = null
+    ) {
+        scope.launch {
+            routeRequestsBusy = true
+            routeRequestsError = null
+            try {
+                reloadRouteRequests(originLat, originLng, destLat, destLng, radiusKm)
+                if (state.driverModeEnabled && state.canUseDriverMode) {
+                    loadApprovedVehicles()
+                }
+            } finally {
+                routeRequestsBusy = false
+            }
+        }
+    }
+
+    fun refreshApprovedVehicles() {
+        scope.launch {
+            loadApprovedVehicles()
+        }
+    }
+
+    private suspend fun loadApprovedVehicles() {
+        when (val result = repository.getDriverVehicles()) {
+            is ApiResult.Success -> {
+                driverApprovedVehicles = result.data.vehiculos.filter { it.estado == "aprobado" }
+            }
+            is ApiResult.Failure -> {
+                // No bloquea la pantalla de pasajeros si no tiene perfil de conductor.
+            }
+        }
+    }
+
+    private suspend fun reloadRouteRequests(
+        originLat: Double? = null,
+        originLng: Double? = null,
+        destLat: Double? = null,
+        destLng: Double? = null,
+        radiusKm: Double? = null
+    ) {
+        coroutineScope {
+            val openDeferred = async {
+                repository.listRouteRequests(
+                    mine = false,
+                    originLat = originLat,
+                    originLng = originLng,
+                    destLat = destLat,
+                    destLng = destLng,
+                    radiusKm = radiusKm
+                )
+            }
+            val mineDeferred = async {
+                repository.listRouteRequests(mine = true)
+            }
+            val openResult = openDeferred.await()
+            val mineResult = mineDeferred.await()
+            when (openResult) {
+                is ApiResult.Success -> openRouteRequests = openResult.data
+                is ApiResult.Failure -> routeRequestsError = openResult.error.message
+            }
+            when (mineResult) {
+                is ApiResult.Success -> myRouteRequests = mineResult.data
+                is ApiResult.Failure -> {
+                    if (routeRequestsError == null) {
+                        routeRequestsError = mineResult.error.message
+                    }
+                }
+            }
+        }
+    }
+
+    fun createRouteRequest(
+        request: CreatePassengerRouteRequestDto,
+        onSuccess: (RouteRequestSummaryDto) -> Unit = {}
+    ) {
+        if (routeRequestsBusy) return
+        scope.launch {
+            routeRequestsBusy = true
+            routeRequestsError = null
+            state.beginBlockingOperation(
+                title = "Publicando solicitud de ruta...",
+                subtitle = "Calculando ruta inicial y abriendo cola de pasajeros",
+                badge = "Ruta solicitada"
+            )
+            try {
+                when (val result = repository.createRouteRequest(request)) {
+                    is ApiResult.Success -> {
+                        reloadRouteRequests()
+                        state.endBlockingOperation()
+                        onSuccess(result.data)
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        routeRequestsError = result.error.message
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
+                routeRequestsBusy = false
+            }
+        }
+    }
+
+    fun joinRouteRequest(
+        routeRequestId: String,
+        request: JoinRouteRequestDto,
+        onSuccess: (RouteRequestSummaryDto) -> Unit = {}
+    ) {
+        if (routeRequestsBusy) return
+        scope.launch {
+            routeRequestsBusy = true
+            routeRequestsError = null
+            state.beginBlockingOperation(
+                title = "Uniéndote a la ruta...",
+                subtitle = "Ajustando el recorrido y asignando tu orden en cola",
+                badge = "Ruta compartida"
+            )
+            try {
+                when (val result = repository.joinRouteRequest(routeRequestId, request)) {
+                    is ApiResult.Success -> {
+                        reloadRouteRequests()
+                        state.endBlockingOperation()
+                        onSuccess(result.data)
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        routeRequestsError = result.error.message
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
+                routeRequestsBusy = false
+            }
+        }
+    }
+
+    fun leaveRouteRequest(
+        routeRequestId: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (routeRequestsBusy) return
+        scope.launch {
+            routeRequestsBusy = true
+            routeRequestsError = null
+            state.beginBlockingOperation(
+                title = "Saliendo de la cola...",
+                subtitle = "Reordenando la solicitud compartida",
+                badge = "Ruta solicitada"
+            )
+            try {
+                when (val result = repository.leaveRouteRequest(routeRequestId)) {
+                    is ApiResult.Success -> {
+                        reloadRouteRequests()
+                        state.endBlockingOperation()
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        routeRequestsError = result.error.message
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
+                routeRequestsBusy = false
+            }
+        }
+    }
+
+    fun acceptRouteRequest(
+        routeRequestId: String,
+        request: AcceptRouteRequestDto,
+        onSuccess: (AcceptRouteRequestResultDto) -> Unit = {}
+    ) {
+        if (routeRequestsBusy) return
+        scope.launch {
+            routeRequestsBusy = true
+            routeRequestsError = null
+            state.beginBlockingOperation(
+                title = "Aceptando pasajeros...",
+                subtitle = "Creando viaje operativo y evaluando desvíos por orden",
+                badge = "Modo Conductor"
+            )
+            try {
+                when (val result = repository.acceptRouteRequest(routeRequestId, request)) {
+                    is ApiResult.Success -> {
+                        lastRouteAcceptResult = result.data
+                        reloadRouteRequests()
+                        refreshDriverTrips()
+                        state.endBlockingOperation()
+                        onSuccess(result.data)
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        routeRequestsError = result.error.message
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
+                routeRequestsBusy = false
+            }
+        }
+    }
     fun clearError() {
         state.updateRoutesError(null)
     }

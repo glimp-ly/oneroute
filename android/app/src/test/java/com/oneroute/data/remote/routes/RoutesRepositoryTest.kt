@@ -173,4 +173,242 @@ class RoutesRepositoryTest {
         assertTrue(result.error.message.contains("hora"))
         assertEquals(0, server.requestCount)
     }
+
+    @Test
+    fun createRouteRequest_enviaSnakeCaseYParseaResumen() = runTest {
+        server.enqueue(
+            created(
+                """
+                {
+                  "id": "sr-1",
+                  "codigo": "SR-1001",
+                  "creador_id": "pas-1",
+                  "creador_nombre": "Sofia Morales",
+                  "origen_nombre": "Plaza de Armas",
+                  "destino_nombre": "Pimentel",
+                  "origen": {"lat": -6.7714, "lng": -79.8409, "nombre": "Plaza de Armas"},
+                  "destino": {"lat": -6.8370, "lng": -79.9340, "nombre": "Pimentel"},
+                  "distancia_base_km": 12.4,
+                  "distancia_actual_km": 13.1,
+                  "desvio_maximo_km": 1.5,
+                  "observaciones": "Salida temprano",
+                  "estado": "abierta",
+                  "total_esperando": 1,
+                  "asientos_esperando": 2,
+                  "mi_orden": 1,
+                  "mi_estado": "esperando",
+                  "geojson_actual": {"type": "LineString", "coordinates": [[-79.8409, -6.7714], [-79.9340, -6.8370]]},
+                  "pasajeros": [
+                    {
+                      "id": "srp-1",
+                      "pasajero_id": "pas-1",
+                      "nombre": "Sofia Morales",
+                      "numero_orden": 1,
+                      "es_creador": true,
+                      "asientos_solicitados": 2,
+                      "nombre_recogida": "Plaza de Armas",
+                      "nombre_destino": "Pimentel",
+                      "fraccion_ruta": 0.0,
+                      "desvio_base_km": 0.0,
+                      "estado": "esperando",
+                      "created_at": "2026-12-09T10:00:00Z"
+                    }
+                  ],
+                  "created_at": "2026-12-09T10:00:00Z",
+                  "updated_at": "2026-12-09T10:00:00Z"
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.createRouteRequest(
+            CreatePassengerRouteRequestDto(
+                origen = PointDto(-6.7714, -79.8409, "Plaza de Armas"),
+                destino = PointDto(-6.8370, -79.9340, "Pimentel"),
+                asientos = 2,
+                desvioMaximoKm = 1.5,
+                observaciones = "Salida temprano"
+            )
+        )
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        result as ApiResult.Success
+        assertEquals("sr-1", result.data.id)
+        assertEquals("SR-1001", result.data.codigo)
+        assertEquals(1, result.data.miOrden)
+        assertEquals("esperando", result.data.miEstado)
+        assertEquals(1, result.data.pasajeros.size)
+        assertTrue(result.data.geojsonActual != null)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/route-requests", req.path)
+        val json = JsonParser.parseString(req.body.readUtf8()).asJsonObject
+        val allowed = setOf(
+            "origen", "destino", "asientos", "desvio_maximo_km",
+            "punto_modificacion", "salida_deseada_at", "observaciones"
+        )
+        assertTrue("campos desconocidos: ${json.keySet() - allowed}", allowed.containsAll(json.keySet()))
+        assertEquals(2, json.get("asientos").asInt)
+        assertEquals(1.5, json.get("desvio_maximo_km").asDouble, 0.001)
+        assertEquals("Salida temprano", json.get("observaciones").asString)
+    }
+
+    @Test
+    fun joinRouteRequest_enviaPuntoModificacionYParseaCola() = runTest {
+        server.enqueue(
+            ok(
+                """
+                {
+                  "id": "sr-1",
+                  "codigo": "SR-1001",
+                  "estado": "abierta",
+                  "total_esperando": 2,
+                  "asientos_esperando": 3,
+                  "mi_orden": 2,
+                  "mi_estado": "esperando",
+                  "pasajeros": [
+                    {"id": "srp-1", "pasajero_id": "pas-1", "nombre": "Sofia", "numero_orden": 1, "es_creador": true, "asientos_solicitados": 2, "desvio_base_km": 0.0, "estado": "esperando"},
+                    {"id": "srp-2", "pasajero_id": "pas-2", "nombre": "Carlos", "numero_orden": 2, "es_creador": false, "asientos_solicitados": 1, "nombre_modificacion": "Ovalo Pinzon", "desvio_base_km": 0.8, "estado": "esperando"}
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.joinRouteRequest(
+            routeRequestId = "sr-1",
+            request = JoinRouteRequestDto(
+                asientos = 1,
+                puntoModificacion = PointDto(-6.7812, -79.8461, "Ovalo Pinzon")
+            )
+        )
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        result as ApiResult.Success
+        assertEquals(2, result.data.miOrden)
+        assertEquals(2, result.data.totalEsperando)
+        assertEquals(0.8, result.data.pasajeros[1].desvioBaseKm, 0.001)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/route-requests/sr-1/join", req.path)
+        val json = JsonParser.parseString(req.body.readUtf8()).asJsonObject
+        val allowed = setOf("asientos", "punto_recogida", "punto_destino", "punto_modificacion")
+        assertTrue("campos desconocidos: ${json.keySet() - allowed}", allowed.containsAll(json.keySet()))
+        assertEquals(1, json.get("asientos").asInt)
+        assertEquals("Ovalo Pinzon", json.getAsJsonObject("punto_modificacion").get("nombre").asString)
+    }
+
+    @Test
+    fun leaveRouteRequest_usaDeleteYParseaResumen() = runTest {
+        server.enqueue(
+            ok(
+                """
+                {
+                  "id": "sr-1",
+                  "codigo": "SR-1001",
+                  "estado": "abierta",
+                  "total_esperando": 1,
+                  "asientos_esperando": 2,
+                  "mi_orden": null,
+                  "mi_estado": null,
+                  "pasajeros": []
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.leaveRouteRequest("sr-1")
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        result as ApiResult.Success
+        assertEquals(1, result.data.totalEsperando)
+        assertEquals(null, result.data.miOrden)
+
+        val req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/api/v1/route-requests/sr-1/leave", req.path)
+    }
+
+    @Test
+    fun acceptRouteRequest_enviaVehiculoYParseaAceptadosYOmitidos() = runTest {
+        server.enqueue(
+            ok(
+                """
+                {
+                  "viaje_id": "viaje-99",
+                  "codigo_viaje": "VJ-9901",
+                  "solicitud_ruta_id": "sr-1",
+                  "estado_solicitud_ruta": "abierta",
+                  "asientos_tomados": 2,
+                  "pasajeros_aceptados": [
+                    {"id": "srp-1", "pasajero_id": "pas-1", "nombre": "Sofia", "numero_orden": 1, "asientos_solicitados": 2, "desvio_base_km": 0.0, "estado": "aceptado", "viaje_id": "viaje-99", "reserva_id": "res-1"}
+                  ],
+                  "pasajeros_omitidos": [
+                    {"id": "srp-2", "pasajero_id": "pas-2", "nombre": "Luis", "numero_orden": 2, "asientos_solicitados": 1, "desvio_base_km": 3.2, "estado": "esperando"}
+                  ],
+                  "pasajeros_restantes": 1,
+                  "total_esperando_restante": 1,
+                  "geojson_operativa": {"type": "LineString", "coordinates": [[-79.8409, -6.7714], [-79.9340, -6.8370]]}
+                }
+                """.trimIndent()
+            )
+        )
+
+        val result = repo.acceptRouteRequest(
+            routeRequestId = "sr-1",
+            request = AcceptRouteRequestDto(
+                vehiculoId = "veh-aprobado",
+                capacidadDisponible = 3,
+                desvioMaximoKm = 1.5,
+                tipoTarifa = "por_km",
+                tarifaKm = 2.0,
+                observaciones = "Punto de encuentro puntual"
+            )
+        )
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        result as ApiResult.Success
+        assertEquals("viaje-99", result.data.viajeId)
+        assertEquals("VJ-9901", result.data.codigoViaje)
+        assertEquals(2, result.data.asientosTomados)
+        assertEquals(1, result.data.pasajerosAceptados.size)
+        assertEquals(1, result.data.pasajerosOmitidos.size)
+        assertEquals(1, result.data.totalEsperandoRestante)
+        assertTrue(result.data.geojsonOperativa != null)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/route-requests/sr-1/accept", req.path)
+        val json = JsonParser.parseString(req.body.readUtf8()).asJsonObject
+        val allowed = setOf(
+            "vehiculo_id", "capacidad_disponible", "desvio_maximo_km",
+            "tipo_tarifa", "tarifa_km", "precio_asiento", "salida_programada_at",
+            "equipaje_permitido", "observaciones"
+        )
+        assertTrue("campos desconocidos: ${json.keySet() - allowed}", allowed.containsAll(json.keySet()))
+        assertEquals("veh-aprobado", json.get("vehiculo_id").asString)
+        assertEquals(3, json.get("capacidad_disponible").asInt)
+        assertEquals("por_km", json.get("tipo_tarifa").asString)
+        assertEquals(2.0, json.get("tarifa_km").asDouble, 0.001)
+    }
+
+    @Test
+    fun listRouteRequests_enviaQueryMineYParseaLista() = runTest {
+        server.enqueue(
+            ok("""[{"id": "sr-1", "codigo": "SR-1001", "origen_nombre": "Plaza de Armas", "destino_nombre": "Pimentel", "estado": "abierta"}]""")
+        )
+
+        val result = repo.listRouteRequests(mine = true)
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        result as ApiResult.Success
+        assertEquals(1, result.data.size)
+        assertEquals("sr-1", result.data.first().id)
+
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/api/v1/route-requests?mine=true", req.path)
+    }
 }

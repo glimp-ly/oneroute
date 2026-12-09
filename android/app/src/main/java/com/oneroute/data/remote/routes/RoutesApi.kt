@@ -3,6 +3,7 @@ package com.oneroute.data.remote.routes
 import com.oneroute.core.network.ApiResponse
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
@@ -63,4 +64,39 @@ interface RoutesApi {
     /** Lectura del Modulo 1 para obtener el vehiculo aprobado con el que se publica. */
     @GET("driver/status")
     suspend fun getDriverVehicles(): Response<ApiResponse<DriverVehiclesStatusDto>>
+
+    // ---------- Solicitudes de ruta publicadas por pasajeros ----------
+
+    @GET("route-requests")
+    suspend fun listRouteRequests(
+        @Query("mine") mine: Boolean? = null,
+        @Query("origin_lat") originLat: Double? = null,
+        @Query("origin_lng") originLng: Double? = null,
+        @Query("dest_lat") destLat: Double? = null,
+        @Query("dest_lng") destLng: Double? = null,
+        @Query("radius_km") radiusKm: Double? = null,
+        @Query("page") page: Int? = null,
+        @Query("limit") limit: Int? = null
+    ): Response<ApiResponse<List<RouteRequestSummaryDto>>>
+
+    @GET("route-requests/{id}")
+    suspend fun getRouteRequest(@Path("id") routeRequestId: String): Response<ApiResponse<RouteRequestSummaryDto>>
+
+    @POST("route-requests")
+    suspend fun createRouteRequest(@Body body: CreatePassengerRouteRequestDto): Response<ApiResponse<RouteRequestSummaryDto>>
+
+    @POST("route-requests/{id}/join")
+    suspend fun joinRouteRequest(
+        @Path("id") routeRequestId: String,
+        @Body body: JoinRouteRequestDto
+    ): Response<ApiResponse<RouteRequestSummaryDto>>
+
+    @DELETE("route-requests/{id}/leave")
+    suspend fun leaveRouteRequest(@Path("id") routeRequestId: String): Response<ApiResponse<RouteRequestSummaryDto>>
+
+    @POST("route-requests/{id}/accept")
+    suspend fun acceptRouteRequest(
+        @Path("id") routeRequestId: String,
+        @Body body: AcceptRouteRequestDto
+    ): Response<ApiResponse<AcceptRouteRequestResultDto>>
 }

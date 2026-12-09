@@ -52,6 +52,7 @@ import com.oneroute.feature.publish.CreateTripScreen
 import com.oneroute.feature.publish.MapPointPickerScreen
 import com.oneroute.feature.publish.PublishConfirmationScreen
 import com.oneroute.feature.publish.PublishPreviewScreen
+import com.oneroute.feature.publish.RouteRequestsScreen
 import com.oneroute.feature.support.FaqArticleDetailScreen
 import com.oneroute.feature.support.HelpCenterScreen
 import com.oneroute.feature.support.EmergencyContactsScreen
@@ -205,6 +206,7 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
         is Route.PublishConfirmation -> {
             if (state.canUseDriverMode) PublishConfirmationScreen(route.tripCode, state, nav) else VehicleRegistrationScreen(state, nav)
         }
+        Route.RouteRequests -> RouteRequestsScreen(state, nav)
 
         is Route.MeetingPoint -> MeetingPointScreen(route.tripId, state, nav)
         is Route.ActiveTrip -> ActiveTripScreen(route.tripId, state, nav)
@@ -264,7 +266,7 @@ private fun Route.skeletonVariant(): SkeletonVariant? = when (this) {
     is Route.TripDetail, Route.MapPointPicker, Route.PublishPreview, is Route.PublishConfirmation,
     is Route.MeetingPoint, is Route.ActiveTrip, is Route.LiveNavigation, is Route.TripSummary,
     Route.WalletPayments, is Route.RefundMovement -> SkeletonVariant.DETAIL
-    Route.TripHistory, Route.MessagesInbox, Route.Notifications,
+    Route.TripHistory, Route.MessagesInbox, Route.Notifications, Route.RouteRequests,
     Route.DocumentVerification, is Route.IdentityVerificationUpdate, Route.EmergencyContacts, Route.HelpCenter,
     is Route.SafetyReports -> SkeletonVariant.LIST
     is Route.RideChat, is Route.SupportTicketChat -> SkeletonVariant.CHAT
