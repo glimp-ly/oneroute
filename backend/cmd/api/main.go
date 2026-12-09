@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -563,6 +564,25 @@ func run() error {
 }
 
 func main() {
+	migrateUp := flag.Bool("migrate", false, "run pending PostgreSQL goose migrations and exit")
+	migrateStatus := flag.Bool("migrate-status", false, "print PostgreSQL goose migration status and exit")
+	migrationsDir := flag.String("migrations-dir", "migrations", "directory containing SQL goose migrations")
+	flag.Parse()
+
+	if *migrateUp || *migrateStatus {
+		action := "status"
+		if *migrateUp {
+			action = "up"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := runMigrations(ctx, *migrationsDir, action); err != nil {
+			slog.Error("migration error", slog.Any("error", err))
+			os.Exit(1)
+		}
+		return
+	}
+
 	if err := run(); err != nil {
 		slog.Error("fatal application error", slog.Any("error", err))
 		os.Exit(1)

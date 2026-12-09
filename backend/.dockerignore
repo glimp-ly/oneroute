@@ -15,4 +15,7 @@ internal/*
 internal/*/*.*
 internal/*/*/*
 !internal/*/*/*.go
+!migrations
+migrations/*
+!migrations/*.sql
 **/*_test.go

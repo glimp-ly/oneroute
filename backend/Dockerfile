@@ -6,6 +6,7 @@ RUN go mod download
 
 COPY cmd/api/ ./cmd/api/
 COPY internal/ ./internal/
+COPY migrations/ ./migrations/
 RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags="-s -w" -o /out/oneroute-api ./cmd/api
 
 FROM alpine:3.21
@@ -15,6 +16,7 @@ ENV TZ=America/Lima
 
 WORKDIR /app
 COPY --from=builder /out/oneroute-api /usr/local/bin/oneroute-api
+COPY --from=builder /src/migrations /app/migrations
 
 USER 65532:65532
 EXPOSE 8080
