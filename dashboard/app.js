@@ -1,5 +1,7 @@
 const STORAGE_KEY = "oneroute_reviewer_session_v1";
 const DOC_CACHE_TTL_MS = 120000;
+const ALLOWED_DEEP_LINK_TABS = new Set(["driver", "identity", "reports"]);
+const ALLOWED_DEEP_LINK_SCOPES = new Set(["mine", "unassigned", "all"]);
 const limaDateFormatter = new Intl.DateTimeFormat("es-PE", {
   timeZone: "America/Lima",
   year: "numeric",
@@ -29,7 +31,8 @@ const state = {
   busy: false,
   loadController: null,
   docCache: new Map(),
-  docLoadingKey: null
+  docLoadingKey: null,
+  pendingDeepLink: null
 };
 
 const els = {
@@ -1069,6 +1072,11 @@ function renderInspector() {
           "div",
           "muted-text",
           `DNI N.o ${item.identidad.numero_documento} (${formatStatusLabel(item.identidad.estado)})`
+        ),
+        createEl(
+          "div",
+          "muted-text",
+          `Validacion RENIEC / Proveedor: ${item.identidad.referencia_proveedor || "Revision manual"}`
         )
       );
       const sp = document.createElement("div");
@@ -1103,7 +1111,8 @@ function renderInspector() {
     const idGrid = createEl("div", "detail-grid");
     idGrid.append(
       buildDetailItem("Tipo", item.tipo_documento || "DNI"),
-      buildDetailItem("Numero DNI", item.numero_documento || "-")
+      buildDetailItem("Numero DNI", item.numero_documento || "-"),
+      buildDetailItem("Validacion RENIEC / Proveedor", item.referencia_proveedor || "Revision manual")
     );
     idSec.append(idGrid);
     const sp = document.createElement("div");
@@ -1421,6 +1430,51 @@ async function loadDashboardData() {
   }
 }
 
+function applyDeepLinkFilters(deepLink) {
+  if (!deepLink) return;
+  if (deepLink.tab && ALLOWED_DEEP_LINK_TABS.has(deepLink.tab)) {
+    state.activeTab = deepLink.tab;
+  }
+  if (deepLink.scope && ALLOWED_DEEP_LINK_SCOPES.has(deepLink.scope)) {
+    state.scopeFilter = deepLink.scope;
+  }
+}
+
+async function applyPendingDeepLink() {
+  if (!state.pendingDeepLink) return;
+  const { tab, id, retriedAllStatuses } = state.pendingDeepLink;
+  state.pendingDeepLink = null;
+  if (!id) return;
+  if (tab && state.activeTab !== tab) return;
+
+  const getActiveList = () => {
+    if (state.activeTab === "driver") return state.driverRequests;
+    if (state.activeTab === "identity") return state.identityRequests;
+    if (state.activeTab === "reports") return state.reportRequests;
+    return [];
+  };
+
+  let found = getActiveList().some((item) => item.id === id);
+  if (!found && !retriedAllStatuses && state.statusFilter !== "todos") {
+    state.statusFilter = "todos";
+    for (const btn of els.filterButtons) {
+      btn.classList.toggle("active", btn.dataset.status === "todos");
+    }
+    await loadDashboardData();
+    found = getActiveList().some((item) => item.id === id);
+  }
+
+  if (found) {
+    state.selectedId = id;
+    renderQueue();
+    renderInspector();
+    const selectedRow = els.queueTbody.querySelector("tr.queue-row.selected");
+    if (selectedRow) {
+      selectedRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+}
+
 function openDocumentModal(doc) {
   if (!doc?.url) return;
   els.modalDocTitle.textContent = formatDocType(doc.tipo);
@@ -1477,8 +1531,10 @@ els.loginForm.addEventListener("submit", async (e) => {
     state.user = data.user || { correo };
     state.roles = roles;
     saveSession();
+    applyDeepLinkFilters(state.pendingDeepLink);
     renderAuthGate();
     await loadDashboardData();
+    await applyPendingDeepLink();
   } catch (err) {
     clearSession();
     setLoginError(err.message || "No se pudo iniciar sesion.");
@@ -1670,11 +1726,26 @@ document.addEventListener("keydown", (e) => {
   if (queryApi) {
     state.apiBase = queryApi;
   }
+  const deepTab = (params.get("tab") || "").trim();
+  const deepId = (params.get("id") || "").trim();
+  const deepScope = (params.get("scope") || "").trim();
+  const validTab = ALLOWED_DEEP_LINK_TABS.has(deepTab) ? deepTab : "";
+  const validScope = ALLOWED_DEEP_LINK_SCOPES.has(deepScope) ? deepScope : "";
+  if (validTab || deepId) {
+    state.pendingDeepLink = {
+      tab: validTab,
+      id: deepId,
+      scope: validScope,
+      retriedAllStatuses: false
+    };
+    applyDeepLinkFilters(state.pendingDeepLink);
+  }
   els.apiBaseInput.value = state.apiBase;
   renderAuthGate();
   if (state.accessToken && hasReviewerRole(state.roles)) {
     try {
       await loadDashboardData();
+      await applyPendingDeepLink();
     } catch (err) {
       showFeedback(err.message || "No se pudo cargar el expediente inicial.", "error");
     }
