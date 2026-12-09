@@ -472,3 +472,133 @@ func (a *BookingAdapter) CancelReservation(
 		return nil
 	})
 }
+
+func (a *BookingAdapter) CreateConfirmedReservationFromDemand(
+	ctx context.Context,
+	tx pgx.Tx,
+	cmd contracts.DirectReservationCmd,
+) (*contracts.DirectReservationResult, error) {
+	if a.svc == nil || a.svc.repo == nil {
+		return nil, httpx.Internal(errors.New("search_bookings: service no configurado"))
+	}
+	if err := validateDirectReservationCmd(cmd); err != nil {
+		return nil, err
+	}
+	if tx == nil && a.svc.pool == nil {
+		return nil, httpx.Internal(errors.New("search_bookings: CreateConfirmedReservationFromDemand requiere una transaccion"))
+	}
+
+	pickupEWKT := geo.PointToEWKT(cmd.Pickup)
+	dropoffEWKT := geo.PointToEWKT(cmd.Dropoff)
+	distKm := math.Max(Round3(cmd.DistanciaReservadaKm), minSegmentDistanceKm)
+	unitPrice := Round2(cmd.PrecioTotal / float64(cmd.AsientosReservados))
+	totalPrice := Round2(cmd.PrecioTotal)
+
+	var out *contracts.DirectReservationResult
+	err := db.WithExistingOrNewTx(ctx, tx, a.svc.pool, func(workTx pgx.Tx) error {
+		res, err := a.svc.repo.InsertReserva(ctx, workTx, insertReservaParams{
+			ViajeID:              cmd.ViajeID,
+			PasajeroID:           cmd.PasajeroID,
+			ParadaRecogidaID:     cmd.ParadaRecogidaID,
+			ParadaDestinoID:      cmd.ParadaDestinoID,
+			FraccionRecogida:     cmd.FraccionRecogida,
+			FraccionDestino:      cmd.FraccionDestino,
+			DistanciaReservadaKm: distKm,
+			AsientosReservados:   cmd.AsientosReservados,
+			PrecioOriginal:       totalPrice,
+			PrecioTotal:          totalPrice,
+			MonedaID:             cmd.MonedaID,
+			HoldExpiraAt:         time.Now().UTC(),
+			PickupEWKT:           pickupEWKT,
+			DropoffEWKT:          dropoffEWKT,
+			NombreRecogida:       cmd.NombreRecogida,
+			NombreDestino:        cmd.NombreDestino,
+		})
+		if err != nil {
+			return err
+		}
+
+		if _, err := workTx.Exec(ctx, `
+			UPDATE reserva
+			SET estado = 'confirmada',
+			    conductor_acepto_at = NOW(),
+			    pasajero_confirmo_at = NOW(),
+			    hold_expira_at = NULL,
+			    updated_at = NOW()
+			WHERE id = $1`, res.ID); err != nil {
+			return db.MapPgError(err)
+		}
+
+		if err := a.svc.repo.SyncReservaSegmentos(
+			ctx, workTx, res.ID, cmd.ViajeID,
+			cmd.FraccionRecogida, cmd.FraccionDestino,
+			cmd.AsientosReservados, unitPrice,
+		); err != nil {
+			return err
+		}
+
+		var actorID *uuid.UUID
+		if cmd.DriverID != uuid.Nil {
+			id := cmd.DriverID
+			actorID = &id
+		}
+		if err := a.svc.repo.InsertReservaEvento(
+			ctx, workTx, res.ID, actorID,
+			"confirmada_desde_ruta_solicitada", "", "confirmada",
+			"Reserva confirmada directamente desde ruta solicitada", nil,
+		); err != nil {
+			return err
+		}
+
+		if a.svc.notifier != nil {
+			if err := a.svc.notifier.CreateReservationChat(ctx, workTx, res.ID); err != nil {
+				return err
+			}
+		}
+
+		out = &contracts.DirectReservationResult{
+			ReservaID:  res.ID,
+			Codigo:     res.Codigo,
+			ViajeID:    cmd.ViajeID,
+			PasajeroID: cmd.PasajeroID,
+			Estado:     "confirmada",
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func validateDirectReservationCmd(cmd contracts.DirectReservationCmd) error {
+	details := map[string]string{}
+	if cmd.ViajeID == uuid.Nil {
+		details["viaje_id"] = "El identificador del viaje es obligatorio."
+	}
+	if cmd.PasajeroID == uuid.Nil {
+		details["pasajero_id"] = "El identificador del pasajero es obligatorio."
+	}
+	if cmd.MonedaID == uuid.Nil {
+		details["moneda_id"] = "El identificador de la moneda es obligatorio."
+	}
+	if cmd.AsientosReservados <= 0 {
+		details["asientos_reservados"] = "La cantidad de asientos reservados debe ser mayor que cero."
+	}
+	if math.IsNaN(cmd.FraccionRecogida) || math.IsInf(cmd.FraccionRecogida, 0) || cmd.FraccionRecogida < 0 || cmd.FraccionRecogida >= 1 {
+		details["fraccion_recogida"] = "La fraccion de recogida debe estar en [0, 1)."
+	}
+	if math.IsNaN(cmd.FraccionDestino) || math.IsInf(cmd.FraccionDestino, 0) || cmd.FraccionDestino <= 0 || cmd.FraccionDestino > 1 {
+		details["fraccion_destino"] = "La fraccion de destino debe estar en (0, 1]."
+	}
+	if !math.IsNaN(cmd.FraccionRecogida) && !math.IsNaN(cmd.FraccionDestino) && cmd.FraccionDestino <= cmd.FraccionRecogida {
+		details["fraccion_destino"] = "La fraccion de destino debe ser mayor a la fraccion de recogida."
+	}
+	if math.IsNaN(cmd.PrecioTotal) || math.IsInf(cmd.PrecioTotal, 0) || cmd.PrecioTotal < 0 {
+		details["precio_total"] = "El precio total no puede ser negativo."
+	}
+	if len(details) > 0 {
+		return httpx.Validation("Los datos de la reserva directa no son validos.", details)
+	}
+	return nil
+}

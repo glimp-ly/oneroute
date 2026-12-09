@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -784,4 +786,198 @@ func mapRoutingError(err error) error {
 		Message: message,
 		Cause:   err,
 	}
+}
+
+const operationalDedupKm = 0.02
+
+// RebuildOperationalRoute recalcula la polilinea operativa del viaje a partir de
+// sus paradas activas (pendiente o en_camino) y notifica a la sala del viaje.
+func (s *Service) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error {
+	if s.pool == nil {
+		return httpx.Internal(errors.New("routes_trips: pool de base de datos no configurado"))
+	}
+	if viajeID == uuid.Nil {
+		return httpx.BadRequest("El identificador del viaje es obligatorio.")
+	}
+
+	stops, err := s.repo.ListActiveTripStops(ctx, s.pool, viajeID)
+	if err != nil {
+		return err
+	}
+	if len(stops) < 2 {
+		return nil
+	}
+
+	origin, dest, waypoints := orderOperationalStops(stops)
+	route, err := s.computeRouteWithFallback(ctx, origin, dest, waypoints)
+	if err != nil {
+		return err
+	}
+
+	geoJSON, err := cloneValidGeoJSON(route.GeoJSON)
+	if err != nil {
+		return err
+	}
+	ewkt, err := geoJSONToLineStringEWKT(geoJSON)
+	if err != nil {
+		return err
+	}
+
+	distKm := round2(route.DistanceKm)
+	if distKm <= 0 {
+		distKm = 0.01
+	}
+
+	var updated bool
+	if txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var txErr error
+		updated, txErr = s.repo.UpdateTripOperationalRoute(ctx, tx, viajeID, ewkt, distKm)
+		return txErr
+	}); txErr != nil {
+		return txErr
+	}
+
+	if updated && s.hub != nil {
+		s.hub.Publish(realtime.TripRoom(viajeID), "trip.route_updated", map[string]any{
+			"viaje_id":               viajeID.String(),
+			"distancia_operativa_km": distKm,
+			"geojson":                geoJSON,
+		})
+	}
+	return nil
+}
+
+// computeRouteWithFallback calcula la ruta usando el proveedor configurado y
+// cae a MockRoutingProvider si el proveedor es nil o falla (por ejemplo, blip de OSRM).
+func (s *Service) computeRouteWithFallback(ctx context.Context, origin, dest geo.Point, waypoints []geo.Point) (*geo.RouteGeometry, error) {
+	if s.routing != nil {
+		route, err := s.routing.ComputeRoute(ctx, origin, dest, waypoints)
+		if err == nil && route != nil && len(route.GeoJSON) > 0 {
+			return route, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			s.logger.WarnContext(ctx, "proveedor de ruteo fallo, usando respaldo offline", "error", err.Error())
+		}
+	}
+	return geo.NewMockRoutingProvider().ComputeRoute(ctx, origin, dest, waypoints)
+}
+
+// orderOperationalStops ordena de forma determinista el origen, el destino y
+// los puntos intermedios/extensiones de una ruta operativa, deduplicando puntos
+// consecutivos separados por menos de 20 metros.
+func orderOperationalStops(stops []operationalStopPoint) (origin, dest geo.Point, waypoints []geo.Point) {
+	if len(stops) < 2 {
+		if len(stops) == 1 {
+			return stops[0].Point, stops[0].Point, nil
+		}
+		return geo.Point{}, geo.Point{}, nil
+	}
+
+	originIdx := -1
+	for i, st := range stops {
+		if st.Tipo == paradaTipoOrigen {
+			originIdx = i
+			break
+		}
+	}
+	if originIdx < 0 {
+		originIdx = 0
+	}
+
+	destIdx := -1
+	for i := len(stops) - 1; i >= 0; i-- {
+		if stops[i].Tipo == paradaTipoDestino {
+			destIdx = i
+			break
+		}
+	}
+	if destIdx < 0 {
+		destIdx = len(stops) - 1
+	}
+	if destIdx == originIdx {
+		if originIdx != len(stops)-1 {
+			destIdx = len(stops) - 1
+		} else {
+			destIdx = 0
+		}
+	}
+
+	origin = stops[originIdx].Point
+	dest = stops[destIdx].Point
+
+	var startExt, middle, endExt []operationalStopPoint
+	for i, st := range stops {
+		if i == originIdx || i == destIdx {
+			continue
+		}
+		switch {
+		case st.Fraccion <= 0.001 && st.DesvioKm > 0.05:
+			startExt = append(startExt, st)
+		case st.Fraccion >= 0.999 && st.DesvioKm > 0.05:
+			endExt = append(endExt, st)
+		default:
+			middle = append(middle, st)
+		}
+	}
+
+	byFractionThenOrder := func(list []operationalStopPoint) func(i, j int) bool {
+		return func(i, j int) bool {
+			if list[i].Fraccion != list[j].Fraccion {
+				return list[i].Fraccion < list[j].Fraccion
+			}
+			return list[i].Orden < list[j].Orden
+		}
+	}
+	sort.SliceStable(startExt, byFractionThenOrder(startExt))
+	sort.SliceStable(middle, byFractionThenOrder(middle))
+	sort.SliceStable(endExt, byFractionThenOrder(endExt))
+
+	combined := make([]operationalStopPoint, 0, len(startExt)+len(middle)+len(endExt))
+	combined = append(combined, startExt...)
+	combined = append(combined, middle...)
+	combined = append(combined, endExt...)
+
+	prev := origin
+	waypoints = make([]geo.Point, 0, len(combined))
+	for _, st := range combined {
+		if geo.HaversineKm(prev, st.Point) < operationalDedupKm {
+			continue
+		}
+		waypoints = append(waypoints, st.Point)
+		prev = st.Point
+	}
+	for len(waypoints) > 0 && geo.HaversineKm(waypoints[len(waypoints)-1], dest) < operationalDedupKm {
+		waypoints = waypoints[:len(waypoints)-1]
+	}
+	return origin, dest, waypoints
+}
+
+// geoJSONToLineStringEWKT convierte un GeoJSON LineString a EWKT SRID=4326
+// validando el orden [lng, lat] y convirtiendolo mediante geo.PointsToLineStringEWKT.
+func geoJSONToLineStringEWKT(raw json.RawMessage) (string, error) {
+	var gj struct {
+		Type        string      `json:"type"`
+		Coordinates [][]float64 `json:"coordinates"`
+	}
+	if err := json.Unmarshal(raw, &gj); err != nil {
+		return "", httpx.Internal(fmt.Errorf("routes_trips: decodificar geojson: %w", err))
+	}
+	if !strings.EqualFold(gj.Type, "LineString") {
+		return "", httpx.Internal(fmt.Errorf("routes_trips: se esperaba GeoJSON LineString, recibido %q", gj.Type))
+	}
+	pts := make([]geo.Point, 0, len(gj.Coordinates))
+	for i, pair := range gj.Coordinates {
+		if len(pair) < 2 {
+			return "", httpx.Internal(fmt.Errorf("routes_trips: par de coordenadas invalido en indice %d", i))
+		}
+		pts = append(pts, geo.Point{Lat: pair[1], Lng: pair[0]})
+	}
+	ewkt, err := geo.PointsToLineStringEWKT(pts)
+	if err != nil {
+		return "", httpx.Internal(err)
+	}
+	return ewkt, nil
 }

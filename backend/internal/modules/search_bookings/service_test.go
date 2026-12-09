@@ -15,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 )
 
 func TestQuotePrice(t *testing.T) {
@@ -372,5 +374,185 @@ func TestQuoteTripReadOnlyWithoutTx(t *testing.T) {
 		if strings.Contains(strings.ToUpper(sql), "FOR UPDATE") {
 			t.Fatalf("query %d unexpectedly used FOR UPDATE: %s", i, sql)
 		}
+	}
+}
+
+type directTxStub struct {
+	pgx.Tx
+	execSQLs   []string
+	queryCalls int
+	rowScanFn  func(dest ...any) error
+}
+
+func (s *directTxStub) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	s.execSQLs = append(s.execSQLs, sql)
+	return pgconn.NewCommandTag("UPDATE 1"), nil
+}
+
+func (s *directTxStub) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	s.queryCalls++
+	return quoteRowStub{scanFn: s.rowScanFn}
+}
+
+type directNotifierStub struct {
+	contracts.NotificationPort
+	createdChats []uuid.UUID
+}
+
+func (s *directNotifierStub) CreateReservationChat(_ context.Context, _ pgx.Tx, reservaID uuid.UUID) error {
+	s.createdChats = append(s.createdChats, reservaID)
+	return nil
+}
+
+func TestCreateConfirmedReservationFromDemandValidationAndFlow(t *testing.T) {
+	ctx := context.Background()
+	validCmd := contracts.DirectReservationCmd{
+		ViajeID:              uuid.New(),
+		PasajeroID:           uuid.New(),
+		DriverID:             uuid.New(),
+		MonedaID:             uuid.New(),
+		Pickup:               geo.Point{Lat: -12.1191, Lng: -77.0290},
+		Dropoff:              geo.Point{Lat: -12.0942, Lng: -77.0365},
+		NombreRecogida:       "Miraflores",
+		NombreDestino:        "San Isidro",
+		FraccionRecogida:     0.2,
+		FraccionDestino:      0.7,
+		DistanciaReservadaKm: 4.5,
+		AsientosReservados:   2,
+		PrecioTotal:          18.0,
+	}
+
+	t.Run("nil service falla", func(t *testing.T) {
+		if _, err := (&BookingAdapter{}).CreateConfirmedReservationFromDemand(ctx, &directTxStub{}, validCmd); err == nil {
+			t.Fatal("expected error for nil service")
+		}
+	})
+
+	svc := NewService(&Repository{}, Dependencies{})
+	adapter := NewBookingAdapter(svc)
+
+	guardCases := []struct {
+		name string
+		mod  func(c *contracts.DirectReservationCmd)
+	}{
+		{"viaje_id vacio", func(c *contracts.DirectReservationCmd) { c.ViajeID = uuid.Nil }},
+		{"pasajero_id vacio", func(c *contracts.DirectReservationCmd) { c.PasajeroID = uuid.Nil }},
+		{"moneda_id vacio", func(c *contracts.DirectReservationCmd) { c.MonedaID = uuid.Nil }},
+		{"asientos cero", func(c *contracts.DirectReservationCmd) { c.AsientosReservados = 0 }},
+		{"fraccion destino menor o igual que recogida", func(c *contracts.DirectReservationCmd) { c.FraccionDestino = c.FraccionRecogida }},
+	}
+
+	for _, tc := range guardCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := validCmd
+			tc.mod(&cmd)
+			if _, err := adapter.CreateConfirmedReservationFromDemand(ctx, &directTxStub{}, cmd); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
+	}
+
+	t.Run("tx nil sin pool falla", func(t *testing.T) {
+		if _, err := adapter.CreateConfirmedReservationFromDemand(ctx, nil, validCmd); err == nil {
+			t.Fatal("expected error when tx and pool are both nil")
+		}
+	})
+
+	t.Run("camino exitoso confirma reserva, segmentos, evento y chat", func(t *testing.T) {
+		expectedResID := uuid.New()
+		txStub := &directTxStub{
+			rowScanFn: func(dest ...any) error {
+				*(dest[0].(*uuid.UUID)) = expectedResID
+				*(dest[1].(*string)) = "RES-DEMAND-1"
+				*(dest[2].(*uuid.UUID)) = validCmd.ViajeID
+				*(dest[3].(*uuid.UUID)) = validCmd.PasajeroID
+				*(dest[4].(**uuid.UUID)) = nil
+				*(dest[5].(**uuid.UUID)) = nil
+				*(dest[6].(**uuid.UUID)) = nil
+				*(dest[7].(*float64)) = validCmd.FraccionRecogida
+				*(dest[8].(*float64)) = validCmd.FraccionDestino
+				*(dest[9].(*float64)) = validCmd.DistanciaReservadaKm
+				*(dest[10].(*int)) = validCmd.AsientosReservados
+				*(dest[11].(*string)) = "esperando_pasajero"
+				*(dest[12].(*float64)) = validCmd.PrecioTotal
+				*(dest[13].(*float64)) = validCmd.PrecioTotal
+				*(dest[14].(*uuid.UUID)) = validCmd.MonedaID
+				*(dest[15].(**time.Time)) = nil
+				*(dest[16].(**time.Time)) = nil
+				*(dest[17].(*string)) = validCmd.NombreRecogida
+				*(dest[18].(*string)) = validCmd.NombreDestino
+				*(dest[19].(*float64)) = validCmd.Pickup.Lat
+				*(dest[20].(*float64)) = validCmd.Pickup.Lng
+				*(dest[21].(*float64)) = validCmd.Dropoff.Lat
+				*(dest[22].(*float64)) = validCmd.Dropoff.Lng
+				return nil
+			},
+		}
+		notifier := &directNotifierStub{}
+		svcWithNotifier := NewService(&Repository{}, Dependencies{Notification: notifier})
+
+		res, err := svcWithNotifier.Port().CreateConfirmedReservationFromDemand(ctx, txStub, validCmd)
+		if err != nil {
+			t.Fatalf("CreateConfirmedReservationFromDemand failed: %v", err)
+		}
+		if res.ReservaID != expectedResID || res.Codigo != "RES-DEMAND-1" || res.Estado != "confirmada" {
+			t.Fatalf("unexpected DirectReservationResult: %+v", res)
+		}
+		if txStub.queryCalls != 1 {
+			t.Fatalf("expected 1 InsertReserva QueryRow call, got %d", txStub.queryCalls)
+		}
+		if len(txStub.execSQLs) != 4 {
+			t.Fatalf("expected 4 Exec calls (confirm update + delete/insert segments + event), got %d", len(txStub.execSQLs))
+		}
+		if !strings.Contains(txStub.execSQLs[0], "SET estado = 'confirmada'") || !strings.Contains(txStub.execSQLs[0], "hold_expira_at = NULL") {
+			t.Fatalf("unexpected confirm SQL: %s", txStub.execSQLs[0])
+		}
+		if !strings.Contains(txStub.execSQLs[3], "INSERT INTO reserva_evento") {
+			t.Fatalf("expected reserva_evento insert, got: %s", txStub.execSQLs[3])
+		}
+		if len(notifier.createdChats) != 1 || notifier.createdChats[0] != expectedResID {
+			t.Fatalf("expected CreateReservationChat for %s, got %+v", expectedResID, notifier.createdChats)
+		}
+	})
+}
+
+func TestTripDetailResponseRutaOperativaGeoJSON(t *testing.T) {
+	rawLine := `{"type":"LineString","coordinates":[[-77.029,-12.119],[-77.036,-12.094]]}`
+	parsed := parseOptionalGeoJSON(rawLine)
+	if string(parsed) != rawLine {
+		t.Fatalf("parseOptionalGeoJSON(valid) = %s, want %s", parsed, rawLine)
+	}
+	if got := parseOptionalGeoJSON("   "); got != nil {
+		t.Fatalf("parseOptionalGeoJSON(blank) = %s, want nil", got)
+	}
+	if got := parseOptionalGeoJSON("{invalid"); got != nil {
+		t.Fatalf("parseOptionalGeoJSON(invalid) = %s, want nil", got)
+	}
+
+	withGeo, err := json.Marshal(TripDetailResponse{
+		ViajeID:              "trip-1",
+		RutaOperativaGeoJSON: parsed,
+	})
+	if err != nil {
+		t.Fatalf("marshal TripDetailResponse with geojson failed: %v", err)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(withGeo, &payload); err != nil {
+		t.Fatalf("unmarshal TripDetailResponse failed: %v", err)
+	}
+	if string(payload["ruta_operativa_geojson"]) != rawLine {
+		t.Fatalf("ruta_operativa_geojson = %s, want %s", payload["ruta_operativa_geojson"], rawLine)
+	}
+
+	withoutGeo, err := json.Marshal(TripDetailResponse{ViajeID: "trip-2"})
+	if err != nil {
+		t.Fatalf("marshal TripDetailResponse without geojson failed: %v", err)
+	}
+	var emptyPayload map[string]json.RawMessage
+	if err := json.Unmarshal(withoutGeo, &emptyPayload); err != nil {
+		t.Fatalf("unmarshal empty TripDetailResponse failed: %v", err)
+	}
+	if _, exists := emptyPayload["ruta_operativa_geojson"]; exists {
+		t.Fatalf("expected ruta_operativa_geojson to be omitted when nil, got %s", emptyPayload["ruta_operativa_geojson"])
 	}
 }

@@ -33,6 +33,16 @@ func (s *Service) Port() contracts.TripPort {
 	return NewTripAdapter(s)
 }
 
+// RebuildOperationalRoute recalcula la ruta operativa del viaje a partir de sus
+// paradas activas (pendiente o en_camino) para reflejar recogidas, descensos y
+// extensiones aceptadas.
+func (a *TripAdapter) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error {
+	if a.svc == nil {
+		return httpx.Internal(errors.New("routes_trips: servicio no configurado"))
+	}
+	return a.svc.RebuildOperationalRoute(ctx, viajeID)
+}
+
 const selectTripSnapshotSQL = `
 SELECT v.id, v.conductor_id, v.estado, v.capacidad_total,
        v.acepta_reservas, v.aceptacion_automatica, v.gps_confiable,

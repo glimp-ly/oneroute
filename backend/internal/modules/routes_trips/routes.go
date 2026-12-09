@@ -40,6 +40,13 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 
 		r.With(mw.RequireAuth, mw.RequireApprovedDriver, mw.CheckActiveRestrictions("conductor")).Post("/requests/{id}/accept", h.handleAcceptRequest)
 		r.With(mw.RequireAuth, mw.RequireApprovedDriver).Post("/requests/{id}/reject", h.handleRejectRequest)
+
+		r.With(mw.RequireAuth).Get("/route-requests", h.handleListRouteRequests)
+		r.With(mw.RequireAuth).Get("/route-requests/{id}", h.handleGetRouteRequest)
+		r.With(mw.RequireAuth, mw.CheckActiveRestrictions("pasajero")).Post("/route-requests", h.handleCreateRouteRequest)
+		r.With(mw.RequireAuth, mw.CheckActiveRestrictions("pasajero")).Post("/route-requests/{id}/join", h.handleJoinRouteRequest)
+		r.With(mw.RequireAuth).Delete("/route-requests/{id}/leave", h.handleLeaveRouteRequest)
+		r.With(mw.RequireAuth, mw.RequireApprovedDriver, mw.CheckActiveRestrictions("conductor")).Post("/route-requests/{id}/accept", h.handleAcceptRouteRequest)
 	} else {
 		r.Post("/trips", h.handleCreateTrip)
 		r.Post("/trips/", h.handleCreateTrip)
@@ -50,5 +57,12 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 
 		r.Post("/requests/{id}/accept", h.handleAcceptRequest)
 		r.Post("/requests/{id}/reject", h.handleRejectRequest)
+
+		r.Get("/route-requests", h.handleListRouteRequests)
+		r.Get("/route-requests/{id}", h.handleGetRouteRequest)
+		r.Post("/route-requests", h.handleCreateRouteRequest)
+		r.Post("/route-requests/{id}/join", h.handleJoinRouteRequest)
+		r.Delete("/route-requests/{id}/leave", h.handleLeaveRouteRequest)
+		r.Post("/route-requests/{id}/accept", h.handleAcceptRouteRequest)
 	}
 }

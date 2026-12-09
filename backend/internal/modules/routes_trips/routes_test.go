@@ -43,6 +43,12 @@ func TestRegisterRoutesResuelveLasRutasMontadas(t *testing.T) {
 		{"crear ruta sin barra final", http.MethodPost, "/api/v1/routes", cuerpoRuta},
 		{"crear ruta con barra final", http.MethodPost, "/api/v1/routes/", cuerpoRuta},
 		{"listar mis rutas", http.MethodGet, "/api/v1/routes/mine", ""},
+		{"listar solicitudes de ruta", http.MethodGet, "/api/v1/route-requests", ""},
+		{"detalle solicitud de ruta", http.MethodGet, "/api/v1/route-requests/" + uuid.NewString(), ""},
+		{"crear solicitud de ruta", http.MethodPost, "/api/v1/route-requests", `{}`},
+		{"unirse a solicitud de ruta", http.MethodPost, "/api/v1/route-requests/" + uuid.NewString() + "/join", `{}`},
+		{"salir de solicitud de ruta", http.MethodDelete, "/api/v1/route-requests/" + uuid.NewString() + "/leave", ""},
+		{"aceptar solicitud de ruta", http.MethodPost, "/api/v1/route-requests/" + uuid.NewString() + "/accept", `{}`},
 	}
 
 	for _, caso := range casos {
@@ -127,6 +133,7 @@ func TestDriverWriteRoutesEnforceActiveRestrictions(t *testing.T) {
 		{http.MethodPost, "/api/v1/trips", `{}`},
 		{http.MethodPatch, "/api/v1/trips/" + sampleID + "/accepting", `{}`},
 		{http.MethodPost, "/api/v1/requests/" + sampleID + "/accept", `{}`},
+		{http.MethodPost, "/api/v1/route-requests/" + sampleID + "/accept", `{}`},
 	}
 
 	for _, tc := range blockedRoutes {

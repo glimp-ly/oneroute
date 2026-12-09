@@ -226,9 +226,18 @@ func (s *Service) GetTripDetail(ctx context.Context, viajeID uuid.UUID, viewerID
 			Capacidad:   header.VehiculoCapacidad,
 			Comodidades: decodeStringSlice(header.ComodidadesJSON),
 		},
-		Paradas:   stops,
-		Segmentos: segments,
+		Paradas:              stops,
+		Segmentos:            segments,
+		RutaOperativaGeoJSON: parseOptionalGeoJSON(header.RutaOperativaGeoJSONStr),
 	}, nil
+}
+
+func parseOptionalGeoJSON(raw string) json.RawMessage {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !json.Valid([]byte(trimmed)) {
+		return nil
+	}
+	return json.RawMessage(trimmed)
 }
 
 func (s *Service) quoteQueryRower() geo.QueryRower {
@@ -319,6 +328,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 		resp           CreateRequestResponse
 		driverID       uuid.UUID
 		autoAccept     bool
+		stopCreated    bool
 		maxAttemptsHit bool
 		reservaCode    string
 		reservaID      uuid.UUID
@@ -478,6 +488,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 				}
 				paradaRecogidaID = &recID
 				paradaDestinoID = &destID
+				stopCreated = true
 			}
 
 			res, err := s.repo.InsertReserva(ctx, tx, insertReservaParams{
@@ -580,6 +591,12 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 	}
 	if maxAttemptsHit {
 		return nil, httpx.MaxAttemptsReached("")
+	}
+
+	if autoAccept && stopCreated && resp.EstadoReserva != nil && *resp.EstadoReserva == "esperando_pasajero" {
+		if tp := s.tripPort(); tp != nil {
+			_ = tp.RebuildOperationalRoute(ctx, viajeID)
+		}
 	}
 
 	if autoAccept {
@@ -1059,6 +1076,10 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 		return nil, httpx.HoldExpired("")
 	}
 
+	if tp := s.tripPort(); tp != nil {
+		_ = tp.RebuildOperationalRoute(ctx, viajeID)
+	}
+
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "recogida_modificada", "recogida", "Punto de recogida modificado", fmt.Sprintf("El pasajero modifico el punto de recogida de la reserva %s.", codigo))
 	return &resp, nil
 }
@@ -1241,6 +1262,10 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 	}
 	if holdExpired {
 		return nil, httpx.HoldExpired("")
+	}
+
+	if tp := s.tripPort(); tp != nil {
+		_ = tp.RebuildOperationalRoute(ctx, viajeID)
 	}
 
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "destino_modificado", "destino", "Destino modificado", fmt.Sprintf("El pasajero modifico el destino de la reserva %s.", codigo))

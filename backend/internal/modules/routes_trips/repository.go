@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 )
 
 // Repository concentra el SQL del Modulo 2. Solo escribe en sus tablas propias:
@@ -694,4 +695,74 @@ func (r *Repository) AddStopFromRequest(ctx context.Context, tx pgx.Tx, p addSto
 		return uuid.Nil, db.MapPgError(err)
 	}
 	return id, nil
+}
+
+// operationalStopPoint representa una parada activa usada para reconstruir la
+// ruta operativa del viaje.
+type operationalStopPoint struct {
+	Tipo     string
+	Point    geo.Point
+	Fraccion float64
+	DesvioKm float64
+	Orden    int
+}
+
+const listActiveTripStopsSQL = `
+SELECT tipo,
+       ST_Y(ubicacion::geometry)::double precision,
+       ST_X(ubicacion::geometry)::double precision,
+       COALESCE(fraccion_ruta, 0)::double precision,
+       COALESCE(desvio_km, 0)::double precision,
+       orden
+FROM viaje_parada
+WHERE viaje_id = $1
+  AND estado IN ('pendiente', 'en_camino')
+ORDER BY orden ASC;`
+
+// ListActiveTripStops devuelve las paradas pendientes o en camino del viaje.
+func (r *Repository) ListActiveTripStops(ctx context.Context, q db.DBTX, viajeID uuid.UUID) ([]operationalStopPoint, error) {
+	rows, err := q.Query(ctx, listActiveTripStopsSQL, viajeID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	defer rows.Close()
+
+	var out []operationalStopPoint
+	for rows.Next() {
+		var stop operationalStopPoint
+		if err := rows.Scan(
+			&stop.Tipo, &stop.Point.Lat, &stop.Point.Lng,
+			&stop.Fraccion, &stop.DesvioKm, &stop.Orden,
+		); err != nil {
+			return nil, db.MapPgError(err)
+		}
+		out = append(out, stop)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, db.MapPgError(err)
+	}
+	return out, nil
+}
+
+const updateTripOperationalRouteIfActiveSQL = `
+UPDATE viaje
+SET ruta_operativa = ST_GeogFromText($2),
+    distancia_operativa_km = $3,
+    updated_at = NOW()
+WHERE id = $1
+  AND estado IN ('publicado', 'en_curso')
+RETURNING id;`
+
+// UpdateTripOperationalRoute actualiza la geometria operativa del viaje solo si
+// continua publicado o en curso.
+func (r *Repository) UpdateTripOperationalRoute(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID, geoEWKT string, distKm float64) (bool, error) {
+	var id uuid.UUID
+	err := tx.QueryRow(ctx, updateTripOperationalRouteIfActiveSQL, viajeID, geoEWKT, round2(distKm)).Scan(&id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, db.MapPgError(err)
+	}
+	return true, nil
 }

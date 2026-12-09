@@ -101,6 +101,7 @@ type tripSearchRow struct {
 	VehiculoPlaca         string
 	VehiculoCapacidad     int
 	ComodidadesJSON       []byte
+	RutaOperativaGeoJSONStr string
 }
 
 func (r *Repository) SearchTrips(ctx context.Context, q SearchTripsQuery) ([]tripSearchRow, int, error) {
@@ -489,6 +490,7 @@ type tripDetailRow struct {
 	VehiculoPlaca         string
 	VehiculoCapacidad     int
 	ComodidadesJSON       []byte
+	RutaOperativaGeoJSONStr string
 }
 
 func (r *Repository) GetTripDetailHeader(ctx context.Context, viajeID uuid.UUID) (*tripDetailRow, error) {
@@ -507,7 +509,8 @@ func (r *Repository) GetTripDetailHeader(ctx context.Context, viajeID uuid.UUID)
 			COALESCE(pc.calificacion_promedio, 5.0)::double precision,
 			COALESCE(pc.total_viajes, 0)::int, u.identidad_verificada,
 			veh.marca, veh.modelo, veh.anio, COALESCE(veh.color, ''),
-			veh.placa, veh.capacidad_pasajeros::int, veh.comodidades
+			veh.placa, veh.capacidad_pasajeros::int, veh.comodidades,
+			COALESCE(ST_AsGeoJSON(v.ruta_operativa::geometry), '')
 		FROM viaje v
 		JOIN ruta rt ON rt.id = v.ruta_id
 		JOIN usuario u ON u.id = v.conductor_id
@@ -526,6 +529,7 @@ func (r *Repository) GetTripDetailHeader(ctx context.Context, viajeID uuid.UUID)
 		&row.ConductorVerificado,
 		&row.VehiculoMarca, &row.VehiculoModelo, &row.VehiculoAnio, &row.VehiculoColor,
 		&row.VehiculoPlaca, &row.VehiculoCapacidad, &row.ComodidadesJSON,
+		&row.RutaOperativaGeoJSONStr,
 	)
 	if err != nil {
 		return nil, db.MapPgError(err)

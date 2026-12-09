@@ -1,6 +1,7 @@
 package searchbookings
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -255,6 +256,7 @@ type TripDetailResponse struct {
 	Vehiculo              TripVehicleDTO   `json:"vehiculo"`
 	Paradas               []TripStopDTO    `json:"paradas"`
 	Segmentos             []TripSegmentDTO `json:"segmentos"`
+	RutaOperativaGeoJSON  json.RawMessage  `json:"ruta_operativa_geojson,omitempty"`
 }
 
 // QuoteRequest es el payload de POST /trips/{id}/quote.
