@@ -28,6 +28,8 @@ Todos los endpoints siguen el prefijo `/api/v1`, formato JSON `camelCase` o `sna
 
 ---
 
+Las rutas administrativas bajo `/api/v1/admin/` se consumen desde el proxy del dashboard por el listener interno. Conservan sus requisitos de sesión y roles. El listener público devuelve `404` para ese prefijo y para `/api/v1/internal/`.
+
 ## 2. Endpoints REST por módulo
 
 ### Módulo 1: `auth_identity`

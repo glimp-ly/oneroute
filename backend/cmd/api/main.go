@@ -491,6 +491,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	internalPort, err := internalAPIPort(os.Getenv("INTERNAL_API_PORT"), cfg.App.Port)
+	if err != nil {
+		return err
+	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
@@ -514,52 +518,43 @@ func run() error {
 
 	deps.Scheduler.Start(ctx)
 
-	server := &http.Server{
-		Addr:              fmt.Sprintf(":%d", cfg.App.Port),
-		Handler:           NewRouter(*deps),
-		ReadHeaderTimeout: defaultReadHeaderTimeout,
-		IdleTimeout:       defaultIdleTimeout,
-		MaxHeaderBytes:    defaultMaxHeaderBytes,
+	router := NewRouter(*deps)
+	servers := []*http.Server{newHTTPServer(cfg.App.Port, publicAPIHandler(router))}
+	if internalPort != 0 {
+		servers = append(servers, newHTTPServer(internalPort, internalAPIHandler(router)))
+	}
+	errCh := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			logger.Info("api server starting", slog.String("addr", server.Addr), slog.String("env", cfg.App.Env))
+			if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("api server starting",
-			slog.Int("port", cfg.App.Port),
-			slog.String("env", cfg.App.Env),
-			slog.String("timezone", cfg.App.Timezone),
-		)
-		if serveErr := server.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			errCh <- serveErr
-			return
-		}
-		errCh <- nil
-	}()
-
+	var serveErr error
 	select {
 	case <-ctx.Done():
 		logger.Info("shutdown signal received")
-	case serveErr := <-errCh:
-		if serveErr != nil {
-			stop()
-			deps.Scheduler.Wait()
-			<-hubDone
-			return serveErr
-		}
+	case serveErr = <-errCh:
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
 	defer cancel()
 
-	if shutdownErr := server.Shutdown(shutdownCtx); shutdownErr != nil {
-		logger.Error("http server shutdown error", slog.Any("error", shutdownErr))
+	for _, server := range servers {
+		if shutdownErr := server.Shutdown(shutdownCtx); shutdownErr != nil {
+			logger.Error("http server shutdown error", slog.String("addr", server.Addr), slog.Any("error", shutdownErr))
+			_ = server.Close()
+		}
 	}
 
 	stop()
 	deps.Scheduler.Wait()
 	<-hubDone
 	logger.Info("api server stopped cleanly")
-	return nil
+	return serveErr
 }
 
 func main() {

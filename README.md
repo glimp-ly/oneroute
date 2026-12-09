@@ -1,6 +1,6 @@
 # One Route (Monorepo)
 
-Repositorio oficial unificado de **One Route**: aplicacion movil de transporte compartido por tramos (**Kotlin + Jetpack Compose M3**), backend modular (**Go 1.23+**), base de datos centralizada (**Neon Serverless PostgreSQL 18 + PostGIS**), almacenamiento de objetos (**Cloudflare R2 / S3**) y panel web de revision operativa (`dashboard/`).
+Repositorio oficial unificado de **One Route**: aplicacion movil de transporte compartido por tramos (**Kotlin + Jetpack Compose M3**), backend modular (**Go 1.23+**), base de datos centralizada (**Neon Serverless PostgreSQL 18 + PostGIS**), almacenamiento de objetos (**Cloudflare R2 / S3**). El panel web de revisión operativa vive en el repositorio independiente `dashboard_oneroute`.
 
 ---
 
@@ -20,17 +20,10 @@ oneroute/
 │   ├── seed_bd.sql           # Catalogos iniciales obligatorios (PEN, PE, roles, categorias)
 │   ├── seed_dev.sql          # Usuarios, revisores, vehiculos y viajes de prueba en dev
 │   ├── migrations/           # Migraciones SQL versionadas con goose
-│   ├── deploy/compose.yaml   # Stack Docker Compose para EC2 (API Go + Dashboard Nginx)
+│   ├── deploy/compose.yaml   # Docker Compose de la API Go para EC2
 │   ├── docker-compose.yml    # Utilidades locales opcionales (Mailpit, OSRM local)
 │   ├── .env.example          # Plantilla de variables de entorno
 │   └── OneRoute_Documentacion_Avance.docx
-├── dashboard/                # Panel web por usuario para revision de conductores, DNI y reclamos
-│   ├── index.html
-│   ├── styles.css
-│   ├── app.js
-│   ├── Dockerfile
-│   ├── nginx.conf
-│   └── README.md
 ├── contexto_OR/              # Documentacion tecnica para el equipo de 6 integrantes y agentes
 └── README.md
 ```
@@ -74,27 +67,29 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug --no-daemon
 ```
 
-### 3. Panel web de revision operativa (`dashboard/`)
-El directorio [dashboard/](./dashboard/README.md) implementa el panel para revisores (`admin`, `moderador` y `soporte`):
-- Asignacion automatica por disponibilidad y capacidad (`empleado_revisor`) con colas FIFO para postulaciones de conductor, verificaciones DNI y reclamos (`reporte` / `investigacion`).
-- Vista aislada por usuario (`scope=mine`) para `moderador` y `soporte`, con pausa/reactivacion de disponibilidad en tiempo real.
-- Control administrativo (`admin`) para reasignar casos, inspeccionar la cola global y registrar nuevos empleados revisores.
+### 3. API y dashboard en EC2 (Rocky Linux)
 
-Ejecucion local sin Docker:
+El repositorio `dashboard_oneroute` se clona junto a `oneroute` y se administra con su propio Compose. En el servidor, crea una sola vez la red Docker compartida:
+
 ```bash
-python3 -m http.server 8085 -d dashboard
+docker network create --driver bridge --internal oneroute-dashboard
 ```
 
-### 4. Despliegue en EC2 (Rocky Linux) + Docker Compose + Cloudflare Tunnel
-El archivo [backend/deploy/compose.yaml](./backend/deploy/compose.yaml) levanta el servicio `api` (`127.0.0.1:8090:8080`) y `dashboard` (`127.0.0.1:8091:80`, con proxy interno de `/api/` hacia `api:8080`):
+- **API móvil** (`api.byglip.dev`) llega por el túnel a `http://127.0.0.1:8090`, puerto `8080` del contenedor.
+- **Panel** (`admin.byglip.dev`) llega por el túnel a `http://127.0.0.1:8091`. El Nginx del panel reenvía las rutas que usa a `oneroute-api:8081` en la red Docker. Go verifica la sesión y los roles. El puerto `8081` queda sin publicar en el host.
+- El listener móvil devuelve `404` para `/api/v1/admin/` y `/api/v1/internal/`. El proxy del panel solo reenvía las rutas de sesión y administración.
 
-- Subdominio API (`api.byglip.dev`) -> `HTTP 127.0.0.1:8090`
-- Subdominio Panel (`admin.byglip.dev`) -> `HTTP 127.0.0.1:8091`
+Desde la raíz de `oneroute`, levanta la API con SOPS:
 
-Para actualizar y levantar en la instancia EC2 usando los secretos cifrados (desde oneroute/backend/):
 ```bash
-git pull && d=$(mktemp -d) && ln -s "$(realpath backend/.env.dev.enc)" "$d/dev.env" && sops exec-env "$d/dev.env" 'sudo -E docker compose -f backend/deploy/compose.yaml up -d --build'; rm -rf "$d"
+d=$(mktemp -d)
+ln -s "$(realpath backend/.env.dev.enc)" "$d/dev.env"
+sops exec-env "$d/dev.env" 'sudo -E docker compose -f backend/deploy/compose.yaml up -d --build api'
+unlink "$d/dev.env"
+rmdir "$d"
 ```
+
+Desde `dashboard_oneroute`, ejecuta `docker compose up -d --build`. Si el dashboard anterior de One Route sigue activo, retira ese contenedor primero para liberar el `8091`. Sigue el README del panel para la transición.
 
 ---
 
