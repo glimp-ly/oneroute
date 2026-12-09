@@ -37,6 +37,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.oneroute.R
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.TextMuted
@@ -89,6 +90,8 @@ fun AppTopBar(
     onAvatarClick: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {}
 ) {
+    val authController = LocalAuthController.current
+    val photoUrl = authController?.profilePhotoUrl
     Surface(color = CardSurface, shadowElevation = 1.dp, modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -104,10 +107,19 @@ fun AppTopBar(
             }
             if (showBrandLogo) {
                 val openMenu = onBrandLogoClick ?: LocalOpenAppMenu.current
-                BrandLogo(
-                    modifier = Modifier.padding(start = if (onBack == null) 4.dp else 0.dp),
-                    onClick = openMenu
-                )
+                val leadingModifier = Modifier.padding(start = if (onBack == null) 4.dp else 0.dp)
+                if (photoUrl.isNullOrBlank()) {
+                    BrandLogo(modifier = leadingModifier, onClick = openMenu)
+                } else {
+                    AvatarBadge(
+                        initials = avatarInitials ?: authController?.profileDetails?.name.orEmpty().take(1).uppercase(),
+                        photoUrl = photoUrl,
+                        size = 36,
+                        modifier = if (openMenu != null) {
+                            leadingModifier.clip(CircleShape).clickable(onClickLabel = "Abrir menú", onClick = openMenu)
+                        } else leadingModifier
+                    )
+                }
                 Spacer(Modifier.width(10.dp))
             }
             Column(Modifier.weight(1f)) {
@@ -144,6 +156,7 @@ fun AppTopBar(
                 Spacer(Modifier.width(4.dp))
                 AvatarBadge(
                     initials = avatarInitials,
+                    photoUrl = photoUrl,
                     size = 36,
                     modifier = if (onAvatarClick != null) Modifier.clip(CircleShape).clickable(onClick = onAvatarClick) else Modifier
                 )

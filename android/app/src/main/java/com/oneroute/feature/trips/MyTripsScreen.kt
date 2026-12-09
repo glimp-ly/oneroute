@@ -96,7 +96,7 @@ import com.oneroute.data.remote.bookings.LocalBookingsController
 import com.oneroute.data.remote.routes.LocalRoutesController
 
 @Composable
-fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
+fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator, focusedTripId: String? = null) {
     val context = LocalContext.current
     val bookingsController = LocalBookingsController.current
     val routesController = LocalRoutesController.current
@@ -110,7 +110,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
         }
     }
     val selectedRole = state.activeTripRole
-    val filteredTrips = state.scheduledTripsForActiveRole
+    val filteredTrips = state.scheduledTripsForActiveRole.sortedByDescending { it.id == focusedTripId }
 
     var showIncomingRequests by remember { mutableStateOf(false) }
     var holdDialogRequest by remember { mutableStateOf<RideRequest?>(null) }
@@ -118,7 +118,7 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator) {
 
     if (showIncomingRequests) {
         IncomingRequestsDialog(
-            requests = state.incomingPendingRequests,
+            requests = state.incomingPendingRequests.filter { focusedTripId == null || it.tripId == focusedTripId },
             state = state,
             onDismiss = { showIncomingRequests = false }
         )

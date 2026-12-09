@@ -96,6 +96,18 @@ func (r *Repository) logout(ctx context.Context, user, session uuid.UUID) error 
 }
 
 func saveDevice(ctx context.Context, q db.DBTX, user uuid.UUID, d Device) (uuid.UUID, error) {
+	if d.TokenPush != nil && *d.TokenPush != "" {
+		// A refreshed or shared installation token identifies one active device at a time.
+		if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, *d.TokenPush); err != nil {
+			return uuid.Nil, err
+		}
+		if _, err := q.Exec(ctx, `
+            UPDATE dispositivo SET token_push=NULL
+            WHERE token_push=$1 AND (usuario_id<>$2 OR identificador<>$3)`, *d.TokenPush, user, d.Identificador); err != nil {
+			return uuid.Nil, err
+		}
+	}
+
 	var id uuid.UUID
 	err := q.QueryRow(ctx, `
 		INSERT INTO dispositivo(usuario_id, identificador, plataforma, modelo, so_version, app_version, token_push,ultimo_uso_at)

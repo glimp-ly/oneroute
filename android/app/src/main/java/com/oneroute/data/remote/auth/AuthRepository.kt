@@ -139,14 +139,21 @@ class AuthRepository(
     suspend fun getMe(): ApiResult<MeProfileDto> =
         safeApiCall(gson) { api.getMe() }
 
-    suspend fun updateProfileName(fullName: String): ApiResult<MeProfileDto> {
-        val (nombres, apellidos) = splitFullName(fullName)
+    suspend fun updateProfileDetails(
+        name: String,
+        surname: String,
+        department: String
+    ): ApiResult<MeProfileDto> {
         val patchResult = safeEmptyApiCall(gson) {
-            api.patchMe(ProfilePatchRequestDto(nombres = nombres, apellidos = apellidos))
+            api.patchMe(ProfilePatchRequestDto(
+                nombres = name.trim(),
+                apellidos = surname.trim(),
+                departamento = department
+            ))
         }
         return when (patchResult) {
             is ApiResult.Failure -> patchResult
-            is ApiResult.Success -> safeApiCall(gson) { api.getMe() }
+            is ApiResult.Success -> getMe()
         }
     }
 
@@ -224,6 +231,11 @@ class AuthRepository(
 
     suspend fun applyDriver(request: DriverApplyRequestDto): ApiResult<ApplicationResultDto> =
         safeApiCall(gson) { api.applyDriver(request) }
+
+    suspend fun registerPushDevice(deviceId: String, token: String): ApiResult<Unit> =
+        safeEmptyApiCall(gson) {
+            api.registerDevice(DeviceDto(identificador = deviceId, tokenPush = token))
+        }
 
     suspend fun logout(): ApiResult<Unit> {
         return try {
@@ -347,7 +359,7 @@ internal fun splitFullName(fullName: String): Pair<String, String> {
     val parts = fullName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     return when (parts.size) {
         0 -> "" to ""
-        1 -> parts[0] to parts[0]
+        1 -> parts[0] to ""
         2 -> parts[0] to parts[1]
         else -> parts.take(2).joinToString(" ") to parts.drop(2).joinToString(" ")
     }

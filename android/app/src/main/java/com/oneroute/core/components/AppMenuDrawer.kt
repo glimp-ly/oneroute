@@ -151,7 +151,7 @@ fun AppMenuDrawerContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        BrandLogo(size = 52)
+                        AvatarBadge(initials = user.initials, photoUrl = authController?.profilePhotoUrl, size = 52)
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "One Route",

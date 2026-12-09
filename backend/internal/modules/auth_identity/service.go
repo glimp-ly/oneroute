@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/realtime"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -32,6 +33,7 @@ type Dependencies struct {
 	Logger           *slog.Logger
 }
 type Service struct {
+	pushNotifier     realtime.PushProvider
 	wallet           contracts.WalletPort
 	otp              providers.OTPProvider
 	identity         providers.IdentityProvider
@@ -70,6 +72,21 @@ func NewService(r *Repository, m *auth.Manager, d Dependencies) *Service {
 // SetReportDispatcher attaches the cross-module report queue dispatcher.
 func (s *Service) SetReportDispatcher(d contracts.ReportQueueDispatcher) {
 	s.reportDispatcher = d
+}
+
+func (s *Service) SetPushProvider(provider realtime.PushProvider) {
+	s.pushNotifier = provider
+}
+
+func (s *Service) notifyReview(ctx context.Context, user, target uuid.UUID, kind, title, message string) {
+	if s.pushNotifier == nil {
+		return
+	}
+	if err := s.pushNotifier.SendPush(ctx, user, title, message, "identidad", map[string]any{
+		"notification_type": kind, "target_id": target.String(), "event_id": kind + ":" + target.String(),
+	}); err != nil {
+		s.logger.Warn("no se pudo enviar el aviso de revisión", "tipo", kind, "referencia", target.String())
+	}
 }
 
 func buildDashboardItemURL(baseURL, tab string, id uuid.UUID, unassigned bool) string {
@@ -165,6 +182,9 @@ func (s *Service) refresh(ctx context.Context, raw string) (sessionTokens, error
 }
 
 func (d Device) validate() error {
+	if d.TokenPush != nil && len(*d.TokenPush) > 4096 {
+		return httpx.BadRequest("El token del dispositivo supera el tamaño permitido.")
+	}
 	if strings.TrimSpace(d.Identificador) == "" || len(d.Identificador) > 255 {
 		return httpx.BadRequest("Identificador de dispositivo invalido.")
 	}

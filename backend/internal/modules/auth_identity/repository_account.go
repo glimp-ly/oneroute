@@ -10,9 +10,9 @@ import (
 func createPassenger(ctx context.Context, tx pgx.Tx, req registration, hash string) (uuid.UUID, error) {
 	var user uuid.UUID
 	err := tx.QueryRow(ctx, `
-		INSERT INTO usuario(nombres,apellidos,correo,telefono,password_hash,pais_id)
+		INSERT INTO usuario(nombres,apellidos,correo,telefono,password_hash,pais_id,perfil_inicial_pendiente)
 		VALUES($1,$2,$3,NULLIF($4,''),$5,(SELECT id FROM pais
-		WHERE codigo_iso2='PE'))
+		WHERE codigo_iso2='PE'),true)
 		RETURNING id`, req.Nombres, req.Apellidos, req.Correo, req.Telefono, hash).Scan(&user)
 	if err != nil {
 		return uuid.Nil, err
@@ -50,9 +50,9 @@ func lockUserByEmail(ctx context.Context, tx pgx.Tx, email string) (uuid.UUID, s
 func createGooglePassenger(ctx context.Context, tx pgx.Tx, nombres, apellidos, email, picture, hash string, consents []consent) (uuid.UUID, error) {
 	var user uuid.UUID
 	err := tx.QueryRow(ctx, `
-		INSERT INTO usuario(nombres,apellidos,correo,telefono,password_hash,foto_perfil,pais_id,correo_verificado)
+		INSERT INTO usuario(nombres,apellidos,correo,telefono,password_hash,foto_perfil,pais_id,correo_verificado,perfil_inicial_pendiente)
 		VALUES($1,$2,$3,NULL,$4,NULLIF($5,''),(SELECT id FROM pais
-		WHERE codigo_iso2='PE'),true)
+		WHERE codigo_iso2='PE'),true,true)
 		ON CONFLICT (correo) DO NOTHING
 		RETURNING id`, nombres, apellidos, email, hash, picture).Scan(&user)
 	if err != nil {

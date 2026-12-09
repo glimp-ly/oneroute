@@ -15,8 +15,10 @@ func (r *Repository) updateProfile(ctx context.Context, user uuid.UUID, p profil
 		UPDATE usuario
 		SET nombres=COALESCE($2,nombres),apellidos=COALESCE($3,apellidos),
 		telefono_verificado=CASE WHEN $4::text IS NOT NULL AND $4 IS DISTINCT FROM telefono THEN false ELSE telefono_verificado END,
-		telefono=COALESCE($4,telefono),foto_perfil=COALESCE($5,foto_perfil)
-		WHERE id=$1`, user, p.Nombres, p.Apellidos, p.Telefono, photo)
+		telefono=COALESCE($4,telefono),foto_perfil=COALESCE($5,foto_perfil),
+        departamento=COALESCE($6,departamento),
+        perfil_inicial_pendiente=perfil_inicial_pendiente AND $6::text IS NULL
+		WHERE id=$1`, user, p.Nombres, p.Apellidos, p.Telefono, photo, p.Departamento)
 	return err
 }
 
@@ -25,7 +27,11 @@ const profileQuerySQL = `
 			SELECT
 				u.id,
 				u.nombres,
-				u.apellidos,
+				CASE WHEN u.apellidos = 'OneRoute' AND u.departamento IS NULL
+                    AND EXISTS (SELECT 1 FROM identidad_google ig WHERE ig.usuario_id = u.id)
+                    THEN '' ELSE u.apellidos END AS apellidos,
+                u.departamento,
+                u.perfil_inicial_pendiente,
 				u.correo,
 				u.telefono,
 				u.fecha_nacimiento,

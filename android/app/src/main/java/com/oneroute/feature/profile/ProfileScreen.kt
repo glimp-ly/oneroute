@@ -61,7 +61,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppBottomBar
 import com.oneroute.core.components.AppCard
-import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.AvatarBadge
 import com.oneroute.core.components.IconBubble
@@ -92,6 +91,7 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.auth.peruvianDepartments
 import com.oneroute.data.remote.auth.parsedVehicles
 import kotlinx.coroutines.launch
 
@@ -102,8 +102,6 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
     val scope = rememberCoroutineScope()
     val user = state.currentUser
     val vehicle = state.vehicle
-    var editDialog by remember { mutableStateOf(false) }
-    var editedName by remember(user.name) { mutableStateOf(user.name) }
     var logoutDialog by remember { mutableStateOf(false) }
     var googleLinking by remember { mutableStateOf(false) }
 
@@ -171,30 +169,6 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
 
     val totalRemoteDocs = (identityStatus?.documentos?.size ?: 0) + (driverStatus?.documentos?.size ?: 0)
 
-    if (editDialog) {
-        AlertDialog(
-            onDismissRequest = { editDialog = false },
-            title = { Text("Editar perfil") },
-            text = { AppTextField(value = editedName, onValueChange = { editedName = it }, label = "Nombre completo") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val trimmed = editedName.trim()
-                    if (trimmed.length >= 3) {
-                        if (authController != null && state.isAuthenticated) {
-                            authController.updateProfileName(trimmed) { _, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        } else {
-                            state.updateUserName(trimmed)
-                        }
-                    }
-                    editDialog = false
-                }) { Text("Guardar") }
-            },
-            dismissButton = { TextButton(onClick = { editDialog = false }) { Text("Cancelar") } }
-        )
-    }
-
     if (logoutDialog) {
         AlertDialog(
             onDismissRequest = { logoutDialog = false },
@@ -248,6 +222,9 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                         }
                     )
                     Text(user.name, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                    authController?.profileDetails?.department?.let { peruvianDepartments[it] }?.let { department ->
+                        Text(department, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
                     StatusPill(user.level, container = PrimaryContainer, content = PrimaryBlueDark)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(color = SoftContainer, shape = CircleShape) {
@@ -267,7 +244,7 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(onClick = { editDialog = true }, color = PrimaryContainer, shape = CircleShape) {
+                        Surface(onClick = { authController?.openProfileEditor() }, color = PrimaryContainer, shape = CircleShape) {
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(Icons.Rounded.Edit, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
                                 Text("Editar perfil", style = MaterialTheme.typography.labelLarge, color = PrimaryBlueDark)

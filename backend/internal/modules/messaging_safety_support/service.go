@@ -265,19 +265,29 @@ func (s *Service) Notify(ctx context.Context, cmd contracts.NotifyCmd) error {
 	inAppEnabled := pref.InAppEnabled || isCritical
 	pushEnabled := pref.PushEnabled || isCritical
 
+	pushData := cmd.Data
 	if inAppEnabled {
 		notif, err := s.repo.CreateNotification(ctx, nil, cmd.UserID, cmd.Category, cmd.Title, cmd.Message, cmd.Priority, cmd.Data)
 		if err != nil {
 			return err
 		}
 
+		if _, typed := cmd.Data["notification_type"]; typed && notif != nil {
+			pushData = make(map[string]any, len(cmd.Data)+1)
+			for key, value := range cmd.Data {
+				pushData[key] = value
+			}
+			pushData["event_id"] = notif.ID.String()
+		}
 		if s.hub != nil {
 			s.hub.Publish(realtime.UserRoom(cmd.UserID), "notification.new", notif)
 		}
 	}
 
 	if cmd.SendPush && s.pushProvider != nil && pushEnabled {
-		_ = s.pushProvider.SendPush(ctx, cmd.UserID, cmd.Title, cmd.Message, cmd.Category, cmd.Data)
+		if err := s.pushProvider.SendPush(ctx, cmd.UserID, cmd.Title, cmd.Message, cmd.Category, pushData); err != nil {
+			s.logger.Warn("no se pudo entregar el aviso al dispositivo", "categoria", cmd.Category)
+		}
 	}
 
 	return nil

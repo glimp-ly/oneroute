@@ -10,6 +10,8 @@ import com.oneroute.data.model.*
 import com.oneroute.data.repository.MockRepository
 
 @Stable
+internal const val PROFILE_UPDATE_NOTICE_ID = "profile-update"
+
 class AppState {
     var currentUser by mutableStateOf(MockRepository.user)
         private set
@@ -402,7 +404,27 @@ class AppState {
     }
 
     fun replaceNotifications(items: List<NotificationItem>) {
-        notifications = items
+        notifications = notifications.filter { it.id == PROFILE_UPDATE_NOTICE_ID } + items
+    }
+
+    fun setProfileUpdateNotice(visible: Boolean) {
+        if (!visible) {
+            notifications = notifications.filterNot { it.id == PROFILE_UPDATE_NOTICE_ID }
+        } else if (notifications.none { it.id == PROFILE_UPDATE_NOTICE_ID }) {
+            notifications = listOf(
+                NotificationItem(
+                    id = PROFILE_UPDATE_NOTICE_ID,
+                    title = "Actualiza los datos de tu perfil",
+                    body = "Completa tus datos lo antes posible para tener una mejor experiencia en One Route.",
+                    time = "Ahora",
+                    group = "Hoy",
+                    category = NotificationCategory.SYSTEM,
+                    kind = NotificationKind.DOCUMENT,
+                    read = false,
+                    actionLabel = "Actualizar datos"
+                )
+            ) + notifications
+        }
     }
 
     fun replaceReceivedReportCases(items: List<ReceivedReportCase>) {

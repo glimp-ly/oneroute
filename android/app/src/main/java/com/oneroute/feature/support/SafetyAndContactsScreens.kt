@@ -245,7 +245,9 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: AppNavigator) {
+fun SafetyReportsScreen(
+    tripId: String?, initialTab: Int, state: AppState, nav: AppNavigator, focusedReportId: String? = null
+) {
     val context = LocalContext.current
     val messagingController = LocalMessagingController.current
     val bookingsController = LocalBookingsController.current
@@ -599,12 +601,15 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                 }
                             }
                         } else {
-                            items(state.receivedReportCases, key = { it.id }) { caseItem ->
+                            items(state.receivedReportCases.sortedByDescending { it.id == focusedReportId }, key = { it.id }) { caseItem ->
                                 val evidenceLinks = messagingController?.receivedReportEvidenceUrls?.get(caseItem.id).orEmpty()
                                 AppCard(corner = 20) {
                                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text(caseItem.tripLabel, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                        if (caseItem.id == focusedReportId) {
+                                            StatusPill("Caso de la notificación", container = PrimaryContainer, content = PrimaryBlue)
+                                        }
                                             StatusPill(
                                                 if (caseItem.defenseSubmitted) "Descargo enviado" else "${caseItem.remainingCalendarDays} dias restantes",
                                                 container = if (caseItem.defenseSubmitted) SuccessContainer else WarningContainer,

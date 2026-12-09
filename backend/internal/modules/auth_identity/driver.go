@@ -168,11 +168,13 @@ func (s *Service) reviewDriver(ctx context.Context, p driverDecision) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	var recipient uuid.UUID
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
 		user, err := setDriverDecision(ctx, tx, id, actor, isAdmin, p)
 		if err != nil {
 			return err
 		}
+		recipient = user
 		if p.Estado == "aprobado" {
 			if s.wallet == nil {
 				return unavailable()
@@ -187,6 +189,7 @@ func (s *Service) reviewDriver(ctx context.Context, p driverDecision) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	s.notifyReview(ctx, recipient, id, "driver_application_reply", "Hay una respuesta a tu postulación", "Revisa el estado de tu postulación para conducir.")
 	_, _, _, _ = s.dispatchQueuedWork(ctx)
 	return nil, nil
 }

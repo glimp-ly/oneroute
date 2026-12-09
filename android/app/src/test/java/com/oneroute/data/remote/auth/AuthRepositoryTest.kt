@@ -1,5 +1,6 @@
 package com.oneroute.data.remote.auth
 
+import com.oneroute.core.navigation.AppState
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.InMemoryTokenStore
 import com.oneroute.core.network.NetworkModule
@@ -286,9 +287,44 @@ class AuthRepositoryTest {
 
     @Test
     fun splitFullName_handlesSingleTwoAndMultipleWords() {
-        assertEquals("Ana" to "Ana", splitFullName("Ana"))
+        assertEquals("Ana" to "", splitFullName("Ana"))
         assertEquals("Ana" to "Perez", splitFullName("Ana Perez"))
         assertEquals("Ana Maria" to "Perez Diaz", splitFullName("Ana Maria Perez Diaz"))
+    }
+
+    @Test
+    fun updateProfileDetailsSavesDepartmentAndAllowsEmptySurname() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true}"""))
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"data":{"id":"123","nombres":"Glimp","apellidos":"","departamento":"15","perfil_inicial_pendiente":false}}"""
+        ))
+
+        val result = repo.updateProfileDetails(" Glimp ", "", "15") as ApiResult.Success
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("/api/v1/me", patch.path)
+        val body = com.google.gson.JsonParser.parseString(patch.body.readUtf8()).asJsonObject
+        assertEquals("Glimp", body["nombres"].asString)
+        assertEquals("", body["apellidos"].asString)
+        assertEquals("15", body["departamento"].asString)
+        assertEquals("GET", server.takeRequest().method)
+        assertFalse(result.data.perfilInicialPendiente)
+        assertFalse(ProfileDetails(result.data.nombres, result.data.apellidos, result.data.departamento).needsUpdate)
+    }
+
+    @Test
+    fun existingAccountNoticeSurvivesNotificationRefreshUntilProfileIsComplete() {
+        val state = AppState()
+        assertTrue(ProfileDetails("Glimp", displaySurname("OneRoute")).needsUpdate)
+        assertEquals("", displaySurname("OneRoute"))
+        state.setProfileUpdateNotice(true)
+        val notice = state.notifications.single { it.actionLabel == "Actualizar datos" }
+        state.markNotificationRead(notice.id)
+        state.replaceNotifications(emptyList())
+        state.setProfileUpdateNotice(true)
+        assertTrue(state.notifications.single().read)
+        state.setProfileUpdateNotice(false)
+        assertTrue(state.notifications.isEmpty())
     }
 
     @Test

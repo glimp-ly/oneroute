@@ -2,6 +2,9 @@ package com.oneroute.core.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -27,6 +30,7 @@ import com.oneroute.data.remote.routes.RoutesController
 import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.data.remote.tracking.TrackingController
 import kotlinx.coroutines.launch
+import com.oneroute.feature.auth.ProfileDetailsDialog
 import com.oneroute.feature.auth.ForgotPasswordScreen
 import com.oneroute.feature.auth.LoginScreen
 import com.oneroute.feature.auth.OnboardingScreen
@@ -87,6 +91,7 @@ fun AppNavHost(
             paymentsController?.syncWalletOverviewOnly()
             bookingsController?.syncMyBookings()
             messagingController?.syncNotifications()
+            messagingController?.syncChats()
         } else {
             paymentsController?.resetSession()
             trackingController?.resetSession()
@@ -111,11 +116,13 @@ fun AppNavHost(
         gesturesEnabled = !isAuth,
         drawerContent = {
             if (!isAuth) {
-                AppMenuDrawerContent(
-                    state = state,
-                    nav = nav,
-                    onClose = { scope.launch { drawerState.close() } }
-                )
+                CompositionLocalProvider(LocalAuthController provides authController) {
+                    AppMenuDrawerContent(
+                        state = state,
+                        nav = nav,
+                        onClose = { scope.launch { drawerState.close() } }
+                    )
+                }
             }
         }
     ) {
@@ -137,6 +144,24 @@ fun AppNavHost(
                     content = screen
                 )
             }
+            if (!isAuth && state.isAuthenticated && authController != null &&
+                (authController.profileSetupRequired || authController.profileEditorOpen)
+            ) {
+                ProfileDetailsDialog(
+                    controller = authController,
+                    onLogout = { authController.logout { nav.resetTo(Route.Login) } }
+                )
+            }
+            if (state.isAuthenticated && messagingController?.pendingSosId != null) {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Alerta SOS pendiente") },
+                    text = { Text("La alerta se enviará en cinco segundos. Puedes cancelar antes del envío.") },
+                    confirmButton = {
+                        TextButton(onClick = { messagingController.cancelPendingSos() }) { Text("Cancelar") }
+                    }
+                )
+            }
             state.activeBlockingOperation?.let { op ->
                 OperationLoadingModal(operation = op)
             }
@@ -144,7 +169,7 @@ fun AppNavHost(
     }
 }
 
-private fun Route.isAuthRoute(): Boolean = when (this) {
+internal fun Route.isAuthRoute(): Boolean = when (this) {
     Route.Splash, Route.Onboarding, Route.Login, Route.Register, is Route.VerifyEmailOtp, Route.ForgotPassword, is Route.OtpNewPassword -> true
     else -> false
 }
@@ -162,8 +187,9 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
 
         Route.Home -> HomeScreen(state, nav)
         Route.Search -> SearchTripsScreen(state, nav)
-        is Route.MyTrips -> MyTripsScreen(route.initialRole, state, nav)
+        is Route.MyTrips -> MyTripsScreen(route.initialRole, state, nav, focusedTripId = route.focusedTripId)
         Route.Profile -> ProfileScreen(state, nav)
+        is Route.ProfileUpdate -> ProfileScreen(state, nav)
 
         is Route.TripDetail -> TripDetailScreen(route.tripId, state, nav)
 
@@ -193,14 +219,17 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
         Route.Notifications -> NotificationsScreen(state, nav)
 
         Route.WalletPayments -> WalletPaymentsScreen(state, nav)
+        is Route.RefundMovement -> WalletPaymentsScreen(state, nav, focusedMovementId = route.movementId)
         Route.VehicleRegistration -> VehicleRegistrationScreen(state, nav)
+        is Route.DriverApplicationUpdate -> VehicleRegistrationScreen(state, nav, focusedApplicationId = route.applicationId)
         Route.DocumentVerification -> DocumentVerificationScreen(state, nav)
+        is Route.IdentityVerificationUpdate -> DocumentVerificationScreen(state, nav, focusedVerificationId = route.verificationId)
         Route.EmergencyContacts -> EmergencyContactsScreen(state, nav)
 
         Route.HelpCenter -> HelpCenterScreen(state, nav)
         is Route.FaqArticleDetail -> FaqArticleDetailScreen(route.articleId, state, nav)
         is Route.SupportTicketChat -> SupportTicketChatScreen(route.ticketId, state, nav)
-        is Route.SafetyReports -> SafetyReportsScreen(route.tripId, route.initialTab, state, nav)
+        is Route.SafetyReports -> SafetyReportsScreen(route.tripId, route.initialTab, state, nav, focusedReportId = route.focusedReportId)
     }
 }
 
@@ -209,16 +238,16 @@ private fun Route.dataSection(): DataSection? = when (this) {
     Route.Search -> DataSection.SEARCH_TRIPS
     is Route.TripDetail -> DataSection.TRIP_DETAIL
     is Route.MyTrips, Route.TripHistory -> DataSection.MY_TRIPS
-    Route.Profile -> DataSection.PROFILE
-    Route.WalletPayments -> DataSection.WALLET
+    Route.Profile, is Route.ProfileUpdate -> DataSection.PROFILE
+    Route.WalletPayments, is Route.RefundMovement -> DataSection.WALLET
     Route.MessagesInbox -> DataSection.CONVERSATIONS
     is Route.RideChat -> DataSection.CHAT_MESSAGES
     Route.Notifications -> DataSection.NOTIFICATIONS
     Route.HelpCenter -> DataSection.SUPPORT_TICKETS
     is Route.SupportTicketChat -> DataSection.TICKET_MESSAGES
     is Route.SafetyReports -> DataSection.SAFETY_REPORTS
-    Route.DocumentVerification -> DataSection.DOCUMENTS
-    Route.VehicleRegistration -> DataSection.VEHICLE_STATUS
+    Route.DocumentVerification, is Route.IdentityVerificationUpdate -> DataSection.DOCUMENTS
+    Route.VehicleRegistration, is Route.DriverApplicationUpdate -> DataSection.VEHICLE_STATUS
     Route.EmergencyContacts -> DataSection.EMERGENCY_CONTACTS
     else -> null
 }
@@ -227,16 +256,16 @@ private fun Route.skeletonVariant(): SkeletonVariant? = when (this) {
     Route.Splash, Route.Onboarding -> null
     Route.Login, Route.Register, is Route.VerifyEmailOtp, Route.ForgotPassword, is Route.OtpNewPassword,
     Route.CreateTrip, is Route.RateUser, is Route.CancelTrip,
-    Route.VehicleRegistration, is Route.FaqArticleDetail -> SkeletonVariant.FORM
+    Route.VehicleRegistration, is Route.DriverApplicationUpdate, is Route.FaqArticleDetail -> SkeletonVariant.FORM
     Route.Home -> SkeletonVariant.HOME
     Route.Search -> SkeletonVariant.SEARCH
     is Route.MyTrips -> SkeletonVariant.TRIPS
-    Route.Profile -> SkeletonVariant.PROFILE
+    Route.Profile, is Route.ProfileUpdate -> SkeletonVariant.PROFILE
     is Route.TripDetail, Route.MapPointPicker, Route.PublishPreview, is Route.PublishConfirmation,
     is Route.MeetingPoint, is Route.ActiveTrip, is Route.LiveNavigation, is Route.TripSummary,
-    Route.WalletPayments -> SkeletonVariant.DETAIL
+    Route.WalletPayments, is Route.RefundMovement -> SkeletonVariant.DETAIL
     Route.TripHistory, Route.MessagesInbox, Route.Notifications,
-    Route.DocumentVerification, Route.EmergencyContacts, Route.HelpCenter,
+    Route.DocumentVerification, is Route.IdentityVerificationUpdate, Route.EmergencyContacts, Route.HelpCenter,
     is Route.SafetyReports -> SkeletonVariant.LIST
     is Route.RideChat, is Route.SupportTicketChat -> SkeletonVariant.CHAT
 }

@@ -209,11 +209,21 @@ func (s *Service) reviewDNI(ctx context.Context, p decision) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var user uuid.UUID
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		return setVerificationDecision(ctx, tx, id, actor, isAdmin, p)
+		if err := setVerificationDecision(ctx, tx, id, actor, isAdmin, p); err != nil {
+			return err
+		}
+		if p.Estado != "aprobado" || s.pushNotifier == nil {
+			return nil
+		}
+		return tx.QueryRow(ctx, `SELECT usuario_id FROM verificacion_identidad WHERE id=$1`, id).Scan(&user)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if user != uuid.Nil {
+		s.notifyReview(ctx, user, id, "dni_verified", "Tu DNI fue verificado", "Consulta el estado de tu identidad en el perfil.")
 	}
 	_, _, _, _ = s.dispatchQueuedWork(ctx)
 	return nil, nil

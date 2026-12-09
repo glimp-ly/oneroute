@@ -821,13 +821,20 @@ func (s *Service) reviewAdminReport(ctx context.Context, reporteID, actor uuid.U
 			Data:     map[string]any{"reporte_id": reporteID.String(), "estado": estado},
 			SendPush: true,
 		})
+		recipientData := map[string]any{"reporte_id": reporteID.String(), "estado": estado}
+		var hasDefense bool
+		if err := repo.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM descargo WHERE reporte_id=$1 AND usuario_id=$2)`,
+			reporteID, reportadoID).Scan(&hasDefense); err == nil && hasDefense {
+			recipientData["notification_type"] = "defense_reviewed"
+			recipientData["target_id"] = reporteID.String()
+		}
 		_ = s.Notify(ctx, contracts.NotifyCmd{
 			UserID:   reportadoID,
 			Category: "sancion",
 			Title:    "Resolucion de reporte",
 			Message:  "La revision del reporte asociado a tu viaje finalizo con estado " + estado + ".",
 			Priority: "alta",
-			Data:     map[string]any{"reporte_id": reporteID.String(), "estado": estado},
+			Data:     recipientData,
 			SendPush: true,
 		})
 		_, _ = s.DispatchQueuedReports(ctx)

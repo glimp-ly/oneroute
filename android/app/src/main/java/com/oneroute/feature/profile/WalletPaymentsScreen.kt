@@ -115,7 +115,7 @@ private val withdrawMethodOptions = listOf(
 )
 
 @Composable
-fun WalletPaymentsScreen(state: AppState, nav: AppNavigator) {
+fun WalletPaymentsScreen(state: AppState, nav: AppNavigator, focusedMovementId: String? = null) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -133,7 +133,9 @@ fun WalletPaymentsScreen(state: AppState, nav: AppNavigator) {
     } else {
         listOf(WalletType.PASAJERO)
     }
-    var selectedWalletTab by remember(state.driverModeEnabled) { mutableIntStateOf(0) }
+    var selectedWalletTab by remember(state.driverModeEnabled, focusedMovementId) {
+        mutableIntStateOf(if (focusedMovementId == null) 0 else availableWallets.indexOf(WalletType.PASAJERO))
+    }
     var withdrawDialog by remember { mutableStateOf(false) }
     var withdrawAmount by remember { mutableStateOf("50") }
     var withdrawMethodCode by remember { mutableStateOf("cci") }
@@ -166,11 +168,11 @@ fun WalletPaymentsScreen(state: AppState, nav: AppNavigator) {
         WalletType.GANANCIAS -> earningsBalance
         WalletType.COMISIONES -> commissionBalance
     }
-    val filteredTxs = if (useBackend) {
+    val filteredTxs = (if (useBackend) {
         paymentsController.remoteTransactions.filter { it.walletType == activeWallet }
     } else {
         state.walletTransactions.filter { it.walletType == activeWallet }
-    }
+    }).sortedByDescending { it.id == focusedMovementId }
     val isBusy = paymentsController?.busy == true
     val lowCommissionAlert = if (useBackend) {
         state.driverModeEnabled && paymentsController.loadedFromBackend && commissionBalance <= 0.0
@@ -383,6 +385,21 @@ fun WalletPaymentsScreen(state: AppState, nav: AppNavigator) {
                 padding = PaddingValues(bottom = padding.calculateBottomPadding()),
                 listState = listState
             ) {
+                if (focusedMovementId != null) {
+                    val movement = paymentsController?.remoteTransactions?.firstOrNull { it.id == focusedMovementId }
+                    item {
+                        AppCard(container = PrimaryContainer) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Reembolso", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    movement?.let { "${it.statusLabel} · ${it.title}" }
+                                        ?: "Consulta este reembolso en los movimientos de tu billetera de pasajero.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
                 if (useBackend && !paymentsController.errorMessage.isNullOrBlank()) {
                     item {
                         AppCard(container = DangerContainer, corner = 18) {

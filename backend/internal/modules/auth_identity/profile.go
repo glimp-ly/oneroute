@@ -3,7 +3,9 @@ package authidentity
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
@@ -23,11 +25,35 @@ func (s *Service) sign(ctx context.Context, target storage.BucketTarget, file up
 	return result, err
 }
 
-func (s *Service) patchProfile(ctx context.Context, p profilePatch) (any, error) {
-	for _, v := range []*string{p.Nombres, p.Apellidos, p.Telefono} {
-		if v != nil && strings.TrimSpace(*v) == "" {
-			return nil, httpx.BadRequest("Campo de perfil vacio.")
+var departmentCode = regexp.MustCompile(`^(0[1-9]|1[0-9]|2[0-5])$`)
+
+func validateProfilePatch(p *profilePatch) error {
+	if p.Nombres != nil {
+		name := strings.TrimSpace(*p.Nombres)
+		if name == "" || utf8.RuneCountInString(name) > 120 {
+			return httpx.BadRequest("Ingresa un nombre de hasta 120 caracteres.")
 		}
+		p.Nombres = &name
+	}
+	if p.Apellidos != nil {
+		lastName := strings.TrimSpace(*p.Apellidos)
+		if utf8.RuneCountInString(lastName) > 120 {
+			return httpx.BadRequest("Ingresa un apellido de hasta 120 caracteres.")
+		}
+		p.Apellidos = &lastName
+	}
+	if p.Telefono != nil && strings.TrimSpace(*p.Telefono) == "" {
+		return httpx.BadRequest("El teléfono no puede estar vacío.")
+	}
+	if p.Departamento != nil && (p.Nombres == nil || !departmentCode.MatchString(*p.Departamento)) {
+		return httpx.BadRequest("Ingresa tu nombre y selecciona un departamento válido.")
+	}
+	return nil
+}
+
+func (s *Service) patchProfile(ctx context.Context, p profilePatch) (any, error) {
+	if err := validateProfilePatch(&p); err != nil {
+		return nil, err
 	}
 	user, _ := auth.UserIDFromContext(ctx)
 	var photo *string

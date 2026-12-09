@@ -168,6 +168,7 @@ func NewRouter(deps AppDependencies) http.Handler {
 				msgSvc.SetDashboardURL(dashboardURL)
 				if authSvc != nil {
 					authSvc.SetReportDispatcher(msgSvc)
+					authSvc.SetPushProvider(deps.PushProvider)
 				}
 				chatHandler = msgSvc.HandleWSMessage
 				notificationPort = msgSvc
@@ -411,6 +412,10 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 	pool, err := db.NewPool(ctx, cfg.DB.DatabaseURL, cfg.App.Timezone)
 	if err != nil {
 		return nil, fmt.Errorf("init db pool: %w", err)
+	}
+
+	if push, ok := selected.push.(*fcmPush); ok {
+		push.devices = authidentity.NewRepository(pool)
 	}
 
 	store, err := storage.NewS3Storage(ctx, storage.S3Config{

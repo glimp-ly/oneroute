@@ -108,10 +108,11 @@ type upload struct {
 }
 
 type profilePatch struct {
-	Nombres   *string `json:"nombres"`
-	Apellidos *string `json:"apellidos"`
-	Telefono  *string `json:"telefono"`
-	Foto      *upload `json:"foto_perfil"`
+	Nombres      *string `json:"nombres"`
+	Apellidos    *string `json:"apellidos"`
+	Telefono     *string `json:"telefono"`
+	Foto         *upload `json:"foto_perfil"`
+	Departamento *string `json:"departamento"`
 }
 
 type contactFields struct {

@@ -11,8 +11,9 @@ sealed interface Route {
 
     data object Home : Route
     data object Search : Route
-    data class MyTrips(val initialRole: Int = 0) : Route
+    data class MyTrips(val initialRole: Int = 0, val focusedTripId: String? = null) : Route
     data object Profile : Route
+    data class ProfileUpdate(val userId: String) : Route
 
     data class TripDetail(val tripId: String) : Route
 
@@ -34,12 +35,19 @@ sealed interface Route {
     data object Notifications : Route
 
     data object WalletPayments : Route
+    data class RefundMovement(val movementId: String) : Route
     data object VehicleRegistration : Route
+    data class DriverApplicationUpdate(val applicationId: String) : Route
     data object DocumentVerification : Route
+    data class IdentityVerificationUpdate(val verificationId: String) : Route
     data object EmergencyContacts : Route
 
     data object HelpCenter : Route
     data class FaqArticleDetail(val articleId: String) : Route
     data class SupportTicketChat(val ticketId: String) : Route
-    data class SafetyReports(val tripId: String? = null, val initialTab: Int = 0) : Route
+    data class SafetyReports(
+        val tripId: String? = null,
+        val initialTab: Int = 0,
+        val focusedReportId: String? = null
+    ) : Route
 }

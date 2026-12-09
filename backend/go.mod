@@ -14,6 +14,7 @@ require (
 	github.com/jackc/pgx/v5 v5.7.2
 	github.com/joho/godotenv v1.5.1
 	golang.org/x/crypto v0.32.0
+	golang.org/x/oauth2 v0.26.0
 )
 
 require (

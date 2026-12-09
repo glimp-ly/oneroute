@@ -78,7 +78,7 @@ import com.oneroute.data.remote.auth.parsedVehicles
 import kotlinx.coroutines.launch
 
 @Composable
-fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
+fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator, focusedApplicationId: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val authController = LocalAuthController.current
@@ -249,6 +249,20 @@ fun VehicleRegistrationScreen(state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         ScreenList(padding, modifier = Modifier.imePadding()) {
+            if (focusedApplicationId != null) {
+                item {
+                    AppCard(container = PrimaryContainer) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Postulación para conducir", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (driverStatus?.id == focusedApplicationId) "El estado actualizado aparece a continuación."
+                                else "Aquí puedes consultar el estado y los documentos de tu expediente actual.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
             item {
                 AppCard(corner = 24) {
                     VehicleBannerCanvas(

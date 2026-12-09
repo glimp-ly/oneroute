@@ -93,8 +93,12 @@ func (h *Handler) device(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, err)
 		return
 	}
-	user, _ := auth.UserIDFromContext(r.Context())
-	_, err := saveDevice(r.Context(), h.service.repo.pool, user, d)
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.Unauthorized("Inicia sesión para registrar el dispositivo."))
+		return
+	}
+	err := h.service.repo.registerSessionDevice(r.Context(), claims.UserID, claims.SessionID, d)
 	respond(w, nil, err)
 }
 

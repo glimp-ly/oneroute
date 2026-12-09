@@ -4,6 +4,9 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.network.ApiResult
+import com.oneroute.core.notifications.NotificationDispatcher
+import com.oneroute.core.notifications.NotificationPayload
+import com.oneroute.core.notifications.NotificationType
 import com.oneroute.data.model.NotificationCategory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
@@ -154,6 +157,30 @@ class MessagingRepositoryTest {
         val reply = server.takeRequest()
         assertEquals("POST", reply.method)
         assertEquals("/support/tickets/$ticketId/messages", reply.path)
+    }
+
+    @Test
+    fun cancelarSosPendienteNoLlamaAlBackend() = runTest {
+        val posted = mutableListOf<NotificationPayload>()
+        val notifications = object : NotificationDispatcher {
+            override fun dispatch(payload: NotificationPayload): Boolean {
+                posted += payload
+                return true
+            }
+
+            override fun dismiss(type: NotificationType, eventId: String) = Unit
+        }
+        val controller = MessagingController(authenticatedState(), repository, this, notifications)
+        val tripId = "11111111-1111-4111-8111-111111111111"
+        val result = CompletableDeferred<Boolean>()
+
+        controller.triggerSos(tripId, -12.1, -77.0, null) { sent, _ -> result.complete(sent) }
+        controller.cancelPendingSos()
+
+        assertFalse(result.await())
+        assertEquals(0, server.requestCount)
+        assertEquals(NotificationType.EMERGENCY_PENDING, posted.single().type)
+        assertEquals(tripId, posted.single().destination()?.targetId)
     }
 
     private fun reportReservation() = ReportReservation(

@@ -143,10 +143,23 @@ func TestAccountLifecycleIntegration(t *testing.T) {
 		t.Fatal("Credenciales incompletas.")
 	}
 	var me struct {
-		Verified bool `json:"correo_verificado"`
+		Verified   bool   `json:"correo_verificado"`
+		Pending    bool   `json:"perfil_inicial_pendiente"`
+		Department string `json:"departamento"`
+		Surname    string `json:"apellidos"`
 	}
 	if json.Unmarshal(must("GET", "/me", session.AccessToken, nil), &me) != nil || !me.Verified {
 		t.Fatal("El correo sigue sin verificar.")
+	}
+	if !me.Pending || me.Department != "" {
+		t.Fatal("La cuenta nueva debe completar su perfil.")
+	}
+	must("PATCH", "/me", session.AccessToken, map[string]string{
+		"nombres": "Prueba", "apellidos": "", "departamento": "15",
+	})
+	if json.Unmarshal(must("GET", "/me", session.AccessToken, nil), &me) != nil ||
+		me.Pending || me.Department != "15" || me.Surname != "" {
+		t.Fatal("Los datos iniciales del perfil no quedaron guardados.")
 	}
 	must("POST", "/me/device", session.AccessToken, Device{Identificador: "test", Plataforma: "android"})
 	var userID uuid.UUID

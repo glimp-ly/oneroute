@@ -95,12 +95,22 @@ func buildProviders(cfg *config.Config, hub *realtime.Hub, logger *slog.Logger) 
 	if settings.PaymentProvider != "mock" {
 		return appProviders{}, fmt.Errorf("PAYMENT_PROVIDER=%s: adaptador no implementado", settings.PaymentProvider)
 	}
-	if settings.PushProvider != "mock" {
+	switch settings.PushProvider {
+	case "mock":
+		if useMocks {
+			selected.push = realtime.NewMockPushProvider(hub, logger)
+		}
+	case "fcm":
+		push, err := newFCMPush(settings.FCMCredentialsJSON)
+		if err != nil {
+			return appProviders{}, fmt.Errorf("PUSH_PROVIDER=fcm: %w", err)
+		}
+		selected.push = push
+	default:
 		return appProviders{}, fmt.Errorf("PUSH_PROVIDER=%s: adaptador no implementado", settings.PushProvider)
 	}
 	if useMocks {
 		selected.payment = providers.NewMockPaymentGateway(settings.PaymentMockDefaultResult)
-		selected.push = realtime.NewMockPushProvider(hub, logger)
 	}
 	return selected, nil
 }

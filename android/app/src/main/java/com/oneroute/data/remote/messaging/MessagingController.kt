@@ -5,11 +5,18 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.PresignedFileUploader
+import com.oneroute.core.network.RealtimeWebSocketClient
+import com.oneroute.core.notifications.EmergencyAlertWindow
+import com.oneroute.core.notifications.NotificationDispatcher
+import com.oneroute.core.notifications.NotificationPayload
+import com.oneroute.core.notifications.NotificationType
+import com.oneroute.core.notifications.notificationUuid
 import com.oneroute.data.model.UserReportRecord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +29,10 @@ val LocalMessagingController = staticCompositionLocalOf<MessagingController?> { 
 class MessagingController(
     private val state: AppState,
     private val repository: MessagingRepository,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val notifications: NotificationDispatcher? = null,
+    private val webSocketClient: RealtimeWebSocketClient? = null,
+    private val isChatVisible: (String) -> Boolean = { false }
 ) {
     var supportTickets by mutableStateOf<List<SupportTicketRemoteDto>>(emptyList())
         private set
@@ -39,7 +49,50 @@ class MessagingController(
     var receivedReportEvidenceUrls by mutableStateOf<Map<String, List<String>>>(emptyMap())
         private set
 
+    var pendingSosId by mutableStateOf<String?>(null)
+        private set
+    private var sendingSos = false
+    private var chatRooms: Set<String> = emptySet()
+
+    init {
+        webSocketClient?.let { socket ->
+            scope.launch {
+                snapshotFlow {
+                    if (state.isAuthenticated) {
+                        state.conversations.asSequence()
+                            .filter { it.active }
+                            .mapNotNull { notificationUuid(it.id) }
+                            .map { "reservation:$it" }
+                            .toSet()
+                    } else emptySet()
+                }.collect { activeRooms ->
+                    (chatRooms - activeRooms).forEach(socket::unsubscribe)
+                    (activeRooms - chatRooms).forEach(socket::subscribe)
+                    chatRooms = activeRooms
+                }
+            }
+            scope.launch {
+                socket.events.collect { event ->
+                    if (!state.isAuthenticated) return@collect
+                    val payload = event.toChatNotification(state.remoteUserId, chatRooms) ?: return@collect
+                    notifications?.dispatch(payload)
+                    if (isChatVisible(payload.targetId)) syncChatMessages(payload.targetId)
+                }
+            }
+        }
+    }
+
+    fun cancelPendingSos() {
+        pendingSosId?.let { eventId ->
+            EmergencyAlertWindow.cancel(eventId)
+            notifications?.dismiss(NotificationType.EMERGENCY_PENDING, eventId)
+        }
+    }
+
     fun resetSession() {
+        cancelPendingSos()
+        chatRooms.forEach { webSocketClient?.unsubscribe(it) }
+        chatRooms = emptySet()
         supportTickets = emptyList()
         ticketThreads = emptyMap()
         ticketErrors = emptyMap()
@@ -50,15 +103,17 @@ class MessagingController(
     }
 
     fun syncChats() {
-        if (!state.isAuthenticated) return
+        val ownerId = state.remoteUserId ?: return
         scope.launch {
             var succeeded = false
             state.beginSectionLoad(DataSection.CONVERSATIONS)
             try {
                 when (val res = repository.fetchChats()) {
                     is ApiResult.Success -> {
-                        state.replaceConversations(res.data)
-                        succeeded = true
+                        if (state.remoteUserId == ownerId) {
+                            state.replaceConversations(res.data)
+                            succeeded = true
+                        }
                     }
                     is ApiResult.Failure -> Unit
                 }
@@ -69,6 +124,7 @@ class MessagingController(
     }
 
     fun syncChatMessages(reservaId: String) {
+        val ownerId = state.remoteUserId ?: return
         if (!state.isAuthenticated || !isValidUuid(reservaId)) return
         scope.launch {
             val needSkeleton = state.conversations.firstOrNull { it.id == reservaId }?.messages.isNullOrEmpty()
@@ -77,8 +133,10 @@ class MessagingController(
             try {
                 when (val res = repository.fetchChatMessages(reservaId, state.remoteUserId)) {
                     is ApiResult.Success -> {
-                        state.replaceConversationMessages(reservaId, res.data)
-                        succeeded = true
+                        if (ownerId == state.remoteUserId) {
+                            state.replaceConversationMessages(reservaId, res.data)
+                            succeeded = true
+                        }
                     }
                     is ApiResult.Failure -> Unit
                 }
@@ -215,41 +273,56 @@ class MessagingController(
         reservaId: String? = null,
         onResult: (Boolean, String) -> Unit
     ) {
-        if (!state.isAuthenticated || !isValidUuid(viajeId)) {
-            onResult(true, "Alerta SOS activada")
+        val ownerId = notificationUuid(state.remoteUserId)
+        if (!state.isAuthenticated || ownerId == null || notificationUuid(viajeId) == null) {
+            onResult(false, "Necesitas una sesión y un viaje activo para enviar la alerta.")
             return
         }
+        if (pendingSosId != null || sendingSos) return
+        val payload = NotificationPayload(
+            type = NotificationType.EMERGENCY_PENDING,
+            targetId = viajeId,
+            recipientUserId = ownerId
+        )
+        val eventId = payload.eventId
+        sendingSos = true
+        EmergencyAlertWindow.register(eventId)
+        val posted = notifications?.dispatch(payload) == true
+        if (posted) pendingSosId = eventId
+
         scope.launch {
-            busy = true
-            state.beginBlockingOperation(
-                title = "Activando alerta SOS...",
-                subtitle = "Notificando a central y contactos de emergencia",
-                badge = "Emergencia SOS"
-            )
+            var blocking = false
             try {
-                when (
-                    val res = repository.triggerSos(
-                        viajeId = viajeId,
-                        lat = lat,
-                        lng = lng,
-                        description = description,
-                        reservaId = reservaId?.takeIf(::isValidUuid)
-                    )
-                ) {
-                    is ApiResult.Success -> {
-                        state.endBlockingOperation()
-                        busy = false
-                        onResult(true, "Alerta SOS enviada a central y contactos")
-                    }
-                    is ApiResult.Failure -> {
-                        state.endBlockingOperation()
-                        busy = false
-                        onResult(false, res.error.message)
-                    }
+                if (posted && EmergencyAlertWindow.waitForCancellation(eventId)) {
+                    onResult(false, "Cancelaste el envío de la alerta SOS.")
+                    return@launch
+                }
+                EmergencyAlertWindow.close(eventId)
+                pendingSosId = null
+                notifications?.dismiss(NotificationType.EMERGENCY_PENDING, eventId)
+                if (!state.isAuthenticated || !ownerId.equals(state.remoteUserId, ignoreCase = true)) return@launch
+                blocking = true
+                state.beginBlockingOperation(
+                    title = "Enviando alerta SOS…",
+                    subtitle = "Solicitando el aviso a la central y a tus contactos.",
+                    badge = "Emergencia SOS"
+                )
+                when (val res = repository.triggerSos(
+                    viajeId = viajeId,
+                    lat = lat,
+                    lng = lng,
+                    description = description,
+                    reservaId = reservaId?.takeIf(::isValidUuid)
+                )) {
+                    is ApiResult.Success -> onResult(true, "La central recibió tu alerta SOS.")
+                    is ApiResult.Failure -> onResult(false, res.error.message)
                 }
             } finally {
-                state.endBlockingOperation()
-                busy = false
+                if (blocking) state.endBlockingOperation()
+                EmergencyAlertWindow.close(eventId)
+                notifications?.dismiss(NotificationType.EMERGENCY_PENDING, eventId)
+                pendingSosId = null
+                sendingSos = false
             }
         }
     }

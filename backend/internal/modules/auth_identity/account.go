@@ -45,7 +45,7 @@ func validateRegistrationConsents(consents []consent) error {
 func (s *Service) register(ctx context.Context, req registration) (any, error) {
 	req.Correo = strings.ToLower(strings.TrimSpace(req.Correo))
 	addr, err := mail.ParseAddress(req.Correo)
-	if err != nil || addr.Address != req.Correo || strings.TrimSpace(req.Nombres) == "" || strings.TrimSpace(req.Apellidos) == "" || !validPassword(req.Password) || len(req.Consentimientos) == 0 {
+	if err != nil || addr.Address != req.Correo || strings.TrimSpace(req.Nombres) == "" || !validPassword(req.Password) || len(req.Consentimientos) == 0 {
 		return nil, httpx.BadRequest("Datos de registro incompletos o invalidos.")
 	}
 	if err := validateRegistrationConsents(req.Consentimientos); err != nil {

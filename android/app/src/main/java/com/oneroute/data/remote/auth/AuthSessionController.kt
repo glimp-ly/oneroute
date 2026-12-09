@@ -12,6 +12,9 @@ import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.PresignedFileUploader
 import com.oneroute.core.network.RealtimeWebSocketClient
+import com.oneroute.core.notifications.NotificationDispatcher
+import com.oneroute.core.notifications.NotificationPayload
+import com.oneroute.core.notifications.NotificationType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,8 +35,22 @@ class AuthSessionController(
     private val state: AppState,
     private val repository: AuthRepository,
     private val webSocketClient: RealtimeWebSocketClient,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val notifications: NotificationDispatcher? = null
 ) {
+    var profileDetails by mutableStateOf(ProfileDetails())
+        private set
+    var profileSetupRequired by mutableStateOf(false)
+        private set
+    var profileEditorOpen by mutableStateOf(false)
+        private set
+    var profileSaveBusy by mutableStateOf(false)
+        private set
+    private var profileRevision = 0
+
+    fun openProfileEditor() { profileEditorOpen = true }
+    fun closeProfileEditor() { profileEditorOpen = false }
+
     var profilePhotoUrl by mutableStateOf<String?>(null)
         private set
     var identityStatus by mutableStateOf<DniStatusResponseDto?>(null)
@@ -98,7 +115,7 @@ class AuthSessionController(
                     is ApiResult.Success -> {
                         val data = result.data
                         val user = data.user
-                        val fullName = listOfNotNull(user?.nombres, user?.apellidos)
+                        val fullName = listOfNotNull(user?.nombres, user?.apellidos?.let(::displaySurname))
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                         val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
@@ -189,7 +206,9 @@ class AuthSessionController(
                     is ApiResult.Success -> {
                         val data = result.data
                         val user = data.user
-                        val fullName = listOfNotNull(user?.nombres, user?.apellidos)
+                        profileSetupRequired = data.isNewUser
+                        profileDetails = ProfileDetails(user?.nombres.orEmpty(), displaySurname(user?.apellidos.orEmpty()))
+                        val fullName = listOfNotNull(user?.nombres, user?.apellidos?.let(::displaySurname))
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                         val totalTrips = (user?.totalViajesPasajero ?: 0) + (user?.totalViajesConductor ?: 0)
@@ -265,7 +284,9 @@ class AuthSessionController(
                     is ApiResult.Success -> {
                         val data = result.data
                         val user = data.user
-                        val resolvedName = listOfNotNull(user?.nombres, user?.apellidos)
+                        profileSetupRequired = true
+                        profileDetails = ProfileDetails(user?.nombres.orEmpty(), user?.apellidos.orEmpty())
+                        val resolvedName = listOfNotNull(user?.nombres, user?.apellidos?.let(::displaySurname))
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                             .ifBlank { fullName.trim() }
@@ -435,19 +456,43 @@ class AuthSessionController(
         }
     }
 
-    fun updateProfileName(
-        fullName: String,
-        onResult: (Boolean, String) -> Unit
+    fun updateProfileDetails(
+        name: String,
+        surname: String,
+        department: String,
+        onResult: (String?) -> Unit
     ) {
+        val userId = state.remoteUserId ?: return
+        if (profileSaveBusy) return
+        profileSaveBusy = true
+        val revision = ++profileRevision
         scope.launch {
-            when (val result = repository.updateProfileName(fullName)) {
-                is ApiResult.Success -> {
-                    applyMeProfile(result.data, fallbackName = fullName.trim())
-                    onResult(true, "Perfil actualizado")
+            try {
+                val result = repository.updateProfileDetails(name, surname, department)
+                if (revision != profileRevision || userId != state.remoteUserId) return@launch
+                when (result) {
+                    is ApiResult.Success -> {
+                        val profile = result.data
+                        if (profile.id != userId || profile.departamento != department ||
+                            profile.nombres.isBlank() || profile.perfilInicialPendiente
+                        ) {
+                            onResult("El servidor no confirmó los datos. Vuelve a intentar.")
+                            return@launch
+                        }
+                        profileSetupRequired = false
+                        applyMeProfile(profile)
+                        closeProfileEditor()
+                        notifications?.dispatch(NotificationPayload(
+                            type = NotificationType.PROFILE_UPDATED,
+                            targetId = userId,
+                            recipientUserId = userId
+                        ))
+                        onResult(null)
+                    }
+                    is ApiResult.Failure -> onResult(result.error.message)
                 }
-                is ApiResult.Failure -> {
-                    onResult(false, result.error.message)
-                }
+            } finally {
+                if (revision == profileRevision) profileSaveBusy = false
             }
         }
     }
@@ -1112,17 +1157,26 @@ class AuthSessionController(
     }
 
     private fun clearLocalState() {
+        profileRevision++
+        profileDetails = ProfileDetails()
+        profileSetupRequired = false
+        profileEditorOpen = false
+        profileSaveBusy = false
         profilePhotoUrl = null
         identityStatus = null
         driverStatus = null
         uploadBusy = false
     }
 
-    private fun applyMeProfile(me: MeProfileDto, fallbackName: String = "") {
-        val fullName = listOf(me.nombres, me.apellidos)
+    private fun applyMeProfile(me: MeProfileDto) {
+        val surname = if (me.departamento.isNullOrBlank()) displaySurname(me.apellidos) else me.apellidos
+        profileDetails = ProfileDetails(me.nombres, surname, me.departamento)
+        profileSetupRequired = me.perfilInicialPendiente ||
+            (profileSetupRequired && me.departamento.isNullOrBlank())
+        state.setProfileUpdateNotice(!profileSetupRequired && profileDetails.needsUpdate)
+        val fullName = listOf(me.nombres, surname)
             .filter { it.isNotBlank() }
             .joinToString(" ")
-            .ifBlank { fallbackName }
         profilePhotoUrl = me.fotoPerfil?.takeIf { it.isNotBlank() }
         val hasEnrichedFields = me.roles.isNotEmpty() ||
             me.driverApproved ||
@@ -1157,8 +1211,11 @@ class AuthSessionController(
 
     private suspend fun fetchAndApplyProfile(): Boolean {
         if (!repository.hasStoredSession()) return false
+        val revision = profileRevision
+        val userId = state.remoteUserId
         return when (val result = repository.getMe()) {
             is ApiResult.Success -> {
+                if (revision != profileRevision || userId != state.remoteUserId || profileSaveBusy) return false
                 applyMeProfile(result.data)
                 true
             }

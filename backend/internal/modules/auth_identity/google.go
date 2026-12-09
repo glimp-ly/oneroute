@@ -26,10 +26,10 @@ import (
 )
 
 const (
-	defaultGoogleJWKSURL        = "https://www.googleapis.com/oauth2/v3/certs"
-	defaultGoogleCacheTTL       = time.Hour
+	defaultGoogleJWKSURL         = "https://www.googleapis.com/oauth2/v3/certs"
+	defaultGoogleCacheTTL        = time.Hour
 	defaultGoogleRefreshCooldown = 30 * time.Second
-	maxGoogleJWKSBytes          = 1 << 20
+	maxGoogleJWKSBytes           = 1 << 20
 )
 
 // GoogleIdentity holds the verified identity attributes extracted from a Google ID token.
@@ -354,15 +354,14 @@ func audienceMatches(tokenAud jwt.ClaimStrings, allowed []string) bool {
 func resolveGoogleNames(givenName, familyName, fullName, email string) (string, string) {
 	first := truncateRunes(strings.TrimSpace(givenName), 120)
 	last := truncateRunes(strings.TrimSpace(familyName), 120)
-	if first != "" && last != "" {
-		return first, last
-	}
-	parts := strings.Fields(strings.TrimSpace(fullName))
-	if first == "" && len(parts) > 0 {
-		first = truncateRunes(parts[0], 120)
-	}
-	if last == "" && len(parts) > 1 {
-		last = truncateRunes(strings.Join(parts[1:], " "), 120)
+	if first == "" {
+		parts := strings.Fields(fullName)
+		if len(parts) > 0 {
+			first = truncateRunes(parts[0], 120)
+		}
+		if last == "" && len(parts) > 1 {
+			last = truncateRunes(strings.Join(parts[1:], " "), 120)
+		}
 	}
 	if first == "" {
 		local, _, _ := strings.Cut(strings.TrimSpace(email), "@")
@@ -371,9 +370,6 @@ func resolveGoogleNames(givenName, familyName, fullName, email string) (string, 
 			local = "Usuario"
 		}
 		first = truncateRunes(local, 120)
-	}
-	if last == "" {
-		last = "OneRoute"
 	}
 	return first, last
 }

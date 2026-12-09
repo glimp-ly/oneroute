@@ -189,8 +189,9 @@ func TestResolveGoogleNames(t *testing.T) {
 	}{
 		{"given and family", "Ana Maria", "Perez Diaz", "Ana Maria Perez Diaz", "ana@example.com", "Ana Maria", "Perez Diaz"},
 		{"full name only", "", "", "Carlos Mendoza", "carlos@example.com", "Carlos", "Mendoza"},
-		{"single name fallback", "", "", "Valeria", "valeria@example.com", "Valeria", "OneRoute"},
-		{"email only fallback", "", "", "", "viajero@example.com", "viajero", "OneRoute"},
+		{"given name with multiple words", "Ana Maria", "", "Ana Maria", "ana@example.com", "Ana Maria", ""},
+		{"single name fallback", "", "", "Valeria", "valeria@example.com", "Valeria", ""},
+		{"email only fallback", "", "", "", "viajero@example.com", "viajero", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -58,7 +58,9 @@ import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.PROFILE_UPDATE_NOTICE_ID
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.PrimaryBlue
@@ -83,6 +85,7 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
         }
     }
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
+    val authController = LocalAuthController.current
     val all = state.notifications
     val chips = remember(all) {
         val tripsCount = all.count { it.category == NotificationCategory.TRIPS }
@@ -147,6 +150,8 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                 }
             }
 
+            item { DeviceNotificationControls(state.remoteUserId) }
+
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(chips, key = { idx, _ -> idx }) { idx, label ->
@@ -168,11 +173,13 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                         item = item,
                         onTap = {
                             state.markNotificationRead(item.id)
+                            if (item.id == PROFILE_UPDATE_NOTICE_ID) authController?.openProfileEditor()
                             item.supportTicketId?.let { nav.navigate(Route.SupportTicketChat(it)) }
                         },
                         onAction = { label ->
                             state.markNotificationRead(item.id)
                             when (label) {
+                                "Actualizar datos" -> authController?.openProfileEditor()
                                 "Ver chat de soporte" -> item.supportTicketId?.let {
                                     nav.navigate(Route.SupportTicketChat(it))
                                 }

@@ -92,6 +92,8 @@ data class OtpVerifyRequestDto(
 )
 
 data class MeProfileDto(
+    @SerializedName("departamento") val departamento: String? = null,
+    @SerializedName("perfil_inicial_pendiente") val perfilInicialPendiente: Boolean = false,
     @SerializedName("id") val id: String = "",
     @SerializedName("nombres") val nombres: String = "",
     @SerializedName("apellidos") val apellidos: String = "",
@@ -116,6 +118,7 @@ data class UploadMetadataDto(
 )
 
 data class ProfilePatchRequestDto(
+    @SerializedName("departamento") val departamento: String? = null,
     @SerializedName("nombres") val nombres: String? = null,
     @SerializedName("apellidos") val apellidos: String? = null,
     @SerializedName("telefono") val telefono: String? = null,

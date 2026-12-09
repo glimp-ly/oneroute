@@ -444,6 +444,17 @@ func (s *Service) reviewAdminTicket(ctx context.Context, ticketID, actor uuid.UU
 	if notif != nil && s.hub != nil && ownerID != uuid.Nil {
 		s.hub.Publish(realtime.UserRoom(ownerID), "notification.created", notif)
 	}
+	if notif != nil && respuesta != "" && s.pushProvider != nil && ownerID != uuid.Nil {
+		pref, err := s.repo.GetNotificationEffectivePreference(ctx, ownerID, ticketReviewNotificationCategory)
+		if err == nil && pref.PushEnabled {
+			if err := s.pushProvider.SendPush(ctx, ownerID, notif.Titulo, notif.Mensaje, ticketReviewNotificationCategory, map[string]any{
+				"notification_type": "ticket_reply", "target_id": ticketID.String(), "event_id": notif.ID.String(),
+			}); err != nil {
+				s.logger.Warn("no se pudo enviar el aviso FCM del ticket", "ticket_id", ticketID.String())
+			}
+		}
+	}
+
 	if estado == "resuelto" || estado == "cerrado" {
 		_, _ = s.DispatchQueuedReports(ctx)
 	}
