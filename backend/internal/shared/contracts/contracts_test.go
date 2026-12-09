@@ -80,6 +80,10 @@ func (s *tripPortStub) UpdateGPSProgress(ctx context.Context, tx pgx.Tx, viajeID
 	return nil
 }
 
+func (s *tripPortStub) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error {
+	return nil
+}
+
 var _ TripPort = (*tripPortStub)(nil)
 
 type bookingPortStub struct{}
@@ -124,6 +128,16 @@ func (s *bookingPortStub) MarkReservationCompleted(ctx context.Context, tx pgx.T
 
 func (s *bookingPortStub) CancelReservation(ctx context.Context, tx pgx.Tx, reservaID, actorID uuid.UUID, reason string) error {
 	return nil
+}
+
+func (s *bookingPortStub) CreateConfirmedReservationFromDemand(ctx context.Context, tx pgx.Tx, cmd DirectReservationCmd) (*DirectReservationResult, error) {
+	return &DirectReservationResult{
+		ReservaID:  uuid.New(),
+		Codigo:     "RES-DEM-1",
+		ViajeID:    cmd.ViajeID,
+		PasajeroID: cmd.PasajeroID,
+		Estado:     "confirmada",
+	}, nil
 }
 
 var _ BookingPort = (*bookingPortStub)(nil)

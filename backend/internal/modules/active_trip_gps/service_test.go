@@ -227,6 +227,10 @@ func (f *fakeTrip) UpdateGPSProgress(_ context.Context, _ pgx.Tx, _ uuid.UUID, e
 	return nil
 }
 
+func (f *fakeTrip) RebuildOperationalRoute(context.Context, uuid.UUID) error {
+	return nil
+}
+
 // fakeBooking implementa BookingPort con contadores de las transiciones usadas.
 type fakeBooking struct {
 	completadas   int
@@ -271,6 +275,16 @@ func (f *fakeBooking) MarkReservationCompleted(context.Context, pgx.Tx, uuid.UUI
 func (f *fakeBooking) CancelReservation(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, string) error {
 	f.cancelaciones++
 	return nil
+}
+
+func (f *fakeBooking) CreateConfirmedReservationFromDemand(_ context.Context, _ pgx.Tx, cmd contracts.DirectReservationCmd) (*contracts.DirectReservationResult, error) {
+	return &contracts.DirectReservationResult{
+		ReservaID:  uuid.New(),
+		Codigo:     "RES-DEM-FAKE",
+		ViajeID:    cmd.ViajeID,
+		PasajeroID: cmd.PasajeroID,
+		Estado:     "confirmada",
+	}, nil
 }
 
 // fakeWallet implementa WalletPort registrando creditos, liquidaciones y propinas.

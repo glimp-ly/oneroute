@@ -23,6 +23,8 @@ type TripPort interface {
 	TransitionTripState(ctx context.Context, tx pgx.Tx, viajeID, driverID uuid.UUID, allowedFrom []string, toState string) error
 	// UpdateGPSProgress persists the last known position, route fraction, and GPS reliability flag of a trip inside tx.
 	UpdateGPSProgress(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID, ubicacionEWKT string, fraccionAvance float64, gpsConfiable bool) error
+	// RebuildOperationalRoute recomputes the trip's operational polyline from its active stops so accepted pickups/dropoffs extend or route cleanly through the passenger points.
+	RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error
 }
 
 // TripSnapshot provides a read-only projection of a trip needed by search_bookings and active_trip_gps.
@@ -74,6 +76,8 @@ type BookingPort interface {
 	MarkReservationCompleted(ctx context.Context, tx pgx.Tx, reservaID uuid.UUID) error
 	// CancelReservation cancels a single reservation for its passenger or the trip driver and logs the event.
 	CancelReservation(ctx context.Context, tx pgx.Tx, reservaID, actorID uuid.UUID, reason string) error
+	// CreateConfirmedReservationFromDemand creates an already-confirmed reservation and chat when a driver accepts queued passengers from a shared route request.
+	CreateConfirmedReservationFromDemand(ctx context.Context, tx pgx.Tx, cmd DirectReservationCmd) (*DirectReservationResult, error)
 }
 
 // AcceptRequestCmd carries the trip-validated parameters needed by search_bookings
@@ -104,6 +108,34 @@ type HoldReservationResult struct {
 	AsientosReservados int       `json:"asientos_reservados"`
 	PrecioTotal        float64   `json:"precio_total"`
 	HoldExpiraAt       time.Time `json:"hold_expira_at"`
+}
+
+// DirectReservationCmd carries parameters to confirm a reservation directly from a passenger demand route request.
+type DirectReservationCmd struct {
+	ViajeID              uuid.UUID  `json:"viaje_id"`
+	PasajeroID           uuid.UUID  `json:"pasajero_id"`
+	DriverID             uuid.UUID  `json:"driver_id"`
+	MonedaID             uuid.UUID  `json:"moneda_id"`
+	ParadaRecogidaID     *uuid.UUID `json:"parada_recogida_id"`
+	ParadaDestinoID      *uuid.UUID `json:"parada_destino_id"`
+	Pickup               geo.Point  `json:"pickup"`
+	Dropoff              geo.Point  `json:"dropoff"`
+	NombreRecogida       string     `json:"nombre_recogida"`
+	NombreDestino        string     `json:"nombre_destino"`
+	FraccionRecogida     float64    `json:"fraccion_recogida"`
+	FraccionDestino      float64    `json:"fraccion_destino"`
+	DistanciaReservadaKm float64    `json:"distancia_reservada_km"`
+	AsientosReservados   int        `json:"asientos_reservados"`
+	PrecioTotal          float64    `json:"precio_total"`
+}
+
+// DirectReservationResult returns the confirmed reservation created from a passenger demand pool.
+type DirectReservationResult struct {
+	ReservaID  uuid.UUID `json:"reserva_id"`
+	Codigo     string    `json:"codigo"`
+	ViajeID    uuid.UUID `json:"viaje_id"`
+	PasajeroID uuid.UUID `json:"pasajero_id"`
+	Estado     string    `json:"estado"`
 }
 
 // CancelledBookingInfo describes a reservation cancelled as part of a trip-level cancellation.
