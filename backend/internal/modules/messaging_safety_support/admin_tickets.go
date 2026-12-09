@@ -454,6 +454,17 @@ func (s *Service) reviewAdminTicket(ctx context.Context, ticketID, actor uuid.UU
 	}, nil
 }
 
+// Las respuestas y cambios de estado son avisos del hilo de soporte.
+const ticketReviewNotificationCategory = "chat"
+
+const updateTicketReviewStateSQL = `
+	UPDATE ticket_soporte
+	SET estado = $2::text,
+	    asignado_a = COALESCE(asignado_a, $3),
+	    updated_at = NOW(),
+	    cerrado_at = CASE WHEN $2::text IN ('resuelto', 'cerrado') THEN NOW() ELSE NULL END
+	WHERE id = $1`
+
 func (r *Repository) reviewTicket(ctx context.Context, ticketID, actor uuid.UUID, estado, respuesta, notaInterna string) (uuid.UUID, *NotificationDTO, error) {
 	isAdmin, err := r.userHasExactRole(ctx, r.pool, actor, "admin")
 	if err != nil {
@@ -482,13 +493,7 @@ func (r *Repository) reviewTicket(ctx context.Context, ticketID, actor uuid.UUID
 			return httpx.Forbidden("Este ticket esta asignado a otro trabajador.")
 		}
 
-		if _, err := tx.Exec(ctx, `
-			UPDATE ticket_soporte
-			SET estado = $2,
-			    asignado_a = COALESCE(asignado_a, $3),
-			    updated_at = NOW(),
-			    cerrado_at = CASE WHEN $2 IN ('resuelto', 'cerrado') THEN NOW() ELSE NULL END
-			WHERE id = $1`, ticketID, estado, actor); err != nil {
+		if _, err := tx.Exec(ctx, updateTicketReviewStateSQL, ticketID, estado, actor); err != nil {
 			return db.MapPgError(err)
 		}
 
@@ -524,7 +529,7 @@ func (r *Repository) reviewTicket(ctx context.Context, ticketID, actor uuid.UUID
 			if estado == "resuelto" || estado == "cerrado" {
 				priority = "alta"
 			}
-			createdNotif, err := r.CreateNotification(ctx, tx, ownerID, "soporte", title, message, priority, map[string]any{
+			createdNotif, err := r.CreateNotification(ctx, tx, ownerID, ticketReviewNotificationCategory, title, message, priority, map[string]any{
 				"ticket_id": ticketID.String(),
 				"codigo":    codigo,
 				"estado":    estado,
