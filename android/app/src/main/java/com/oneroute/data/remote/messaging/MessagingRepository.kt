@@ -133,7 +133,7 @@ class MessagingRepository(
         categoriasAdicionales: List<String> = emptyList(),
         categoriaNombre: String? = null,
         evidencias: List<String> = emptyList()
-    ): ApiResult<IdResultDto> = safeApiCall(gson) {
+    ): ApiResult<ReportRemoteDto> = safeApiCall(gson) {
         api.createReport(
             CreateReportRequestDto(
                 viajeId = viajeId,
@@ -296,6 +296,9 @@ class MessagingRepository(
             NotificationCategory.TRIPS -> NotificationKind.TRIP
             NotificationCategory.SYSTEM -> if (dto.prioridad.equals("critica", true)) NotificationKind.ALERT else NotificationKind.DOCUMENT
         }
+        val ticketId = dto.datos?.get("ticket_id")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+            ?.asString?.takeIf(::isReportUuid)
         return NotificationItem(
             id = dto.id,
             title = dto.titulo,
@@ -304,7 +307,9 @@ class MessagingRepository(
             group = formatGroupDay(dto.createdAt),
             category = cat,
             kind = kind,
-            read = !dto.leidaAt.isNullOrBlank()
+            read = !dto.leidaAt.isNullOrBlank(),
+            actionLabel = ticketId?.let { "Ver chat de soporte" },
+            supportTicketId = ticketId
         )
     }
 }

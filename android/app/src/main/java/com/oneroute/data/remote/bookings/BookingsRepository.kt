@@ -323,7 +323,9 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                 counterpartInfo = vehicleInfo,
                 counterpartRating = r.conductor.rating.takeIf { it > 0.0 },
                 canRate = false,
-                refundNote = null
+                refundNote = null,
+                viajeId = r.viajeId,
+                conductorId = r.conductor.id
             )
         }
 

@@ -1,8 +1,11 @@
 package com.oneroute.data.remote.messaging
 
 import com.google.gson.Gson
+import com.google.gson.JsonParser
+import com.oneroute.core.navigation.AppState
 import com.oneroute.core.network.ApiResult
 import com.oneroute.data.model.NotificationCategory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -37,6 +40,133 @@ class MessagingRepositoryTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test
+    fun reclamoSinSesionNoSeRegistraNiEnvia() = runTest {
+        val state = AppState()
+        val controller = MessagingController(state, repository, this)
+        val result = CompletableDeferred<Boolean>()
+
+        controller.createUserReport(reportReservation(), listOf("Seguridad"), "Detalle del viaje") { ok, _ ->
+            result.complete(ok)
+        }
+
+        assertFalse(result.await())
+        assertTrue(state.userReports.isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun reclamoConfirmadoUsaLaReservaRealYElIdentificadorDelServidor() = runTest {
+        val target = reportReservation()
+        val reportId = "44444444-4444-4444-8444-444444444444"
+        server.enqueue(MockResponse().setResponseCode(201).setBody(
+            """{"success":true,"data":{"id":"$reportId","estado":"recibido","viaje_id":"${target.tripId}","reserva_id":"${target.reservationId}"}}"""
+        ))
+        val state = authenticatedState()
+        val controller = MessagingController(state, repository, this)
+        val result = CompletableDeferred<Boolean>()
+
+        controller.createUserReport(target, listOf("Seguridad"), "Detalle del viaje") { ok, _ ->
+            result.complete(ok)
+        }
+
+        assertTrue(result.await())
+        val request = server.takeRequest()
+        val payload = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+        assertEquals("/reports", request.path)
+        assertEquals(target.tripId, payload["viaje_id"].asString)
+        assertEquals(target.reservationId, payload["reserva_id"].asString)
+        assertEquals(target.reportedUserId, payload["reportado_id"].asString)
+        assertEquals(reportId, state.userReports.single().id)
+        assertEquals("Recibido", state.userReports.single().status)
+        state.clearAuthSession()
+        assertTrue(state.userReports.isEmpty())
+    }
+
+    @Test
+    fun reclamoSinConfirmacionValidaNoApareceComoEnviado() = runTest {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"success":true,"data":{}}"""))
+        val state = authenticatedState()
+        val controller = MessagingController(state, repository, this)
+        val result = CompletableDeferred<Boolean>()
+
+        controller.createUserReport(reportReservation(), listOf("Seguridad"), "Detalle del viaje") { ok, _ ->
+            result.complete(ok)
+        }
+
+        assertFalse(result.await())
+        assertTrue(state.userReports.isEmpty())
+    }
+
+    @Test
+    fun respuestaDeSoporteConTicketInvalidoNoSimulaElEnvio() = runTest {
+        val controller = MessagingController(authenticatedState(), repository, this)
+        val result = CompletableDeferred<Boolean>()
+
+        controller.sendTicketMessage("demo-ticket", "Gracias") { ok, _ -> result.complete(ok) }
+
+        assertFalse(result.await())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun notificacionDelAsesorAbreElTicketAlQueRespondio() = runTest {
+        val ticketId = "11111111-1111-4111-8111-111111111111"
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"data":[{"id":"n-1","categoria":"chat","titulo":"Ticket resuelto","datos":{"ticket_id":"$ticketId","estado":"resuelto"}}]}"""
+        ))
+
+        val result = repository.fetchNotifications() as ApiResult.Success
+        val notification = result.data.single()
+        assertEquals(ticketId, notification.supportTicketId)
+        assertEquals("Ver chat de soporte", notification.actionLabel)
+    }
+
+    @Test
+    fun ticketResueltoConservaLasRespuestasYPermiteContestarEnElMismoChat() = runTest {
+        val ticketId = "11111111-1111-4111-8111-111111111111"
+        val messageId = "22222222-2222-4222-8222-222222222222"
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"data":[{"id":"$ticketId","estado":"resuelto"}]}"""
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"data":[{"id":"$messageId","ticket_id":"$ticketId","mensaje":"Respuesta del asesor","adjuntos":[]}]}"""
+        ))
+        server.enqueue(MockResponse().setResponseCode(201).setBody(
+            """{"success":true,"data":{"id":"33333333-3333-4333-8333-333333333333","ticket_id":"$ticketId","mensaje":"Gracias","adjuntos":[]}}"""
+        ))
+
+        assertEquals("resuelto", (repository.fetchTickets() as ApiResult.Success).data.single().estado)
+        assertEquals("Respuesta del asesor",
+            (repository.fetchTicketMessages(ticketId) as ApiResult.Success).data.single().mensaje)
+
+        val controller = MessagingController(authenticatedState(), repository, this)
+        val sent = CompletableDeferred<Boolean>()
+        controller.sendTicketMessage(ticketId, "Gracias") { ok, _ -> sent.complete(ok) }
+        assertTrue(sent.await())
+        assertEquals("Gracias", controller.ticketMessages(ticketId)?.single()?.mensaje)
+        assertEquals(null, controller.ticketMessages(messageId))
+
+        assertEquals("/support/tickets", server.takeRequest().path)
+        assertEquals("/support/tickets/$ticketId/messages", server.takeRequest().path)
+        val reply = server.takeRequest()
+        assertEquals("POST", reply.method)
+        assertEquals("/support/tickets/$ticketId/messages", reply.path)
+    }
+
+    private fun reportReservation() = ReportReservation(
+        tripId = "11111111-1111-4111-8111-111111111111",
+        reservationId = "22222222-2222-4222-8222-222222222222",
+        reportedUserId = "33333333-3333-4333-8333-333333333333",
+        reportedName = "Conductor de prueba",
+        label = "Origen → Destino"
+    )
+
+    private fun authenticatedState() = AppState().apply {
+        applyRemoteProfile("55555555-5555-4555-8555-555555555555", "Usuario de prueba",
+            "reporte@example.invalid", "", identityVerified = true)
     }
 
     @Test

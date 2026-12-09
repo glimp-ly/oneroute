@@ -43,5 +43,6 @@ data class NotificationItem(
     val kind: NotificationKind,
     val read: Boolean,
     val actionLabel: String? = null,
-    val secondaryActionLabel: String? = null
+    val secondaryActionLabel: String? = null,
+    val supportTicketId: String? = null
 )

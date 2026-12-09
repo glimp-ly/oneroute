@@ -253,6 +253,7 @@ class AppState {
         bookingsBusy = false
         bookingsError = null
         clearMockSeededCollections()
+        userReports = emptyList()
         remoteAttemptsByTrip = emptyMap()
         remoteGpsByTrip = emptyMap()
         remoteTripStatusByTrip = emptyMap()
@@ -959,15 +960,8 @@ class AppState {
         return true
     }
 
-    fun submitUserReport(tripId: String, reportedUserName: String, categories: List<String>, description: String): Boolean {
-        val cleanName = reportedUserName.trim()
-        val cleanDesc = description.trim()
-        if (cleanName.isEmpty() || cleanDesc.isEmpty() || categories.isEmpty()) return false
-        userReports = listOf(
-            UserReportRecord("rep-${++generatedId}", tripId, cleanName, categories, cleanDesc, "Ahora")
-        ) + userReports
-        pushNotification("Reporte inmutable registrado", "Se registró tu reporte contra $cleanName.", NotificationCategory.SYSTEM, NotificationKind.ALERT)
-        return true
+    fun recordSentReport(report: UserReportRecord) {
+        userReports = listOf(report) + userReports.filterNot { it.id == report.id }
     }
 
     fun submitReportDefense(caseId: String, defenseText: String): Boolean {

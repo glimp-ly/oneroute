@@ -102,7 +102,7 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
                         Text("Soporte disponible 24/7", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     TonalPillButton("Centro", icon = Icons.Rounded.SupportAgent, modifier = Modifier.weight(0.9f), onClick = { nav.back() })
-                    PrimaryPillButton("Iniciar Chat", icon = Icons.AutoMirrored.Rounded.Chat, modifier = Modifier.weight(1.1f), onClick = { nav.navigate(Route.SupportTicketChat("TK-9042")) })
+                    PrimaryPillButton("Iniciar Chat", icon = Icons.AutoMirrored.Rounded.Chat, modifier = Modifier.weight(1.1f), onClick = { nav.navigate(Route.HelpCenter) })
                 }
             }
         },
@@ -262,7 +262,7 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
                 Text("Artículos relacionados", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RelatedRow(Icons.Rounded.Description, "¿Cómo solicitar el comprobante electrónico de ...") { nav.navigate(Route.SupportTicketChat("TK-9042")) }
+                    RelatedRow(Icons.Rounded.Description, "¿Cómo solicitar el comprobante electrónico de ...") { nav.navigate(Route.HelpCenter) }
                     RelatedRow(Icons.Rounded.LocationOn, "¿Qué pasa si el pasajero no llega al...") { nav.navigate(Route.FaqArticleDetail("faq2")) }
                 }
             }

@@ -29,13 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreditCard
-import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -49,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,7 +57,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -74,7 +71,6 @@ import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
-import com.oneroute.core.theme.DangerRed
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
@@ -82,8 +78,6 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
-import com.oneroute.data.model.ChatMessage
-import com.oneroute.data.model.ChatMessageType
 import com.oneroute.data.remote.messaging.LocalMessagingController
 import com.oneroute.data.remote.messaging.formatLimaHour
 
@@ -94,8 +88,7 @@ private data class TicketDisplayMessage(
     val fromMe: Boolean,
     val text: String,
     val time: String,
-    val attachments: List<String> = emptyList(),
-    val legacyChatMessage: ChatMessage? = null
+    val attachments: List<String> = emptyList()
 )
 
 @Composable
@@ -112,19 +105,18 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
         contract = ActivityResultContracts.GetContent()
     ) { uri -> pendingAttachmentUri = uri }
 
-    LaunchedEffect(ticketId, messagingController, state.isAuthenticated) {
+    val activeTicket = messagingController?.supportTickets?.firstOrNull { it.id == ticketId }
+    val thread = messagingController?.ticketMessages(ticketId).takeIf { state.isAuthenticated }
+    val threadError = messagingController?.ticketMessagesError(ticketId).takeIf { state.isAuthenticated }
+    val canReply = thread != null && state.isAuthenticated && messagingController != null
+
+    LaunchedEffect(ticketId, messagingController, state.remoteUserId) {
         if (state.isAuthenticated && messagingController != null) {
-            if (messagingController.supportTickets.none { it.id == ticketId || it.codigo == ticketId }) {
-                messagingController.syncTickets()
-            }
+            messagingController.syncTickets()
             messagingController.syncTicketMessages(ticketId)
         }
     }
 
-    val activeTicket = messagingController?.supportTickets?.firstOrNull {
-        it.id == ticketId || it.codigo == ticketId
-    }
-    val effectiveTicketId = activeTicket?.id ?: ticketId
     val displayCode = activeTicket?.codigo?.takeIf { it.isNotBlank() }
         ?: ticketId.takeLast(6).uppercase()
     val ticketSubject = activeTicket?.asunto?.takeIf { it.isNotBlank() }
@@ -134,33 +126,25 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
     val ticketStatus = activeTicket?.estado?.takeIf { it.isNotBlank() }?.replace('_', ' ')?.replaceFirstChar { it.uppercase() }
         ?: "Abierto"
 
-    val displayMessages: List<TicketDisplayMessage> = if (state.isAuthenticated && messagingController != null) {
-        messagingController.activeTicketMessages.map { dto ->
-            val fromMe = !state.remoteUserId.isNullOrBlank() &&
-                dto.autorId.equals(state.remoteUserId, ignoreCase = true)
-            TicketDisplayMessage(
-                id = dto.id,
-                fromMe = fromMe,
-                text = dto.mensaje,
-                time = formatLimaHour(dto.createdAt),
-                attachments = dto.adjuntoUrls.ifEmpty { dto.adjuntos }
-            )
-        }
-    } else {
-        state.supportMessages.map { msg ->
-            TicketDisplayMessage(
-                id = msg.id,
-                fromMe = msg.fromMe,
-                text = msg.text,
-                time = msg.time,
-                legacyChatMessage = msg
-            )
-        }
+    val displayMessages = thread.orEmpty().map { dto ->
+        TicketDisplayMessage(
+            id = dto.id,
+            fromMe = dto.autorId.equals(state.remoteUserId, ignoreCase = true),
+            text = dto.mensaje,
+            time = formatLimaHour(dto.createdAt),
+            attachments = dto.adjuntoUrls.orEmpty().ifEmpty { dto.adjuntos.orEmpty() }
+        )
     }
 
-    LaunchedEffect(displayMessages.size) {
+    fun refreshConversation() {
+        messagingController?.syncTickets()
+        messagingController?.syncTicketMessages(ticketId)
+    }
+
+    LaunchedEffect(ticketId, displayMessages.size, threadError) {
         if (displayMessages.isNotEmpty()) {
-            listState.animateScrollToItem(displayMessages.lastIndex)
+            val headerItems = if (threadError == null) 1 else 2
+            listState.animateScrollToItem(displayMessages.lastIndex + headerItems)
         }
     }
 
@@ -168,31 +152,27 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
         val clean = text.trim()
         val uri = pendingAttachmentUri
         if (clean.isEmpty() && uri == null) return
-        if (state.isAuthenticated && messagingController != null) {
+        if (canReply) {
             messagingController.sendTicketMessage(
-                ticketId = effectiveTicketId,
+                ticketId = ticketId,
                 message = clean,
                 context = context,
                 attachmentUri = uri
             ) { ok, msg ->
                 if (ok) {
-                    if (clearDraft) draft = ""
-                    pendingAttachmentUri = null
+                    if (clearDraft && draft.trim() == clean) draft = ""
+                    if (pendingAttachmentUri == uri) pendingAttachmentUri = null
                 } else {
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
             }
-        } else {
-            state.sendSupportMessage(clean.ifBlank { "Archivo adjunto" })
-            if (clearDraft) draft = ""
-            pendingAttachmentUri = null
         }
     }
 
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "Chat Soporte Ticket",
+                title = "Chat de soporte",
                 showBrandLogo = true,
                 onBack = { nav.back() },
                 onHelp = { nav.navigate(Route.HelpCenter) },
@@ -201,7 +181,7 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
             )
         },
         bottomBar = {
-            Surface(color = CardSurface, shadowElevation = 8.dp) {
+            if (canReply) Surface(color = CardSurface, shadowElevation = 8.dp) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(top = 8.dp, bottom = 10.dp)) {
                     if (pendingAttachmentUri != null) {
                         Surface(
@@ -325,6 +305,12 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
                 }
             }
 
+            TextButton(
+                onClick = ::refreshConversation,
+                enabled = state.isAuthenticated && messagingController != null && !isBusy,
+                modifier = Modifier.align(Alignment.End).padding(end = 14.dp)
+            ) { Text("Actualizar conversación") }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -340,16 +326,24 @@ fun SupportTicketChatScreen(ticketId: String, state: AppState, nav: AppNavigator
                         }
                     }
                 }
-                if (displayMessages.isEmpty()) {
+                val feedback = when {
+                    !state.isAuthenticated -> "Inicia sesión para abrir el chat de soporte."
+                    messagingController == null -> "El chat de soporte no está disponible."
+                    threadError != null -> threadError
+                    thread == null -> "Cargando conversación…"
+                    displayMessages.isEmpty() -> "Aún no hay mensajes en este ticket."
+                    else -> null
+                }
+                if (feedback != null) {
                     item {
                         AppCard(container = SoftContainer, corner = 18) {
                             Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Sin mensajes aun", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text("Envia un mensaje o adjunta un comprobante para continuar tu caso.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(feedback, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                             }
                         }
                     }
-                } else {
+                }
+                if (displayMessages.isNotEmpty()) {
                     items(displayMessages, key = { it.id }) { msg ->
                         SupportBubble(
                             msg = msg,
@@ -389,91 +383,45 @@ private fun SupportBubble(
             Spacer(Modifier.width(8.dp))
         }
         Column(horizontalAlignment = if (msg.fromMe) Alignment.End else Alignment.Start) {
-            val legacy = msg.legacyChatMessage
-            if (legacy != null && legacy.type == ChatMessageType.TRIP_SUMMARY && legacy.extra != null) {
-                val parts = legacy.extra.split('|')
-                val id = parts.getOrElse(0) { "VIAJE" }
-                val date = parts.getOrElse(1) { "Reciente" }
-                val from = parts.getOrElse(2) { "Origen" }
-                val to = parts.getOrElse(3) { "Destino" }
-                val amount = parts.getOrElse(4) { "S/ 0.00" }
-                AppCard(corner = 20, modifier = Modifier.widthIn(max = 290.dp)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            IconBubble(Icons.Rounded.DirectionsCar, size = 36, container = SoftContainer, tint = PrimaryBlueDark)
-                            Column(Modifier.weight(1f)) {
-                                Text(id, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                Text(date, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(amount, style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
-                                Text("PEN", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            }
-                        }
-                        Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                                    Text(from, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(DangerRed))
-                                    Text(to, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                                }
-                            }
-                        }
-                        Surface(color = PrimaryContainer, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.AccountBalance, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
-                                    Text(msg.text, style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
-                                }
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-            } else {
-                Surface(
-                    color = if (msg.fromMe) PrimaryBlue else SoftContainer,
-                    shape = RoundedCornerShape(
-                        topStart = 18.dp,
-                        topEnd = 18.dp,
-                        bottomStart = if (msg.fromMe) 18.dp else 4.dp,
-                        bottomEnd = if (msg.fromMe) 4.dp else 18.dp
-                    ),
-                    modifier = Modifier.widthIn(max = 280.dp)
-                ) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            msg.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (msg.fromMe) Color.White else TextPrimary
-                        )
-                        msg.attachments.forEachIndexed { idx, link ->
-                            val isUrl = link.startsWith("http://") || link.startsWith("https://")
-                            Surface(
-                                onClick = { onOpenAttachment(link) },
-                                color = if (msg.fromMe) PrimaryBlueDark else CardSurface,
-                                shape = RoundedCornerShape(10.dp)
+            Surface(
+                color = if (msg.fromMe) PrimaryBlue else SoftContainer,
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 18.dp,
+                    bottomStart = if (msg.fromMe) 18.dp else 4.dp,
+                    bottomEnd = if (msg.fromMe) 4.dp else 18.dp
+                ),
+                modifier = Modifier.widthIn(max = 280.dp)
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        msg.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (msg.fromMe) Color.White else TextPrimary
+                    )
+                    msg.attachments.forEachIndexed { idx, link ->
+                        val isUrl = link.startsWith("http://") || link.startsWith("https://")
+                        Surface(
+                            onClick = { onOpenAttachment(link) },
+                            color = if (msg.fromMe) PrimaryBlueDark else CardSurface,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        if (isUrl) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.AttachFile,
-                                        contentDescription = null,
-                                        tint = if (msg.fromMe) Color.White else PrimaryBlue,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        "Adjunto #${idx + 1}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (msg.fromMe) Color.White else PrimaryBlueDark
-                                    )
-                                }
+                                Icon(
+                                    if (isUrl) Icons.AutoMirrored.Rounded.OpenInNew else Icons.Rounded.AttachFile,
+                                    contentDescription = null,
+                                    tint = if (msg.fromMe) Color.White else PrimaryBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    "Adjunto #${idx + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (msg.fromMe) Color.White else PrimaryBlueDark
+                                )
                             }
                         }
                     }

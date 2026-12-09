@@ -50,7 +50,7 @@ interface MessagingApi {
     suspend fun createIncident(@Body body: CreateIncidentRequestDto): Response<ApiResponse<IncidentRemoteDto>>
 
     @POST("reports")
-    suspend fun createReport(@Body body: CreateReportRequestDto): Response<ApiResponse<IdResultDto>>
+    suspend fun createReport(@Body body: CreateReportRequestDto): Response<ApiResponse<ReportRemoteDto>>
 
     @GET("reports/received")
     suspend fun getReceivedReports(): Response<ApiResponse<List<ReportRemoteDto>>>

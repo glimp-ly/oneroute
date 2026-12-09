@@ -1,5 +1,6 @@
 package com.oneroute.data.remote.messaging
 
+import com.google.gson.JsonObject
 import com.google.gson.annotations.SerializedName
 
 data class ChatSummaryDto(
@@ -43,6 +44,7 @@ data class NotificationRemoteDto(
     @SerializedName("mensaje") val mensaje: String = "",
     @SerializedName("prioridad") val prioridad: String = "normal",
     @SerializedName("leida_at") val leidaAt: String? = null,
+    @SerializedName("datos") val datos: JsonObject? = null,
     @SerializedName("created_at") val createdAt: String = ""
 )
 
@@ -102,11 +104,6 @@ data class CreateReportRequestDto(
     @SerializedName("categoria_nombre") val categoriaNombre: String? = null,
     @SerializedName("descripcion") val descripcion: String,
     @SerializedName("evidencias") val evidencias: List<String> = emptyList()
-)
-
-data class IdResultDto(
-    @SerializedName("id") val id: String = "",
-    @SerializedName("estado") val estado: String = ""
 )
 
 data class ReportRemoteDto(

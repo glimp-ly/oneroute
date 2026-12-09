@@ -166,10 +166,16 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                 items(list, key = { it.id }) { item ->
                     NotificationCard(
                         item = item,
-                        onTap = { state.markNotificationRead(item.id) },
+                        onTap = {
+                            state.markNotificationRead(item.id)
+                            item.supportTicketId?.let { nav.navigate(Route.SupportTicketChat(it)) }
+                        },
                         onAction = { label ->
                             state.markNotificationRead(item.id)
                             when (label) {
+                                "Ver chat de soporte" -> item.supportTicketId?.let {
+                                    nav.navigate(Route.SupportTicketChat(it))
+                                }
                                 "Ver reserva" -> nav.selectTab(MainTab.MIS_VIAJES)
                                 "Mensaje" -> nav.navigate(Route.RideChat("c1"))
                                 "Ver Billetera" -> nav.navigate(Route.WalletPayments)

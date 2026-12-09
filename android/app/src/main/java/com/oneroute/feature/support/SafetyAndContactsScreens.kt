@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,7 +93,9 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.remote.auth.LocalAuthController
+import com.oneroute.data.remote.bookings.LocalBookingsController
 import com.oneroute.data.remote.messaging.LocalMessagingController
+import com.oneroute.data.remote.messaging.reportReservations
 import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import com.oneroute.data.repository.MockRepository
 import kotlinx.coroutines.launch
@@ -243,6 +248,7 @@ fun EmergencyContactsScreen(state: AppState, nav: AppNavigator) {
 fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val messagingController = LocalMessagingController.current
+    val bookingsController = LocalBookingsController.current
     val coroutineScope = rememberCoroutineScope()
     val isBusy = messagingController?.busy == true
 
@@ -268,13 +274,17 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
         contract = ActivityResultContracts.GetContent()
     ) { uri -> incidentEvidenceUri = uri }
 
-    // Tab 1: Reporte a usuario (inmutable)
-    var reportedName by remember(matchedTrip?.id, state.isAuthenticated) {
-        mutableStateOf(
-            matchedTrip?.driver?.name?.takeIf { it.isNotBlank() }
-                ?: if (state.isAuthenticated) "" else "Carlos Mendoza"
-        )
+    LaunchedEffect(bookingsController, state.isAuthenticated, tabIndex) {
+        if (state.isAuthenticated && tabIndex == 1) bookingsController?.syncMyBookings()
     }
+    val reservations = remember(tripId, state.scheduledTrips, state.historyTrips) {
+        reportReservations(state.scheduledTrips, state.historyTrips, tripId)
+    }
+    var selectedReservationId by rememberSaveable(tripId, state.remoteUserId) { mutableStateOf<String?>(null) }
+    var reservationMenuOpen by remember { mutableStateOf(false) }
+    val reportReservation = reservations.firstOrNull { it.reservationId == selectedReservationId }
+        ?: reservations.singleOrNull()
+    var reportError by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedReportCats = remember { mutableStateListOf("Incumplimiento") }
     var reportDesc by remember { mutableStateOf("") }
     var reportEvidenceUri by remember { mutableStateOf<Uri?>(null) }
@@ -458,14 +468,53 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         Text("Reportar Usuario (Inmutable)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                     }
                                     StatusPill("El reporte original no podra editarse ni eliminarse", container = DangerContainer, content = DangerRed)
-                                    if (matchedTrip != null) {
-                                        StatusPill(
-                                            "Viaje: ${matchedTrip.origin} -> ${matchedTrip.destination}",
-                                            container = SoftContainer,
-                                            content = PrimaryBlueDark
+                                    when {
+                                        !state.isAuthenticated -> Text(
+                                            "Inicia sesión para enviar un reclamo formal.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                        reservations.isEmpty() -> {
+                                            Text(
+                                                "No hay una reserva asociada a este reclamo.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
+                                            )
+                                            TextButton(onClick = { bookingsController?.syncMyBookings() }) {
+                                                Text("Actualizar reservas")
+                                            }
+                                        }
+                                        else -> Box {
+                                            TextButton(
+                                                enabled = !isBusy,
+                                                onClick = { reservationMenuOpen = true }
+                                            ) {
+                                                Text(reportReservation?.label ?: "Seleccionar reserva")
+                                            }
+                                            DropdownMenu(
+                                                expanded = reservationMenuOpen,
+                                                onDismissRequest = { reservationMenuOpen = false }
+                                            ) {
+                                                reservations.forEach { reservation ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(reservation.label) },
+                                                        onClick = {
+                                                            selectedReservationId = reservation.reservationId
+                                                            reservationMenuOpen = false
+                                                            reportError = null
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    reportReservation?.let {
+                                        Text(
+                                            "Persona reportada: ${it.reportedName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
                                         )
                                     }
-                                    AppTextField(value = reportedName, onValueChange = { reportedName = it }, label = "Persona reportada")
                                     Text("Motivos (puedes elegir varios):", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         MockRepository.reportCategories.forEach { cat ->
@@ -479,36 +528,30 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         onPick = { reportFilePicker.launch("*/*") },
                                         onClear = { reportEvidenceUri = null }
                                     )
+                                    reportError?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, color = DangerRed)
+                                    }
                                     PrimaryPillButton(
                                         text = if (isBusy) "Enviando reporte..." else "Enviar reporte formal",
-                                        enabled = !isBusy,
+                                        enabled = !isBusy && state.isAuthenticated && messagingController != null &&
+                                            reportReservation != null && reportDesc.isNotBlank() && selectedReportCats.isNotEmpty(),
                                         onClick = {
-                                            val targetTripId = matchedTrip?.id ?: tripId ?: "st1"
-                                            val targetReservaId = matchedTrip?.reservationId?.takeIf { it.isNotBlank() } ?: ""
-                                            val targetReportedId = matchedTrip?.driver?.id?.takeIf { it.isNotBlank() } ?: ""
-                                            if (messagingController != null && state.isAuthenticated) {
-                                                messagingController.createUserReport(
-                                                    viajeId = targetTripId,
-                                                    reservaId = targetReservaId,
-                                                    reportadoId = targetReportedId,
-                                                    reportedName = reportedName,
-                                                    categories = selectedReportCats.toList(),
-                                                    description = reportDesc,
-                                                    context = context,
-                                                    evidenceUri = reportEvidenceUri
-                                                ) { ok, msg ->
-                                                    if (ok) {
-                                                        reportDesc = ""
-                                                        reportEvidenceUri = null
-                                                    }
-                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                            val reservation = reportReservation ?: return@PrimaryPillButton
+                                            reportError = null
+                                            messagingController?.createUserReport(
+                                                reservation = reservation,
+                                                categories = selectedReportCats.toList(),
+                                                description = reportDesc,
+                                                context = context,
+                                                evidenceUri = reportEvidenceUri
+                                            ) { ok, message ->
+                                                if (ok) {
+                                                    reportDesc = ""
+                                                    reportEvidenceUri = null
+                                                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    reportError = message
                                                 }
-                                            } else if (state.submitUserReport(targetTripId, reportedName, selectedReportCats.toList(), reportDesc)) {
-                                                reportDesc = ""
-                                                reportEvidenceUri = null
-                                                Toast.makeText(context, "Reporte formal registrado", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                Toast.makeText(context, "Completa usuario, motivos y detalle", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     )
@@ -526,6 +569,7 @@ fun SafetyReportsScreen(tripId: String?, initialTab: Int, state: AppState, nav: 
                                         }
                                         Text("Motivos: ${rep.categories.joinToString(", ")}", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
                                         Text(rep.description, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        Text("Código: ${rep.id}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     }
                                 }
                             }

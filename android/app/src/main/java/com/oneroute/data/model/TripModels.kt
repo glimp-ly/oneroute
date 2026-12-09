@@ -92,7 +92,9 @@ data class HistoryTrip(
     // UUID de reserva del backend para calificar el viaje desde el historial.
     val reservationId: String = "",
     val canRate: Boolean = false,
-    val refundNote: String? = null
+    val refundNote: String? = null,
+    val viajeId: String = "",
+    val conductorId: String = ""
 )
 
 data class TripDraft(

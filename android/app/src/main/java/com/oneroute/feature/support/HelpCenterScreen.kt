@@ -73,6 +73,7 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
+import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
@@ -100,13 +101,16 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
     val messagingController = LocalMessagingController.current
     val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(messagingController, state.isAuthenticated) {
+    LaunchedEffect(messagingController, state.remoteUserId) {
         if (state.isAuthenticated) {
             messagingController?.syncTickets()
         }
     }
 
     val tickets = messagingController?.supportTickets.orEmpty()
+    val ticketsError = messagingController?.supportTicketsError
+    val canCreateTicket = state.isAuthenticated && messagingController != null
+    val ticketsLoaded = state.hasSectionCache(DataSection.SUPPORT_TICKETS)
     val isBusy = messagingController?.busy == true
 
     var query by rememberSaveable { mutableStateOf("") }
@@ -131,8 +135,9 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
         val latest = tickets.firstOrNull()
         when {
             latest != null -> nav.navigate(Route.SupportTicketChat(latest.id))
-            state.isAuthenticated -> showNewTicketDialog = true
-            else -> nav.navigate(Route.SupportTicketChat("demo-ticket"))
+            canCreateTicket && (!ticketsLoaded || ticketsError != null) -> messagingController?.syncTickets()
+            canCreateTicket -> showNewTicketDialog = true
+            else -> Toast.makeText(context, "Inicia sesión para usar el chat de soporte.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -214,7 +219,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isBusy,
+                    enabled = !isBusy && canCreateTicket,
                     onClick = {
                         if (messagingController != null && state.isAuthenticated) {
                             val activeTrip = state.scheduledTrips.firstOrNull()
@@ -234,9 +239,6 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                                     nav.navigate(Route.SupportTicketChat(created.id))
                                 }
                             }
-                        } else {
-                            showNewTicketDialog = false
-                            nav.navigate(Route.SupportTicketChat("demo-ticket"))
                         }
                     }
                 ) { Text(if (isBusy) "Creando..." else "Crear ticket") }
@@ -261,8 +263,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
-                    if (state.isAuthenticated) showNewTicketDialog = true
-                    else nav.navigate(Route.SupportTicketChat("demo-ticket"))
+                    if (canCreateTicket) showNewTicketDialog = true
                 },
                 containerColor = PrimaryBlue,
                 contentColor = Color.White,
@@ -303,9 +304,20 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                 item {
                     SectionHeader("Mis Tickets de Soporte", badge = tickets.size.toString())
                 }
-                if (tickets.isEmpty()) {
+                if (ticketsError != null) {
                     item {
-                        AppCard(onClick = { showNewTicketDialog = true }, container = SoftContainer, corner = 22) {
+                        AppCard(onClick = { messagingController?.syncTickets() }, container = SoftContainer, corner = 22) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("No se pudieron cargar tus tickets.", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(ticketsError, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("Reintentar", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
+                            }
+                        }
+                    }
+                }
+                if (tickets.isEmpty() && ticketsLoaded && ticketsError == null) {
+                    item {
+                        AppCard(onClick = { if (canCreateTicket) showNewTicketDialog = true }, container = SoftContainer, corner = 22) {
                             Row(
                                 Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +325,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                             ) {
                                 IconBubble(Icons.Rounded.SupportAgent, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                                 Column(Modifier.weight(1f)) {
-                                    Text("Sin tickets abiertos", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text("Aún no tienes tickets", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                     Text("Toca aqui para abrir un nuevo ticket de soporte.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
@@ -355,7 +367,7 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                 }
             } else {
                 item {
-                    AppCard(onClick = { nav.navigate(Route.SupportTicketChat("demo-ticket")) }, container = SoftContainer, corner = 22) {
+                    AppCard(container = SoftContainer, corner = 22) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBubble(Icons.Rounded.SupportAgent, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                             Column(Modifier.weight(1f)) {

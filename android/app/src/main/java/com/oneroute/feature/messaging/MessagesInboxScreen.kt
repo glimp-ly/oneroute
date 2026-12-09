@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -154,6 +155,25 @@ fun MessagesInboxScreen(state: AppState, nav: AppNavigator) {
                         }
                         Surface(onClick = { filterIndex = (filterIndex + 1) % 3 }, color = SoftContainer, shape = CircleShape) {
                             Icon(Icons.Rounded.Tune, contentDescription = "Filtrar", tint = TextPrimary, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+                }
+            }
+
+            if (state.isAuthenticated) {
+                item {
+                    AppCard(onClick = { nav.navigate(Route.HelpCenter) }, corner = 22) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            IconBubble(Icons.Rounded.SupportAgent, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
+                            Column(Modifier.weight(1f)) {
+                                Text("Chat con soporte", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text("Consulta tus tickets y las respuestas del asesor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = PrimaryBlue)
                         }
                     }
                 }
