@@ -31,6 +31,7 @@ type AppConfig struct {
 	Timezone           string
 	CORSAllowedOrigins []string
 	CloudPublicAPIURL  string
+	DashboardPublicURL string
 }
 
 // IsProduction reports whether the application is running in production mode.
@@ -79,19 +80,30 @@ type RoutingConfig struct {
 	Timeout      time.Duration
 }
 
-// ProvidersConfig holds payment, identity, OTP, SMTP, and push notification settings.
+// ProvidersConfig holds payment, identity, OTP, SMTP, admin notifier, and push notification settings.
 type ProvidersConfig struct {
 	PaymentProvider          string
 	PaymentMockDefaultResult string
 	IdentityProvider         string
 	IdentityMockAutoApprove  bool
+	APIsPeruToken            string
+	APIsPeruBaseURL          string
 	OTPProvider              string
 	SMTPHost                 string
 	SMTPPort                 int
 	SMTPUser                 string
 	SMTPPassword             string
 	SMTPFrom                 string
+	ResendAPIKey             string
+	ResendFromEmail          string
+	ResendBaseURL            string
 	OTPTTL                   time.Duration
+	AdminNotifierProvider    string
+	BrevoAPIKey              string
+	BrevoFromEmail           string
+	BrevoFromName            string
+	BrevoAdminEmail          string
+	BrevoBaseURL             string
 	PushProvider             string
 	FCMCredentialsJSON       string
 	GoogleClientIDs          []string
@@ -129,6 +141,7 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.App.Timezone = getEnvDefault("APP_TIMEZONE", "America/Lima")
 	cfg.App.CORSAllowedOrigins = parseCSVEnv("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://localhost:8080"})
 	cfg.App.CloudPublicAPIURL = strings.TrimSpace(os.Getenv("CLOUD_PUBLIC_API_URL"))
+	cfg.App.DashboardPublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("DASHBOARD_PUBLIC_URL")), "/")
 
 	// DB (Neon PostgreSQL)
 	cfg.DB.DatabaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
@@ -167,14 +180,25 @@ func Load(envPaths ...string) (*Config, error) {
 	cfg.Providers.PaymentMockDefaultResult = strings.ToLower(getEnvDefault("PAYMENT_MOCK_DEFAULT_RESULT", "success"))
 	cfg.Providers.IdentityProvider = strings.ToLower(getEnvDefault("IDENTITY_PROVIDER", "mock"))
 	cfg.Providers.IdentityMockAutoApprove = parseBoolEnv("IDENTITY_MOCK_AUTO_APPROVE", false, &errs)
+	cfg.Providers.APIsPeruToken = strings.TrimSpace(os.Getenv("APISPERU_API_TOKEN"))
+	cfg.Providers.APIsPeruBaseURL = getEnvDefault("APISPERU_BASE_URL", "https://dniruc.apisperu.com/api/v1")
 	cfg.Providers.OTPProvider = strings.ToLower(getEnvDefault("OTP_PROVIDER", "mailpit_console"))
 	cfg.Providers.SMTPHost = getEnvDefault("SMTP_HOST", "localhost")
 	cfg.Providers.SMTPPort = parseIntEnv("SMTP_PORT", 1025, &errs)
 	cfg.Providers.SMTPUser = strings.TrimSpace(os.Getenv("SMTP_USER"))
 	cfg.Providers.SMTPPassword = os.Getenv("SMTP_PASSWORD")
 	cfg.Providers.SMTPFrom = getEnvDefault("SMTP_FROM", "no-reply@oneroute.local")
+	cfg.Providers.ResendAPIKey = strings.TrimSpace(os.Getenv("RESEND_API_KEY"))
+	cfg.Providers.ResendFromEmail = getEnvDefault("RESEND_FROM_EMAIL", "One Route <no-reply@auth.byglimp.dev>")
+	cfg.Providers.ResendBaseURL = getEnvDefault("RESEND_BASE_URL", "https://api.resend.com")
 	otpTTLMin := parseIntEnv("OTP_TTL_MINUTES", 10, &errs)
 	cfg.Providers.OTPTTL = time.Duration(otpTTLMin) * time.Minute
+	cfg.Providers.AdminNotifierProvider = strings.ToLower(getEnvDefault("ADMIN_NOTIFIER_PROVIDER", "mock"))
+	cfg.Providers.BrevoAPIKey = strings.TrimSpace(os.Getenv("BREVO_API_KEY"))
+	cfg.Providers.BrevoFromEmail = getEnvDefault("BREVO_FROM_EMAIL", "notificaciones@vrd.byglimp.dev")
+	cfg.Providers.BrevoFromName = getEnvDefault("BREVO_FROM_NAME", "Notificaciones One Route")
+	cfg.Providers.BrevoAdminEmail = strings.TrimSpace(os.Getenv("BREVO_ADMIN_EMAIL"))
+	cfg.Providers.BrevoBaseURL = getEnvDefault("BREVO_BASE_URL", "https://api.brevo.com/v3")
 	cfg.Providers.PushProvider = strings.ToLower(getEnvDefault("PUSH_PROVIDER", "mock"))
 	cfg.Providers.FCMCredentialsJSON = strings.TrimSpace(os.Getenv("FCM_CREDENTIALS_JSON"))
 	cfg.Providers.GoogleClientIDs = mergeUniqueCSV(
@@ -212,6 +236,12 @@ func validateConfig(cfg *Config, errs *[]error) {
 		*errs = append(*errs, errors.New("APP_TIMEZONE must not be empty"))
 	} else if _, err := time.LoadLocation(cfg.App.Timezone); err != nil {
 		*errs = append(*errs, fmt.Errorf("APP_TIMEZONE %q is invalid: %w", cfg.App.Timezone, err))
+	}
+	if cfg.App.DashboardPublicURL != "" {
+		parsed, err := url.Parse(cfg.App.DashboardPublicURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			*errs = append(*errs, errors.New("DASHBOARD_PUBLIC_URL must be a valid http:// or https:// URL"))
+		}
 	}
 
 	// Database validation (centralized Neon DATABASE_URL required).
@@ -271,11 +301,33 @@ func validateConfig(cfg *Config, errs *[]error) {
 	if !isOneOf(cfg.Providers.PaymentMockDefaultResult, "success", "failed") {
 		*errs = append(*errs, fmt.Errorf("PAYMENT_MOCK_DEFAULT_RESULT %q must be success or failed", cfg.Providers.PaymentMockDefaultResult))
 	}
-	if !isOneOf(cfg.Providers.IdentityProvider, "mock", "reniec_kyc") {
-		*errs = append(*errs, fmt.Errorf("IDENTITY_PROVIDER %q must be mock or reniec_kyc", cfg.Providers.IdentityProvider))
+	if !isOneOf(cfg.Providers.IdentityProvider, "mock", "reniec_kyc", "apisperu") {
+		*errs = append(*errs, fmt.Errorf("IDENTITY_PROVIDER %q must be mock, reniec_kyc, or apisperu", cfg.Providers.IdentityProvider))
 	}
-	if !isOneOf(cfg.Providers.OTPProvider, "mailpit_console", "smtp", "twilio") {
-		*errs = append(*errs, fmt.Errorf("OTP_PROVIDER %q must be mailpit_console, smtp, or twilio", cfg.Providers.OTPProvider))
+	if cfg.Providers.IdentityProvider == "apisperu" && cfg.Providers.APIsPeruToken == "" {
+		*errs = append(*errs, errors.New("APISPERU_API_TOKEN must be configured when IDENTITY_PROVIDER=apisperu"))
+	}
+	if !isOneOf(cfg.Providers.OTPProvider, "mailpit_console", "smtp", "twilio", "resend") {
+		*errs = append(*errs, fmt.Errorf("OTP_PROVIDER %q must be mailpit_console, smtp, twilio, or resend", cfg.Providers.OTPProvider))
+	}
+	if cfg.Providers.OTPProvider == "resend" {
+		if cfg.Providers.ResendAPIKey == "" {
+			*errs = append(*errs, errors.New("RESEND_API_KEY must be configured when OTP_PROVIDER=resend"))
+		}
+		if cfg.Providers.ResendFromEmail == "" {
+			*errs = append(*errs, errors.New("RESEND_FROM_EMAIL must be configured when OTP_PROVIDER=resend"))
+		}
+	}
+	if !isOneOf(cfg.Providers.AdminNotifierProvider, "mock", "brevo") {
+		*errs = append(*errs, fmt.Errorf("ADMIN_NOTIFIER_PROVIDER %q must be mock or brevo", cfg.Providers.AdminNotifierProvider))
+	}
+	if cfg.Providers.AdminNotifierProvider == "brevo" {
+		if cfg.Providers.BrevoAPIKey == "" {
+			*errs = append(*errs, errors.New("BREVO_API_KEY must be configured when ADMIN_NOTIFIER_PROVIDER=brevo"))
+		}
+		if cfg.Providers.BrevoFromEmail == "" {
+			*errs = append(*errs, errors.New("BREVO_FROM_EMAIL must be configured when ADMIN_NOTIFIER_PROVIDER=brevo"))
+		}
 	}
 	if cfg.Providers.SMTPPort < 1 || cfg.Providers.SMTPPort > 65535 {
 		*errs = append(*errs, fmt.Errorf("SMTP_PORT %d must be between 1 and 65535", cfg.Providers.SMTPPort))

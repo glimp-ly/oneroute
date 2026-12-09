@@ -20,7 +20,7 @@ func setBaseValidEnv(t *testing.T) {
 func clearAllConfigEnv(t *testing.T) {
 	t.Helper()
 	keys := []string{
-		"APP_ENV", "APP_PORT", "APP_BASE_URL", "APP_TIMEZONE", "CORS_ALLOWED_ORIGINS", "CLOUD_PUBLIC_API_URL",
+		"APP_ENV", "APP_PORT", "APP_BASE_URL", "APP_TIMEZONE", "CORS_ALLOWED_ORIGINS", "CLOUD_PUBLIC_API_URL", "DASHBOARD_PUBLIC_URL",
 		"DATABASE_URL", "DATABASE_URL_DIRECT", "DATABASE_URL_UNPOOLED",
 		"JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "JWT_ACCESS_TTL_MINUTES", "JWT_REFRESH_TTL_DAYS",
 		"STORAGE_PROVIDER", "STORAGE_PRESIGNED_TTL_SECONDS",
@@ -28,8 +28,10 @@ func clearAllConfigEnv(t *testing.T) {
 		"AWS_ENDPOINT_URL_S3", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
 		"ROUTING_PROVIDER", "OSRM_BASE_URL", "OSRM_LOCAL_URL", "OSRM_TIMEOUT_SECONDS",
 		"PAYMENT_PROVIDER", "PAYMENT_MOCK_DEFAULT_RESULT",
-		"IDENTITY_PROVIDER", "IDENTITY_MOCK_AUTO_APPROVE",
+		"IDENTITY_PROVIDER", "IDENTITY_MOCK_AUTO_APPROVE", "APISPERU_API_TOKEN", "APISPERU_BASE_URL",
 		"OTP_PROVIDER", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "OTP_TTL_MINUTES",
+		"RESEND_API_KEY", "RESEND_FROM_EMAIL", "RESEND_BASE_URL",
+		"ADMIN_NOTIFIER_PROVIDER", "BREVO_API_KEY", "BREVO_FROM_EMAIL", "BREVO_FROM_NAME", "BREVO_ADMIN_EMAIL", "BREVO_BASE_URL",
 		"PUSH_PROVIDER", "FCM_CREDENTIALS_JSON",
 		"SCHEDULER_ENABLED", "SCHEDULER_HOLD_POLL_SECONDS", "SCHEDULER_CREDITS_POLL_SECONDS",
 		"SCHEDULER_RATINGS_POLL_SECONDS", "SCHEDULER_GPS_RETENTION_POLL_MINUTES",
@@ -93,6 +95,16 @@ func TestLoadFromEnvExample(t *testing.T) {
 	}
 	if cfg.Providers.OTPProvider != "mailpit_console" || cfg.Providers.SMTPPort != 1025 || cfg.Providers.OTPTTL != 10*time.Minute {
 		t.Errorf("unexpected OTP provider fields: %+v", cfg.Providers)
+	}
+	if cfg.Providers.ResendFromEmail != "One Route <no-reply@auth.byglimp.dev>" || cfg.Providers.ResendBaseURL != "https://api.resend.com" {
+		t.Errorf("unexpected Resend defaults: %+v", cfg.Providers)
+	}
+	if cfg.Providers.APIsPeruBaseURL != "https://dniruc.apisperu.com/api/v1" {
+		t.Errorf("unexpected APIsPeruBaseURL = %q", cfg.Providers.APIsPeruBaseURL)
+	}
+	if cfg.Providers.AdminNotifierProvider != "mock" || cfg.Providers.BrevoFromEmail != "notificaciones@vrd.byglimp.dev" ||
+		cfg.Providers.BrevoFromName != "Notificaciones One Route" || cfg.Providers.BrevoBaseURL != "https://api.brevo.com/v3" {
+		t.Errorf("unexpected AdminNotifier defaults: %+v", cfg.Providers)
 	}
 	if cfg.Providers.PushProvider != "mock" {
 		t.Errorf("Providers.PushProvider = %q, want mock", cfg.Providers.PushProvider)
@@ -321,6 +333,41 @@ func TestLoadValidationErrors(t *testing.T) {
 				t.Setenv("PUSH_PROVIDER", "apns")
 			},
 		},
+		{
+			name: "apisperu without APISPERU_API_TOKEN",
+			setup: func(t *testing.T) {
+				setBaseValidEnv(t)
+				t.Setenv("IDENTITY_PROVIDER", "apisperu")
+			},
+		},
+		{
+			name: "resend without RESEND_API_KEY",
+			setup: func(t *testing.T) {
+				setBaseValidEnv(t)
+				t.Setenv("OTP_PROVIDER", "resend")
+			},
+		},
+		{
+			name: "invalid ADMIN_NOTIFIER_PROVIDER",
+			setup: func(t *testing.T) {
+				setBaseValidEnv(t)
+				t.Setenv("ADMIN_NOTIFIER_PROVIDER", "ses")
+			},
+		},
+		{
+			name: "brevo without BREVO_API_KEY",
+			setup: func(t *testing.T) {
+				setBaseValidEnv(t)
+				t.Setenv("ADMIN_NOTIFIER_PROVIDER", "brevo")
+			},
+		},
+		{
+			name: "invalid DASHBOARD_PUBLIC_URL",
+			setup: func(t *testing.T) {
+				setBaseValidEnv(t)
+				t.Setenv("DASHBOARD_PUBLIC_URL", "ftp://panel.byglimp.dev")
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -381,4 +428,46 @@ func TestLoadDefaultNoArgsIgnoresMissingDotEnv(t *testing.T) {
 	if _, err := config.Load(); err != nil {
 		t.Fatalf("expected Load() with no args and missing .env to succeed, got: %v", err)
 	}
+}
+
+func TestLoadExternalProviderConfigs(t *testing.T) {
+	t.Run("valid resend apisperu and brevo configuration", func(t *testing.T) {
+		clearAllConfigEnv(t)
+		setBaseValidEnv(t)
+		t.Setenv("OTP_PROVIDER", "resend")
+		t.Setenv("RESEND_API_KEY", "re_test_key")
+		t.Setenv("RESEND_FROM_EMAIL", "Soporte OneRoute <soporte@oneroute.pe>")
+		t.Setenv("RESEND_BASE_URL", "https://resend.example.test")
+		t.Setenv("IDENTITY_PROVIDER", "apisperu")
+		t.Setenv("APISPERU_API_TOKEN", "apisperu_test_token")
+		t.Setenv("APISPERU_BASE_URL", "https://apisperu.example.test/api/v1")
+		t.Setenv("ADMIN_NOTIFIER_PROVIDER", "brevo")
+		t.Setenv("BREVO_API_KEY", "brevo_test_key")
+		t.Setenv("BREVO_FROM_EMAIL", "notificaciones@vrd.byglimp.dev")
+		t.Setenv("BREVO_FROM_NAME", "Notificaciones One Route")
+		t.Setenv("BREVO_BASE_URL", "https://brevo.example.test/v3")
+		t.Setenv("DASHBOARD_PUBLIC_URL", "https://panel.byglimp.dev/")
+
+		cfg, err := config.Load(filepath.Join(t.TempDir(), "missing.env"))
+		if err != nil {
+			t.Fatalf("expected valid external provider config, got: %v", err)
+		}
+		if cfg.App.DashboardPublicURL != "https://panel.byglimp.dev" {
+			t.Errorf("DashboardPublicURL = %q, want https://panel.byglimp.dev", cfg.App.DashboardPublicURL)
+		}
+		if cfg.Providers.OTPProvider != "resend" || cfg.Providers.ResendAPIKey != "re_test_key" ||
+			cfg.Providers.ResendFromEmail != "Soporte OneRoute <soporte@oneroute.pe>" ||
+			cfg.Providers.ResendBaseURL != "https://resend.example.test" {
+			t.Errorf("unexpected Resend config: %+v", cfg.Providers)
+		}
+		if cfg.Providers.IdentityProvider != "apisperu" || cfg.Providers.APIsPeruToken != "apisperu_test_token" ||
+			cfg.Providers.APIsPeruBaseURL != "https://apisperu.example.test/api/v1" {
+			t.Errorf("unexpected APIsPeru config: %+v", cfg.Providers)
+		}
+		if cfg.Providers.AdminNotifierProvider != "brevo" || cfg.Providers.BrevoAPIKey != "brevo_test_key" ||
+			cfg.Providers.BrevoFromEmail != "notificaciones@vrd.byglimp.dev" || cfg.Providers.BrevoFromName != "Notificaciones One Route" ||
+			cfg.Providers.BrevoAdminEmail != "" || cfg.Providers.BrevoBaseURL != "https://brevo.example.test/v3" {
+			t.Errorf("unexpected Brevo config: %+v", cfg.Providers)
+		}
+	})
 }
