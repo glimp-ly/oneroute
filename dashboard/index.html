@@ -13,17 +13,11 @@
         <span class="brand-mark" aria-hidden="true">OR</span>
         <div>
           <h1>One Route Revision</h1>
-          <p>Panel operativo de conductores, identidad y reclamos</p>
+          <p>Panel operativo de conductores, identidad, reclamos y soporte</p>
         </div>
       </div>
 
       <form id="login-form" class="auth-form" autocomplete="on">
-        <label class="field">
-          <span>URL base de API</span>
-          <input id="api-base-input" type="url" placeholder="https://api.byglip.dev (o vacio para mismo origen)">
-          <small>Deja vacio si accedes mediante el proxy Docker / Tunel en este mismo dominio.</small>
-        </label>
-
         <label class="field">
           <span>Correo del revisor (admin, moderador o soporte)</span>
           <input id="login-email" type="email" required placeholder="admin@oneroute.pe">
@@ -49,7 +43,7 @@
         <span class="brand-mark brand-mark-sm" aria-hidden="true">OR</span>
         <div>
           <span class="topbar-title">One Route - Panel de Revision</span>
-          <span class="topbar-subtitle" id="api-target-label">Conectado</span>
+          <span class="topbar-subtitle" id="api-target-label">Conectado al backend interno</span>
         </div>
       </div>
       <div class="topbar-right">
@@ -78,6 +72,10 @@
           <strong class="kpi-value" id="kpi-reports-mine">-</strong>
         </article>
         <article class="kpi-card">
+          <span class="kpi-label">Mis tickets</span>
+          <strong class="kpi-value" id="kpi-tickets-mine">-</strong>
+        </article>
+        <article class="kpi-card">
           <span class="kpi-label">Cola sin asignar</span>
           <strong class="kpi-value" id="kpi-unassigned-total">-</strong>
         </article>
@@ -102,6 +100,9 @@
           <button type="button" class="tab-btn" data-tab="reports" role="tab" aria-selected="false">
             Reclamos y reportes
           </button>
+          <button type="button" class="tab-btn" data-tab="tickets" role="tab" aria-selected="false">
+            Tickets de soporte
+          </button>
           <button type="button" class="tab-btn" data-tab="team" role="tab" aria-selected="false" hidden>
             Equipo revisor
           </button>
@@ -121,7 +122,7 @@
         </div>
 
         <div class="search-box">
-          <input id="search-input" type="search" placeholder="Buscar por nombre, correo, placa, DNI o categoria...">
+          <input id="search-input" type="search" placeholder="Buscar por nombre, correo, placa, DNI, codigo o categoria...">
         </div>
       </section>
 

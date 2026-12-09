@@ -1,6 +1,6 @@
 const STORAGE_KEY = "oneroute_reviewer_session_v1";
 const DOC_CACHE_TTL_MS = 120000;
-const ALLOWED_DEEP_LINK_TABS = new Set(["driver", "identity", "reports"]);
+const ALLOWED_DEEP_LINK_TABS = new Set(["driver", "identity", "reports", "tickets"]);
 const ALLOWED_DEEP_LINK_SCOPES = new Set(["mine", "unassigned", "all"]);
 const limaDateFormatter = new Intl.DateTimeFormat("es-PE", {
   timeZone: "America/Lima",
@@ -12,7 +12,6 @@ const limaDateFormatter = new Intl.DateTimeFormat("es-PE", {
 });
 
 const state = {
-  apiBase: "",
   accessToken: "",
   refreshToken: "",
   user: null,
@@ -26,6 +25,7 @@ const state = {
   driverRequests: [],
   identityRequests: [],
   reportRequests: [],
+  ticketRequests: [],
   reviewers: [],
   selectedId: null,
   busy: false,
@@ -39,7 +39,6 @@ const els = {
   loginView: document.getElementById("login-view"),
   appView: document.getElementById("app-view"),
   loginForm: document.getElementById("login-form"),
-  apiBaseInput: document.getElementById("api-base-input"),
   loginEmail: document.getElementById("login-email"),
   loginPassword: document.getElementById("login-password"),
   loginError: document.getElementById("login-error"),
@@ -53,6 +52,7 @@ const els = {
   kpiDriverMine: document.getElementById("kpi-driver-mine"),
   kpiDniMine: document.getElementById("kpi-dni-mine"),
   kpiReportsMine: document.getElementById("kpi-reports-mine"),
+  kpiTicketsMine: document.getElementById("kpi-tickets-mine"),
   kpiUnassignedTotal: document.getElementById("kpi-unassigned-total"),
   kpiDriverApproved: document.getElementById("kpi-driver-approved"),
   kpiReportsResolved: document.getElementById("kpi-reports-resolved"),
@@ -93,22 +93,15 @@ const els = {
 let refreshSessionPromise = null;
 let searchDebounceTimer = null;
 
-function normalizeApiBase(raw) {
-  const trimmed = (raw || "").trim().replace(/\/+$/, "");
-  if (!trimmed) {
-    if (window.location.port === "8085") {
-      return "http://localhost:8080/api/v1";
-    }
-    return "/api/v1";
-  }
-  return trimmed.endsWith("/api/v1") ? trimmed : `${trimmed}/api/v1`;
+function normalizeApiBase() {
+  const FIXED_API_BASE = window.location.port === "8085" ? "http://localhost:8080/api/v1" : "/api/v1";
+  return FIXED_API_BASE;
 }
 
 function saveSession() {
   localStorage.setItem(
     STORAGE_KEY,
     JSON.stringify({
-      apiBase: state.apiBase,
       accessToken: state.accessToken,
       refreshToken: state.refreshToken,
       user: state.user,
@@ -136,6 +129,7 @@ function clearSession() {
   state.driverRequests = [];
   state.identityRequests = [];
   state.reportRequests = [];
+  state.ticketRequests = [];
   state.reviewers = [];
   state.summary = null;
   state.availability = null;
@@ -179,6 +173,7 @@ function clearOtherTabQueues(activeTab) {
   if (activeTab !== "driver") state.driverRequests = [];
   if (activeTab !== "identity") state.identityRequests = [];
   if (activeTab !== "reports") state.reportRequests = [];
+  if (activeTab !== "tickets") state.ticketRequests = [];
 }
 
 async function loadItemDocuments(kind, id) {
@@ -241,7 +236,7 @@ function setLoginError(message) {
 }
 
 async function apiRequest(path, options = {}, allowRefresh = true) {
-  const base = normalizeApiBase(state.apiBase);
+  const base = normalizeApiBase();
   const headers = {
     "Content-Type": "application/json",
     ...(options.headers || {})
@@ -283,7 +278,7 @@ async function tryRefreshSession() {
   if (!state.refreshToken) return false;
   if (refreshSessionPromise) return refreshSessionPromise;
 
-  const base = normalizeApiBase(state.apiBase);
+  const base = normalizeApiBase();
   refreshSessionPromise = (async () => {
     try {
       const resp = await fetch(`${base}/auth/refresh`, {
@@ -360,7 +355,7 @@ function renderAuthGate() {
     const fullName = [state.user?.nombres, state.user?.apellidos].filter(Boolean).join(" ") || state.user?.correo || "Revisor";
     const rolesLabel = state.roles.join(", ");
     els.reviewerBadge.textContent = `${fullName} (${rolesLabel})`;
-    els.apiTargetLabel.textContent = `API: ${normalizeApiBase(state.apiBase)}`;
+    els.apiTargetLabel.textContent = `Conectado al backend interno (${normalizeApiBase()})`;
     syncRoleControls();
   }
 }
@@ -400,8 +395,14 @@ function formatStatusLabel(status) {
       return "Archivada";
     case "abierta":
       return "Abierta";
+    case "abierto":
+      return "Abierto";
     case "en_proceso":
       return "En proceso";
+    case "esperando_usuario":
+      return "Esperando usuario";
+    case "cerrado":
+      return "Cerrado";
     default:
       return status || "-";
   }
@@ -468,8 +469,12 @@ function renderSummary() {
   els.kpiDriverMine.textContent = s ? s.mis_conductores_pendientes : "-";
   els.kpiDniMine.textContent = s ? s.mis_dni_pendientes : "-";
   els.kpiReportsMine.textContent = s ? s.mis_reportes_pendientes : "-";
+  els.kpiTicketsMine.textContent = s ? (s.mis_tickets_pendientes ?? 0) : "-";
   const unassignedTotal = s
-    ? (s.cola_conductores_sin_asignar || 0) + (s.cola_dni_sin_asignar || 0) + (s.cola_reportes_sin_asignar || 0)
+    ? (s.cola_conductores_sin_asignar || 0) +
+      (s.cola_dni_sin_asignar || 0) +
+      (s.cola_reportes_sin_asignar || 0) +
+      (s.cola_tickets_sin_asignar || 0)
     : "-";
   els.kpiUnassignedTotal.textContent = unassignedTotal;
   els.kpiDriverApproved.textContent = s ? s.conductor_aprobados : "-";
@@ -492,6 +497,21 @@ function reportsFilterQueryValue() {
   }
 }
 
+function ticketsFilterQueryValue() {
+  switch (state.statusFilter) {
+    case "pendiente":
+      return "pendiente";
+    case "aprobado":
+      return "resuelto";
+    case "rechazado":
+      return "cerrado";
+    case "todos":
+      return "todos";
+    default:
+      return "pendiente";
+  }
+}
+
 function getFilteredItems() {
   const q = state.searchQuery.trim().toLowerCase();
   let list = [];
@@ -501,6 +521,8 @@ function getFilteredItems() {
     list = state.identityRequests;
   } else if (state.activeTab === "reports") {
     list = state.reportRequests;
+  } else if (state.activeTab === "tickets") {
+    list = state.ticketRequests;
   }
   if (!q) return list;
 
@@ -519,6 +541,10 @@ function getFilteredItems() {
       item.vehiculo?.marca,
       item.vehiculo?.modelo,
       item.categoria_nombre,
+      item.codigo,
+      item.categoria,
+      item.asunto,
+      item.prioridad,
       item.descripcion,
       rep1.nombres,
       rep1.apellidos,
@@ -527,7 +553,7 @@ function getFilteredItems() {
       rep2.apellidos,
       rep2.correo
     ];
-    return fields.some((val) => (val || "").toLowerCase().includes(q));
+    return fields.some((val) => String(val || "").toLowerCase().includes(q));
   });
 }
 
@@ -547,6 +573,9 @@ function renderQueue() {
   } else if (state.activeTab === "identity") {
     els.queueTitle.textContent = "Verificaciones de DNI";
     els.colSecondaryHeader.textContent = "Documento";
+  } else if (state.activeTab === "tickets") {
+    els.queueTitle.textContent = "Tickets de soporte";
+    els.colSecondaryHeader.textContent = "Ticket y categoria";
   } else {
     els.queueTitle.textContent = "Reclamos y reportes";
     els.colSecondaryHeader.textContent = "Categoria y partes";
@@ -597,6 +626,26 @@ function renderQueue() {
       tdDate.append(
         createEl("div", "row-secondary", respLabel),
         createEl("div", "row-secondary", formatDate(item.created_at))
+      );
+    } else if (state.activeTab === "tickets") {
+      const sol = item.solicitante || {};
+      const fullName = [sol.nombres, sol.apellidos].filter(Boolean).join(" ") || sol.correo || "Sin nombre";
+      tdPrimary.append(
+        createEl("div", "row-primary", fullName),
+        createEl("div", "row-secondary", sol.correo || "-")
+      );
+      tdSecondary.append(
+        createEl("div", "row-primary", `#${item.codigo || "-"} - ${item.asunto || "Sin asunto"}`),
+        createEl(
+          "div",
+          "row-secondary",
+          `${item.categoria || "-"} | Prioridad: ${item.prioridad || "-"} | ${(item.mensajes || []).length} msg`
+        )
+      );
+      tdStatus.append(createStatusPill(item.estado));
+      tdDate.append(
+        createEl("div", "row-secondary", formatAssigneeLine(item.asignado_a)),
+        createEl("div", "row-secondary", formatDate(item.updated_at || item.created_at))
       );
     } else {
       const isDriver = state.activeTab === "driver";
@@ -712,7 +761,9 @@ function buildAdminAssignSection(kind, itemId, currentAssigneeId, isOpen) {
   emptyOpt.textContent = "En cola sin asignar";
   select.append(emptyOpt);
 
-  const eligibleRoles = kind === "reports" ? ["admin", "moderador", "soporte"] : ["admin", "moderador"];
+  const eligibleRoles = kind === "reports" || kind === "tickets"
+    ? ["admin", "moderador", "soporte"]
+    : ["admin", "moderador"];
   for (const rev of state.reviewers) {
     if (!rev.roles?.some((r) => eligibleRoles.includes(r))) continue;
     const opt = document.createElement("option");
@@ -740,7 +791,9 @@ function buildAdminAssignSection(kind, itemId, currentAssigneeId, isOpen) {
           ? `/admin/driver/${encodeURIComponent(itemId)}/assign`
           : kind === "identity"
             ? `/admin/identity/${encodeURIComponent(itemId)}/assign`
-            : `/admin/reports/${encodeURIComponent(itemId)}/assign`;
+            : kind === "reports"
+              ? `/admin/reports/${encodeURIComponent(itemId)}/assign`
+              : `/admin/tickets/${encodeURIComponent(itemId)}/assign`;
       await apiRequest(endpoint, {
         method: "PATCH",
         body: JSON.stringify({ revisor_id: val || null })
@@ -978,6 +1031,189 @@ function renderReportInspector(item) {
   els.inspectorContent.append(decSec);
 }
 
+function formatTicketMessageAuthor(msg, item, solName) {
+  if (msg.autor_nombre) return msg.autor_nombre;
+  if (msg.autor) {
+    if (typeof msg.autor === "string") return msg.autor;
+    const full = [msg.autor.nombres, msg.autor.apellidos].filter(Boolean).join(" ").trim();
+    if (full) return full;
+    if (msg.autor.correo) return msg.autor.correo;
+  }
+  const sol = item.solicitante || {};
+  const solId = sol.id || sol.usuario_id || item.usuario_id;
+  if (msg.es_staff === false || (msg.autor_id && solId && msg.autor_id === solId)) {
+    return `${solName} (Solicitante)`;
+  }
+  return "Soporte / Revisor";
+}
+
+function renderTicketInspector(item) {
+  const sol = item.solicitante || {};
+  const solName = [sol.nombres, sol.apellidos].filter(Boolean).join(" ") || sol.correo || "Sin nombre";
+  const assigneeId = item.asignado_a?.id || item.asignado_a?.usuario_id || null;
+
+  const headSec = createEl("section", "inspector-section");
+  const headRow = createEl("div", "inspector-head");
+  const headLeft = document.createElement("div");
+  headLeft.append(
+    createEl("h3", "", `Ticket #${item.codigo || "-"} - ${item.asunto || "Sin asunto"}`),
+    createEl("div", "muted-text", `${solName} (${sol.correo || "-"})`)
+  );
+  headRow.append(headLeft, createStatusPill(item.estado));
+  headSec.append(headRow);
+  els.inspectorContent.append(headSec);
+
+  const metaSec = createEl("section", "inspector-section");
+  metaSec.append(createEl("h4", "section-title", "Detalle del ticket"));
+  const metaGrid = createEl("div", "detail-grid");
+  const solicitanteText = [solName, sol.correo || "-", sol.telefono || "Sin telefono"].join(" | ");
+  metaGrid.append(
+    buildDetailItem("Codigo", item.codigo || "-"),
+    buildDetailItem("Categoria", item.categoria || "-"),
+    buildDetailItem("Prioridad", item.prioridad || "-"),
+    buildDetailItem("Estado", formatStatusLabel(item.estado)),
+    buildDetailItem("Creado", formatDate(item.created_at)),
+    buildDetailItem("Actualizado", formatDate(item.updated_at)),
+    buildDetailItem("Cerrado", formatDate(item.cerrado_at)),
+    buildDetailItem("Solicitante", solicitanteText),
+    buildDetailItem("Asignado a", formatAssigneeLine(item.asignado_a))
+  );
+  metaSec.append(metaGrid);
+  els.inspectorContent.append(metaSec);
+
+  const descSec = createEl("section", "inspector-section");
+  descSec.append(createEl("h4", "section-title", "Descripcion del ticket"));
+  const descBox = createEl("div", "thread-item");
+  descBox.append(
+    createEl("div", "thread-item-head", `Enviado por ${solName}`),
+    createEl("p", "", item.descripcion || "-")
+  );
+  descSec.append(descBox);
+  els.inspectorContent.append(descSec);
+
+  const assignSec = buildAdminAssignSection("tickets", item.id, assigneeId, true);
+  if (assignSec) els.inspectorContent.append(assignSec);
+
+  const msgSec = createEl("section", "inspector-section");
+  msgSec.append(createEl("h4", "section-title", "Historial de conversacion y notas"));
+  const mensajes = Array.isArray(item.mensajes) ? item.mensajes : [];
+  if (mensajes.length === 0) {
+    msgSec.append(createEl("div", "muted-text", "Sin mensajes ni notas registradas aun."));
+  } else {
+    const thread = createEl("div", "thread-list");
+    for (const msg of mensajes) {
+      const card = createEl("div", "thread-item");
+      const head = createEl("div", "thread-item-head");
+      const authorLabel = formatTicketMessageAuthor(msg, item, solName);
+      const visibilityTag = msg.interno ? "[Interno]" : "[Publico]";
+      head.append(
+        createEl("strong", "", `${visibilityTag} ${authorLabel}`),
+        createEl("span", "", formatDate(msg.created_at))
+      );
+      card.append(head, createEl("p", "", msg.mensaje || "-"));
+      if (Array.isArray(msg.adjuntos) && msg.adjuntos.length > 0) {
+        const links = createEl("div", "doc-card-actions");
+        msg.adjuntos.forEach((adj, idx) => {
+          if (typeof adj === "string" && /^https?:\/\//i.test(adj)) {
+            const previewBtn = createEl("button", "btn btn-secondary", `Previsualizar #${idx + 1}`);
+            previewBtn.type = "button";
+            previewBtn.addEventListener("click", () =>
+              openDocumentModal({
+                tipo: `Adjunto ticket #${idx + 1}`,
+                estado: "vigente",
+                url: adj
+              })
+            );
+            const a = createEl("a", "btn btn-ghost", `Abrir #${idx + 1}`);
+            a.href = adj;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            links.append(previewBtn, a);
+          } else if (adj) {
+            links.append(createEl("span", "muted-text", String(adj)));
+          }
+        });
+        if (links.children.length > 0) {
+          card.append(links);
+        }
+      }
+      thread.append(card);
+    }
+    msgSec.append(thread);
+  }
+  els.inspectorContent.append(msgSec);
+
+  const canManageTicket = isAdmin() || Boolean(state.user?.id && assigneeId === state.user.id);
+  const reviewSec = createEl("section", "inspector-section");
+  reviewSec.append(createEl("h4", "section-title", "Responder y actualizar ticket"));
+
+  if (!canManageTicket) {
+    reviewSec.append(
+      createEl("div", "muted-text", "Solo un administrador o el revisor asignado puede responder o actualizar este ticket.")
+    );
+    els.inspectorContent.append(reviewSec);
+    return;
+  }
+
+  const stateField = createEl("label", "field");
+  stateField.append(createEl("span", "", "Nuevo estado del ticket"));
+  const stateSelect = document.createElement("select");
+  const stateOptions = [
+    { value: "en_proceso", label: "En proceso" },
+    { value: "esperando_usuario", label: "Esperando usuario" },
+    { value: "resuelto", label: "Resuelto" },
+    { value: "cerrado", label: "Cerrado" }
+  ];
+  const currentState = (item.estado || "").toLowerCase();
+  const initialState = stateOptions.some((opt) => opt.value === currentState) ? currentState : "en_proceso";
+  for (const optCfg of stateOptions) {
+    const opt = document.createElement("option");
+    opt.value = optCfg.value;
+    opt.textContent = optCfg.label;
+    if (optCfg.value === initialState) {
+      opt.selected = true;
+    }
+    stateSelect.append(opt);
+  }
+  stateField.append(stateSelect);
+  reviewSec.append(stateField);
+
+  const sp1 = document.createElement("div");
+  sp1.style.height = "8px";
+  reviewSec.append(sp1);
+
+  const respField = createEl("label", "field");
+  respField.append(createEl("span", "", "Respuesta publica al usuario (se muestra en la app)"));
+  const respInput = document.createElement("textarea");
+  respInput.rows = 3;
+  respInput.placeholder = "Escribe una respuesta clara para el usuario...";
+  respField.append(respInput);
+  reviewSec.append(respField);
+
+  const sp2 = document.createElement("div");
+  sp2.style.height = "8px";
+  reviewSec.append(sp2);
+
+  const notaField = createEl("label", "field");
+  notaField.append(createEl("span", "", "Nota interna (opcional, solo visible para el equipo)"));
+  const notaInput = document.createElement("textarea");
+  notaInput.rows = 2;
+  notaInput.placeholder = "Anotacion interna de seguimiento o diagnostico...";
+  notaField.append(notaInput);
+  reviewSec.append(notaField);
+
+  const btnRow = createEl("div", "decision-actions");
+  const submitBtn = createEl("button", "btn btn-primary", "Guardar respuesta y estado");
+  submitBtn.type = "button";
+  submitBtn.disabled = state.busy;
+  submitBtn.addEventListener("click", () =>
+    submitTicketReview(item.id, stateSelect.value, respInput.value, notaInput.value)
+  );
+  btnRow.append(submitBtn);
+  reviewSec.append(btnRow);
+  els.inspectorContent.append(reviewSec);
+}
+
 function renderInspector() {
   if (state.activeTab === "team") return;
   const items = getFilteredItems();
@@ -996,6 +1232,10 @@ function renderInspector() {
 
   if (state.activeTab === "reports") {
     renderReportInspector(item);
+    return;
+  }
+  if (state.activeTab === "tickets") {
+    renderTicketInspector(item);
     return;
   }
 
@@ -1249,9 +1489,10 @@ function renderTeam() {
     );
 
     const tdLoad = document.createElement("td");
+    const ticketSuffix = rev.carga_tickets !== undefined ? ` | Tick: ${rev.carga_tickets}` : "";
     tdLoad.append(
       createEl("div", "row-primary", `${rev.carga_total} / ${rev.max_pendientes}`),
-      createEl("div", "row-secondary", `Cond: ${rev.carga_conductor} | DNI: ${rev.carga_dni} | Recl: ${rev.carga_reportes}`)
+      createEl("div", "row-secondary", `Cond: ${rev.carga_conductor} | DNI: ${rev.carga_dni} | Recl: ${rev.carga_reportes}${ticketSuffix}`)
     );
 
     tr.append(tdName, tdRoles, tdAvail, tdLoad);
@@ -1330,6 +1571,35 @@ async function submitReportDecision(reporteId, estado, conclusionRaw, notaRaw) {
   }
 }
 
+async function submitTicketReview(ticketId, estado, respuestaRaw, notaRaw) {
+  if (state.busy) return;
+  const respuesta = (respuestaRaw || "").trim();
+  const notaInterna = (notaRaw || "").trim();
+  if (!respuesta && !notaInterna && !estado) {
+    showFeedback("Indica un estado, respuesta publica o nota interna.", "error");
+    return;
+  }
+  state.busy = true;
+  showFeedback("");
+  try {
+    await apiRequest(`/admin/tickets/${encodeURIComponent(ticketId)}/review`, {
+      method: "POST",
+      body: JSON.stringify({
+        estado,
+        respuesta,
+        nota_interna: notaInterna
+      })
+    });
+    showFeedback(`Ticket actualizado a estado "${formatStatusLabel(estado)}".`, "success");
+    state.docCache.delete(getDocCacheKey("tickets", ticketId));
+    await loadDashboardData();
+  } catch (err) {
+    showFeedback(err.message || "No se pudo actualizar el ticket.", "error");
+  } finally {
+    state.busy = false;
+  }
+}
+
 async function loadDashboardData() {
   if (!state.accessToken) return;
   if (state.loadController) {
@@ -1374,6 +1644,14 @@ async function loadDashboardData() {
         reqOpts
       )
     );
+  } else if (activeTab === "tickets") {
+    activeKind = "tickets";
+    reqs.push(
+      apiRequest(
+        `/admin/tickets?estado=${encodeURIComponent(ticketsFilterQueryValue())}&scope=${encodeURIComponent(scope)}`,
+        reqOpts
+      )
+    );
   }
 
   const loadRev = isAdmin() && (activeTab === "team" || state.reviewers.length === 0);
@@ -1400,6 +1678,9 @@ async function loadDashboardData() {
     } else if (activeKind === "reports") {
       const reportsList = results[idx++];
       state.reportRequests = Array.isArray(reportsList) ? reportsList : [];
+    } else if (activeKind === "tickets") {
+      const ticketsList = results[idx++];
+      state.ticketRequests = Array.isArray(ticketsList) ? ticketsList : [];
     }
 
     if (!canInspectIdentityAndDrivers()) {
@@ -1451,6 +1732,7 @@ async function applyPendingDeepLink() {
     if (state.activeTab === "driver") return state.driverRequests;
     if (state.activeTab === "identity") return state.identityRequests;
     if (state.activeTab === "reports") return state.reportRequests;
+    if (state.activeTab === "tickets") return state.ticketRequests;
     return [];
   };
 
@@ -1507,12 +1789,13 @@ function closeDocumentModal() {
 els.loginForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   setLoginError("");
-  state.apiBase = els.apiBaseInput.value.trim();
+  showFeedback("");
   const correo = els.loginEmail.value.trim();
   const password = els.loginPassword.value;
   els.loginSubmit.disabled = true;
   els.loginSubmit.textContent = "Verificando...";
 
+  let loggedIn = false;
   try {
     const data = await apiRequest(
       "/auth/login",
@@ -1531,16 +1814,28 @@ els.loginForm.addEventListener("submit", async (e) => {
     state.user = data.user || { correo };
     state.roles = roles;
     saveSession();
+    if (isAdmin() && !state.pendingDeepLink?.scope) {
+      state.scopeFilter = "all";
+    }
     applyDeepLinkFilters(state.pendingDeepLink);
     renderAuthGate();
-    await loadDashboardData();
-    await applyPendingDeepLink();
+    loggedIn = true;
   } catch (err) {
     clearSession();
+    renderAuthGate();
     setLoginError(err.message || "No se pudo iniciar sesion.");
   } finally {
     els.loginSubmit.disabled = false;
     els.loginSubmit.textContent = "Ingresar al panel";
+  }
+
+  if (loggedIn) {
+    try {
+      await loadDashboardData();
+      await applyPendingDeepLink();
+    } catch (err) {
+      showFeedback(err.message || "Sesion iniciada, pero fallo la carga inicial del panel.", "error");
+    }
   }
 });
 
@@ -1557,10 +1852,15 @@ els.availabilityToggleBtn.addEventListener("click", async () => {
       body: JSON.stringify({ disponible: next })
     });
     const assigned = res?.asignadas_ahora;
-    const totalNow = (assigned?.conductor || 0) + (assigned?.dni || 0) + (assigned?.reportes || 0);
+    const totalNow =
+      (assigned?.conductor || 0) +
+      (assigned?.dni || 0) +
+      (assigned?.reportes || 0) +
+      (assigned?.tickets || 0);
     if (next && totalNow > 0) {
+      const ticketMsg = assigned?.tickets ? `, ${assigned.tickets} ticket` : "";
       showFeedback(
-        `Disponibilidad activada. Se asignaron automaticamente ${totalNow} solicitud(es) en cola (${assigned.conductor} conductor, ${assigned.dni} DNI, ${assigned.reportes} reclamo).`,
+        `Disponibilidad activada. Se asignaron automaticamente ${totalNow} solicitud(es) en cola (${assigned.conductor || 0} conductor, ${assigned.dni || 0} DNI, ${assigned.reportes || 0} reclamo${ticketMsg}).`,
         "success"
       );
     } else {
@@ -1709,22 +2009,25 @@ document.addEventListener("keydown", (e) => {
 
 (async function bootstrap() {
   const params = new URLSearchParams(window.location.search);
-  const queryApi = params.get("api");
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const saved = JSON.parse(raw);
-      state.apiBase = saved.apiBase || "";
+      const hadLegacyApiBase = Object.prototype.hasOwnProperty.call(saved, "apiBase");
       state.accessToken = saved.accessToken || "";
       state.refreshToken = saved.refreshToken || "";
       state.user = saved.user || null;
       state.roles = saved.roles || [];
+      if (hadLegacyApiBase) {
+        if (state.accessToken) {
+          saveSession();
+        } else {
+          localStorage.removeItem(STORAGE_KEY);
+        }
+      }
     }
   } catch {
     clearSession();
-  }
-  if (queryApi) {
-    state.apiBase = queryApi;
   }
   const deepTab = (params.get("tab") || "").trim();
   const deepId = (params.get("id") || "").trim();
@@ -1740,7 +2043,9 @@ document.addEventListener("keydown", (e) => {
     };
     applyDeepLinkFilters(state.pendingDeepLink);
   }
-  els.apiBaseInput.value = state.apiBase;
+  if (state.accessToken && hasReviewerRole(state.roles) && isAdmin() && !state.pendingDeepLink?.scope) {
+    state.scopeFilter = "all";
+  }
   renderAuthGate();
   if (state.accessToken && hasReviewerRole(state.roles)) {
     try {
