@@ -265,11 +265,11 @@ fun RegisterScreen(state: AppState, nav: AppNavigator) {
                                 acceptedTerms = acceptTerms,
                                 acceptedPromos = acceptPromos
                             ) {
-                                nav.resetTo(Route.Home)
+                                nav.resetTo(Route.VerifyEmailOtp(email.trim()))
                             }
                         } else {
                             state.registerUser(name.trim(), email.trim(), phone.trim())
-                            nav.resetTo(Route.Home)
+                            nav.resetTo(Route.VerifyEmailOtp(email.trim()))
                         }
                     }
                 )

@@ -5,6 +5,7 @@ sealed interface Route {
     data object Onboarding : Route
     data object Login : Route
     data object Register : Route
+    data class VerifyEmailOtp(val email: String) : Route
     data object ForgotPassword : Route
     data class OtpNewPassword(val contact: String) : Route
 

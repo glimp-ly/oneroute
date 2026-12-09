@@ -237,31 +237,57 @@ class AuthRepository(
         }
     }
 
-    suspend fun sendPasswordRecoveryOtp(email: String): ApiResult<Unit> =
+    private suspend fun sendEmailOtp(purpose: String, email: String): ApiResult<Unit> =
         safeEmptyApiCall(gson) {
             api.sendOtp(
                 OtpSendRequestDto(
-                    proposito = "recuperar_password",
+                    proposito = purpose,
                     destino = email.trim().lowercase()
                 )
             )
         }
 
-    suspend fun verifyPasswordRecoveryOtp(
+    private suspend fun verifyEmailOtpCode(
+        purpose: String,
         email: String,
         code: String,
-        newPassword: String
+        newPassword: String = ""
     ): ApiResult<Unit> =
         safeEmptyApiCall(gson) {
             api.verifyOtp(
                 OtpVerifyRequestDto(
-                    proposito = "recuperar_password",
+                    proposito = purpose,
                     destino = email.trim().lowercase(),
                     codigo = code.trim(),
                     password = newPassword
                 )
             )
         }
+
+    suspend fun sendPasswordRecoveryOtp(email: String): ApiResult<Unit> =
+        sendEmailOtp(purpose = "recuperar_password", email = email)
+
+    suspend fun verifyPasswordRecoveryOtp(
+        email: String,
+        code: String,
+        newPassword: String
+    ): ApiResult<Unit> =
+        verifyEmailOtpCode(
+            purpose = "recuperar_password",
+            email = email,
+            code = code,
+            newPassword = newPassword
+        )
+
+    suspend fun sendEmailVerificationOtp(email: String): ApiResult<Unit> =
+        sendEmailOtp(purpose = "verificar_correo", email = email)
+
+    suspend fun verifyEmailOtp(email: String, code: String): ApiResult<Unit> =
+        verifyEmailOtpCode(
+            purpose = "verificar_correo",
+            email = email,
+            code = code
+        )
 
     suspend fun fetchEmergencyContacts(): ApiResult<List<EmergencyContact>> {
         val result = safeApiCall(gson) { api.getEmergencyContacts() }

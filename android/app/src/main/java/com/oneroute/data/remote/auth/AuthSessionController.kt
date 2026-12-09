@@ -309,27 +309,45 @@ class AuthSessionController(
         }
     }
 
-    fun sendRecoveryOtp(
-        email: String,
+    private fun launchOtpSend(
+        defaultErrorMessage: String,
         onSuccess: () -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        request: suspend () -> ApiResult<Unit>
     ) {
         if (state.authBusy) return
         scope.launch {
             state.updateAuthBusy(true)
             state.updateAuthError(null)
-            when (val result = repository.sendPasswordRecoveryOtp(email)) {
-                is ApiResult.Success -> {
-                    state.updateAuthBusy(false)
-                    onSuccess()
+            try {
+                when (val result = request()) {
+                    is ApiResult.Success -> {
+                        state.updateAuthBusy(false)
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        val msg = result.error.message.ifBlank { defaultErrorMessage }
+                        state.updateAuthBusy(false)
+                        state.updateAuthError(msg)
+                        onError(msg)
+                    }
                 }
-                is ApiResult.Failure -> {
-                    state.updateAuthBusy(false)
-                    state.updateAuthError(result.error.message)
-                    onError(result.error.message)
-                }
+            } finally {
+                state.updateAuthBusy(false)
             }
         }
+    }
+
+    fun sendRecoveryOtp(
+        email: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) = launchOtpSend(
+        defaultErrorMessage = "No se pudo enviar el código de recuperación.",
+        onSuccess = onSuccess,
+        onError = onError
+    ) {
+        repository.sendPasswordRecoveryOtp(email)
     }
 
     fun verifyRecoveryOtp(
@@ -353,6 +371,66 @@ class AuthSessionController(
                     state.updateAuthError(result.error.message)
                     onError(result.error.message)
                 }
+            }
+        }
+    }
+
+    fun sendEmailVerificationOtp(
+        email: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) = launchOtpSend(
+        defaultErrorMessage = "No se pudo reenviar el código de verificación.",
+        onSuccess = onSuccess,
+        onError = onError
+    ) {
+        repository.sendEmailVerificationOtp(email)
+    }
+
+    fun verifyEmailOtp(
+        email: String,
+        code: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (state.authBusy) return
+        val cleanCode = code.trim()
+        if (cleanCode.length != 6 || !cleanCode.all(Char::isDigit)) {
+            val msg = "Ingresa el código numérico de 6 dígitos."
+            state.updateAuthError(msg)
+            onError(msg)
+            return
+        }
+        scope.launch {
+            state.updateAuthBusy(true)
+            state.updateAuthError(null)
+            state.beginBlockingOperation(
+                title = "Verificando correo...",
+                subtitle = "Validando el código de 6 dígitos",
+                badge = "Verificación"
+            )
+            try {
+                when (val result = repository.verifyEmailOtp(email, cleanCode)) {
+                    is ApiResult.Success -> {
+                        val refreshed = fetchAndApplyProfile()
+                        if (refreshed) {
+                            state.finishSectionLoad(DataSection.PROFILE, markLoaded = true)
+                        }
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        onSuccess()
+                    }
+                    is ApiResult.Failure -> {
+                        val msg = result.error.message.ifBlank { "No se pudo verificar el código ingresado." }
+                        state.endBlockingOperation()
+                        state.updateAuthBusy(false)
+                        state.updateAuthError(msg)
+                        onError(msg)
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
+                state.updateAuthBusy(false)
             }
         }
     }

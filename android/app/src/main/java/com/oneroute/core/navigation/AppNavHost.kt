@@ -33,6 +33,7 @@ import com.oneroute.feature.auth.OnboardingScreen
 import com.oneroute.feature.auth.OtpNewPasswordScreen
 import com.oneroute.feature.auth.RegisterScreen
 import com.oneroute.feature.auth.SplashScreen
+import com.oneroute.feature.auth.VerifyEmailOtpScreen
 import com.oneroute.feature.home.HomeScreen
 import com.oneroute.feature.home.SearchTripsScreen
 import com.oneroute.feature.home.TripDetailScreen
@@ -144,7 +145,7 @@ fun AppNavHost(
 }
 
 private fun Route.isAuthRoute(): Boolean = when (this) {
-    Route.Splash, Route.Onboarding, Route.Login, Route.Register, Route.ForgotPassword, is Route.OtpNewPassword -> true
+    Route.Splash, Route.Onboarding, Route.Login, Route.Register, is Route.VerifyEmailOtp, Route.ForgotPassword, is Route.OtpNewPassword -> true
     else -> false
 }
 
@@ -155,6 +156,7 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
         Route.Onboarding -> OnboardingScreen(state, nav)
         Route.Login -> LoginScreen(state, nav)
         Route.Register -> RegisterScreen(state, nav)
+        is Route.VerifyEmailOtp -> VerifyEmailOtpScreen(route.email, state, nav)
         Route.ForgotPassword -> ForgotPasswordScreen(nav)
         is Route.OtpNewPassword -> OtpNewPasswordScreen(route.contact, nav)
 
@@ -223,7 +225,7 @@ private fun Route.dataSection(): DataSection? = when (this) {
 
 private fun Route.skeletonVariant(): SkeletonVariant? = when (this) {
     Route.Splash, Route.Onboarding -> null
-    Route.Login, Route.Register, Route.ForgotPassword, is Route.OtpNewPassword,
+    Route.Login, Route.Register, is Route.VerifyEmailOtp, Route.ForgotPassword, is Route.OtpNewPassword,
     Route.CreateTrip, is Route.RateUser, is Route.CancelTrip,
     Route.VehicleRegistration, is Route.FaqArticleDetail -> SkeletonVariant.FORM
     Route.Home -> SkeletonVariant.HOME

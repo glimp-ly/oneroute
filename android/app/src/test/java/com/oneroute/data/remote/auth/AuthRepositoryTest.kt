@@ -149,6 +149,33 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun otpEmailVerification_sendsExpectedPropositoAndFields() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"data":null}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"data":null}"""))
+
+        val send = repo.sendEmailVerificationOtp("  User@OneRoute.pe ")
+        val verify = repo.verifyEmailOtp("  User@OneRoute.pe ", " 654321 ")
+
+        assertTrue(send is ApiResult.Success)
+        assertTrue(verify is ApiResult.Success)
+
+        val req1 = server.takeRequest()
+        assertEquals("POST", req1.method)
+        assertEquals("/api/v1/auth/otp/send", req1.path)
+        val body1 = req1.body.readUtf8()
+        assertTrue(body1.contains(""""proposito":"verificar_correo""""))
+        assertTrue(body1.contains(""""destino":"user@oneroute.pe""""))
+
+        val req2 = server.takeRequest()
+        assertEquals("POST", req2.method)
+        assertEquals("/api/v1/auth/otp/verify", req2.path)
+        val body2 = req2.body.readUtf8()
+        assertTrue(body2.contains(""""proposito":"verificar_correo""""))
+        assertTrue(body2.contains(""""destino":"user@oneroute.pe""""))
+        assertTrue(body2.contains(""""codigo":"654321""""))
+    }
+
+    @Test
     fun emergencyContacts_fetchAndDeleteUseContractPaths() = runTest {
         tokenStore.saveTokens(com.oneroute.core.network.TokenPair("acc", "ref"))
         server.enqueue(
