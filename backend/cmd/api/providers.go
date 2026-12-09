@@ -13,10 +13,11 @@ import (
 )
 
 type appProviders struct {
-	otp      providers.OTPProvider
-	identity providers.IdentityProvider
-	payment  providers.PaymentGateway
-	push     realtime.PushProvider
+	otp           providers.OTPProvider
+	identity      providers.IdentityProvider
+	payment       providers.PaymentGateway
+	push          realtime.PushProvider
+	adminNotifier providers.AdminNotifier
 }
 
 func allowStagingMockProviders(env string) bool {
@@ -38,6 +39,12 @@ func buildProviders(cfg *config.Config, hub *realtime.Hub, logger *slog.Logger) 
 			return appProviders{}, err
 		}
 		selected.otp = otp
+	case "resend":
+		otp, err := providers.NewResendOTPProvider(settings.ResendAPIKey, settings.ResendFromEmail, settings.ResendBaseURL, nil)
+		if err != nil {
+			return appProviders{}, err
+		}
+		selected.otp = otp
 	case "mailpit_console":
 		if useMocks {
 			selected.otp = providers.NewMailpitConsoleOTPProvider(
@@ -48,9 +55,43 @@ func buildProviders(cfg *config.Config, hub *realtime.Hub, logger *slog.Logger) 
 		return appProviders{}, fmt.Errorf("OTP_PROVIDER=%s: adaptador no implementado", settings.OTPProvider)
 	}
 
-	if settings.IdentityProvider != "mock" {
+	switch settings.IdentityProvider {
+	case "apisperu":
+		identity, err := providers.NewAPIsPeruIdentityProvider(settings.APIsPeruToken, settings.APIsPeruBaseURL, nil)
+		if err != nil {
+			return appProviders{}, err
+		}
+		selected.identity = identity
+	case "mock":
+		if useMocks {
+			selected.identity = providers.NewMockIdentityProvider(settings.IdentityMockAutoApprove)
+		}
+	default:
 		return appProviders{}, fmt.Errorf("IDENTITY_PROVIDER=%s: adaptador no implementado", settings.IdentityProvider)
 	}
+
+	switch settings.AdminNotifierProvider {
+	case "brevo":
+		notifier, err := providers.NewBrevoAdminNotifier(
+			settings.BrevoAPIKey,
+			settings.BrevoFromEmail,
+			settings.BrevoFromName,
+			settings.BrevoAdminEmail,
+			settings.BrevoBaseURL,
+			nil,
+		)
+		if err != nil {
+			return appProviders{}, err
+		}
+		selected.adminNotifier = notifier
+	case "", "mock":
+		if useMocks {
+			selected.adminNotifier = providers.NewMockAdminNotifier(logger)
+		}
+	default:
+		return appProviders{}, fmt.Errorf("ADMIN_NOTIFIER_PROVIDER=%s: adaptador no implementado", settings.AdminNotifierProvider)
+	}
+
 	if settings.PaymentProvider != "mock" {
 		return appProviders{}, fmt.Errorf("PAYMENT_PROVIDER=%s: adaptador no implementado", settings.PaymentProvider)
 	}
@@ -58,7 +99,6 @@ func buildProviders(cfg *config.Config, hub *realtime.Hub, logger *slog.Logger) 
 		return appProviders{}, fmt.Errorf("PUSH_PROVIDER=%s: adaptador no implementado", settings.PushProvider)
 	}
 	if useMocks {
-		selected.identity = providers.NewMockIdentityProvider(settings.IdentityMockAutoApprove)
 		selected.payment = providers.NewMockPaymentGateway(settings.PaymentMockDefaultResult)
 		selected.push = realtime.NewMockPushProvider(hub, logger)
 	}

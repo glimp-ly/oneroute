@@ -5,24 +5,44 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p driverRequest, files []*storage.PresignedUploadResult, id *uuid.UUID) error {
+type driverApplicationMeta struct {
+	ReviewerID     *uuid.UUID
+	ReviewerEmail  string
+	ApplicantName  string
+	ApplicantEmail string
+}
+
+func fetchUserEmailAndName(ctx context.Context, q db.DBTX, userID uuid.UUID) (email, fullName string, err error) {
+	err = q.QueryRow(ctx, `
+		SELECT COALESCE(correo, ''),
+		       TRIM(COALESCE(nombres, '') || ' ' || COALESCE(apellidos, ''))
+		FROM usuario
+		WHERE id = $1`, userID).Scan(&email, &fullName)
+	return email, fullName, err
+}
+
+func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p driverRequest, files []*storage.PresignedUploadResult, id *uuid.UUID) (driverApplicationMeta, error) {
+	var meta driverApplicationMeta
 	var hasDNI bool
 	if err := tx.QueryRow(ctx, `
 		SELECT u.identidad_verificada OR EXISTS(
 			SELECT 1 FROM verificacion_identidad vi
 			WHERE vi.usuario_id=u.id AND vi.estado IN ('pendiente','en_revision','aprobado')
-		)
-		FROM usuario u WHERE u.id=$1 FOR UPDATE`, user).Scan(&hasDNI); err != nil {
-		return err
+		),
+		COALESCE(u.correo, ''),
+		TRIM(COALESCE(u.nombres, '') || ' ' || COALESCE(u.apellidos, ''))
+		FROM usuario u WHERE u.id=$1 FOR UPDATE`, user).Scan(&hasDNI, &meta.ApplicantEmail, &meta.ApplicantName); err != nil {
+		return meta, err
 	}
 	if !hasDNI {
-		return httpx.IdentityNotVerified("")
+		return meta, httpx.IdentityNotVerified("")
 	}
 	var profile, car uuid.UUID
 	err := tx.QueryRow(ctx, `
@@ -33,10 +53,10 @@ func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p d
 		WHERE perfil_conductor.estado IN ('rechazado','no_solicitado')
 		RETURNING id`, user).Scan(&profile)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return httpx.Conflict("CONFLICT", "El perfil ya tiene una solicitud activa.")
+		return meta, httpx.Conflict("CONFLICT", "El perfil ya tiene una solicitud activa.")
 	}
 	if err != nil {
-		return err
+		return meta, err
 	}
 	v := p.Vehiculo
 	err = tx.QueryRow(ctx, `
@@ -47,31 +67,37 @@ func createDriverApplication(ctx context.Context, tx pgx.Tx, user uuid.UUID, p d
 		WHERE vehiculo.perfil_conductor_id=excluded.perfil_conductor_id AND vehiculo.estado='rechazado'
 		RETURNING id`, profile, strings.ToUpper(strings.TrimSpace(v.Placa)), strings.TrimSpace(v.Marca), strings.TrimSpace(v.Modelo), v.Anio, strings.TrimSpace(v.Color), v.Capacidad).Scan(&car)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return httpx.Conflict("CONFLICT", "Placa registrada.")
+		return meta, httpx.Conflict("CONFLICT", "Placa registrada.")
 	}
 	if err != nil {
-		return err
+		return meta, err
 	}
 	reviewerID, err := pickAvailableReviewerTx(ctx, tx, []string{"moderador", "admin"}, []uuid.UUID{user})
 	if err != nil {
-		return err
+		return meta, err
+	}
+	meta.ReviewerID = reviewerID
+	if reviewerID != nil {
+		if rEmail, _, rErr := fetchUserEmailAndName(ctx, tx, *reviewerID); rErr == nil {
+			meta.ReviewerEmail = rEmail
+		}
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO solicitud_conductor(usuario_id,perfil_conductor_id,vehiculo_id,asignado_a,asignado_at)
 		VALUES($1,$2,$3,$4,CASE WHEN $4::uuid IS NOT NULL THEN now() ELSE NULL END)
 		RETURNING id`, user, profile, car, reviewerID).Scan(id)
 	if err != nil {
-		return err
+		return meta, err
 	}
 	for i, d := range p.Documentos {
 		_, err = tx.Exec(ctx, `
 		INSERT INTO documento_conductor(perfil_conductor_id,vehiculo_id,solicitud_conductor_id,tipo,archivo_cifrado)
 		VALUES($1,CASE WHEN $4::varchar='licencia' THEN NULL ELSE $2::uuid END,$3,$4,$5)`, profile, car, *id, d.Tipo, files[i].ObjectKey)
 		if err != nil {
-			return err
+			return meta, err
 		}
 	}
-	return nil
+	return meta, nil
 }
 
 func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, isAdmin bool, p driverDecision) (uuid.UUID, error) {

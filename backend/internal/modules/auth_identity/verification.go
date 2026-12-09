@@ -2,6 +2,8 @@ package authidentity
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"path"
 	"strings"
 	"time"
@@ -64,6 +66,13 @@ func (s *Service) submitDNI(ctx context.Context, p identityRequest) (any, error)
 		if err != nil {
 			return nil, err
 		}
+		if result != nil && strings.EqualFold(result.Status, "rechazado") {
+			reason := strings.TrimSpace(result.RejectionReason)
+			if reason == "" {
+				reason = "El DNI no pudo ser verificado."
+			}
+			return nil, httpx.BadRequest(reason)
+		}
 	} else {
 		result = &providers.IdentityVerificationResult{
 			Provider:  "manual_review",
@@ -76,10 +85,108 @@ func (s *Service) submitDNI(ctx context.Context, p identityRequest) (any, error)
 		return nil, err
 	}
 	out := applicationResult{Estado: result.Status, Documentos: files}
+	var meta verificationMeta
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		return saveVerification(ctx, tx, user, p, result, files, &out.ID)
+		var txErr error
+		meta, txErr = saveVerification(ctx, tx, user, p, result, files, &out.ID)
+		return txErr
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	if result.Status == "pendiente" || result.Status == "en_revision" {
+		s.notifyIdentityVerificationAsync(out.ID, user, p.Numero, result, meta)
+	}
+	return out, nil
+}
+
+func (s *Service) notifyIdentityVerificationAsync(verificacionID, applicantID uuid.UUID, dniNumero string, result *providers.IdentityVerificationResult, meta verificationMeta) {
+	if s.adminNotifier == nil {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	shortRef := shortReferenceCode("DNI", verificacionID)
+	applicantLabel := strings.TrimSpace(meta.ApplicantName)
+	if applicantLabel == "" {
+		applicantLabel = applicantID.String()
+	}
+	applicantEmail := strings.TrimSpace(meta.ApplicantEmail)
+	applicantDesc := applicantLabel
+	if applicantEmail != "" {
+		applicantDesc = fmt.Sprintf("%s (%s)", applicantLabel, applicantEmail)
+	}
+
+	estadoLabel := "Pendiente"
+	if result != nil && result.Status == "en_revision" {
+		estadoLabel = "En revision"
+	}
+	assignmentLabel := "Sin asignar - en cola"
+	if meta.ReviewerID != nil {
+		assignmentLabel = "Asignado a revisor"
+	}
+	refProveedor := ""
+	if result != nil {
+		refProveedor = strings.TrimSpace(result.Reference)
+	}
+	occurredAt := meta.CreatedAt.UTC()
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	}
+
+	summary := fmt.Sprintf("El usuario %s envio una verificacion de DNI (%s) para revision manual.", applicantDesc, dniNumero)
+	if refProveedor != "" {
+		summary = fmt.Sprintf("El usuario %s envio una verificacion de DNI (%s, referencia %s) para revision manual.", applicantDesc, dniNumero, refProveedor)
+	}
+
+	details := []providers.AdminNotificationField{
+		{Label: "Verificacion", Value: fmt.Sprintf("%s (%s)", shortRef, verificacionID.String())},
+		{Label: "Estado", Value: estadoLabel},
+		{Label: "Asignacion", Value: assignmentLabel},
+		{Label: "Solicitante", Value: applicantLabel},
+	}
+	if applicantEmail != "" {
+		details = append(details, providers.AdminNotificationField{Label: "Correo solicitante", Value: applicantEmail})
+	}
+	details = append(details,
+		providers.AdminNotificationField{Label: "Usuario ID", Value: applicantID.String()},
+		providers.AdminNotificationField{Label: "DNI", Value: dniNumero},
+	)
+	if refProveedor != "" {
+		details = append(details, providers.AdminNotificationField{Label: "Referencia RENIEC", Value: refProveedor})
+	}
+
+	msg := providers.AdminNotification{
+		EventType:   "verificacion_identidad",
+		Subject:     "Nueva verificacion de DNI " + shortRef,
+		Title:       "Nueva verificacion de DNI " + shortRef,
+		Summary:     summary,
+		ReferenceID: shortRef,
+		OccurredAt:  occurredAt,
+		ActionURL:   buildDashboardItemURL(s.dashboardURL, "identity", verificacionID, meta.ReviewerID == nil),
+		ActionLabel: "Revisar verificacion DNI en el panel",
+		Details:     details,
+	}
+
+	go func() {
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if s.repo != nil && s.repo.pool != nil {
+			contacts, err := s.repo.ResolveNotificationRecipients(notifyCtx, meta.ReviewerID, []string{"moderador", "admin"}, []uuid.UUID{applicantID})
+			if err != nil {
+				logger.Warn("auth_identity: failed to resolve recipients for identity verification",
+					slog.String("verificacion_id", verificacionID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else {
+				msg.Recipients = reviewerContactsToRecipients(contacts)
+			}
+		}
+		s.sendAdminNotification(notifyCtx, msg, slog.String("verificacion_id", verificacionID.String()))
+	}()
 }
 
 func (p decision) validate() error {

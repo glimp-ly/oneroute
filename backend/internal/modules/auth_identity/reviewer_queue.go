@@ -3,6 +3,8 @@ package authidentity
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -126,7 +129,88 @@ const (
 		       (SELECT COUNT(*) FROM solicitud_conductor sc WHERE sc.asignado_a = $1 AND sc.estado IN ('pendiente', 'en_revision')),
 		       (SELECT COUNT(*) FROM verificacion_identidad vi WHERE vi.asignado_a = $1 AND vi.estado IN ('pendiente', 'en_revision')),
 		       (SELECT COUNT(*) FROM investigacion inv WHERE inv.responsable_id = $1 AND inv.estado IN ('abierta', 'en_proceso'))`
+
+	resolveAssignedRecipientSQL = `
+		SELECT u.id,
+		       TRIM(COALESCE(u.nombres, '') || ' ' || COALESCE(u.apellidos, '')),
+		       TRIM(u.correo)
+		FROM usuario u
+		WHERE u.id = $1
+		  AND u.estado = 'activo'
+		  AND TRIM(COALESCE(u.correo, '')) <> ''`
+
+	resolveActiveWorkerRecipientsSQL = `
+		SELECT u.id,
+		       TRIM(COALESCE(u.nombres, '') || ' ' || COALESCE(u.apellidos, '')),
+		       TRIM(u.correo)
+		FROM usuario u
+		LEFT JOIN empleado_revisor er ON er.usuario_id = u.id
+		WHERE u.estado = 'activo'
+		  AND TRIM(COALESCE(u.correo, '')) <> ''
+		  AND NOT (u.id = ANY($2::uuid[]))
+		  AND EXISTS (
+		      SELECT 1
+		      FROM usuario_rol ur
+		      JOIN rol r ON r.id = ur.rol_id
+		      WHERE ur.usuario_id = u.id
+		        AND ur.activo = TRUE
+		        AND r.activo = TRUE
+		        AND r.codigo = ANY($1::varchar[])
+		  )
+		ORDER BY COALESCE(er.disponible, FALSE) DESC,
+		         er.ultima_asignacion_at ASC NULLS FIRST,
+		         u.created_at ASC,
+		         u.id ASC
+		LIMIT 25`
 )
+
+func (r *Repository) ResolveNotificationRecipients(ctx context.Context, assignedReviewerID *uuid.UUID, allowedRoles []string, excludeUserIDs []uuid.UUID) ([]contracts.ReviewerContact, error) {
+	if r == nil || r.pool == nil {
+		return nil, nil
+	}
+	return resolveNotificationRecipientsWithRunner(ctx, r.pool, assignedReviewerID, allowedRoles, excludeUserIDs)
+}
+
+func resolveNotificationRecipientsWithRunner(ctx context.Context, runner db.DBTX, assignedReviewerID *uuid.UUID, allowedRoles []string, excludeUserIDs []uuid.UUID) ([]contracts.ReviewerContact, error) {
+	if runner == nil {
+		return nil, nil
+	}
+	if assignedReviewerID != nil && *assignedReviewerID != uuid.Nil {
+		var contact contracts.ReviewerContact
+		err := runner.QueryRow(ctx, resolveAssignedRecipientSQL, *assignedReviewerID).Scan(&contact.UserID, &contact.Name, &contact.Email)
+		if err == nil {
+			return []contracts.ReviewerContact{contact}, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if len(allowedRoles) == 0 {
+		return nil, nil
+	}
+	exclude := excludeUserIDs
+	if exclude == nil {
+		exclude = []uuid.UUID{}
+	}
+	rows, err := runner.Query(ctx, resolveActiveWorkerRecipientsSQL, allowedRoles, exclude)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	contacts := make([]contracts.ReviewerContact, 0)
+	for rows.Next() {
+		var contact contracts.ReviewerContact
+		if err := rows.Scan(&contact.UserID, &contact.Name, &contact.Email); err != nil {
+			return nil, err
+		}
+		contacts = append(contacts, contact)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return contacts, nil
+}
 
 func (r *Repository) PickAvailableReviewer(ctx context.Context, tx pgx.Tx, allowedRoles []string, excludeUserIDs []uuid.UUID) (*uuid.UUID, error) {
 	return pickAvailableReviewerTx(ctx, tx, allowedRoles, excludeUserIDs)
@@ -624,6 +708,9 @@ func (h *Handler) assignDriverRequest(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, err)
 		return
 	}
+	if req.RevisorID != nil {
+		h.service.notifyDriverReassignedAsync(id, *req.RevisorID)
+	}
 	respond(w, map[string]any{"id": id, "revisor_id": req.RevisorID}, nil)
 }
 
@@ -646,7 +733,200 @@ func (h *Handler) assignIdentityRequest(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, err)
 		return
 	}
+	if req.RevisorID != nil {
+		h.service.notifyIdentityReassignedAsync(id, *req.RevisorID)
+	}
 	respond(w, map[string]any{"id": id, "revisor_id": req.RevisorID}, nil)
+}
+
+func (s *Service) notifyDriverReassignedAsync(solicitudID, reviewerID uuid.UUID) {
+	if s == nil || s.adminNotifier == nil || s.repo == nil || s.repo.pool == nil {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	go func() {
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		var applicantID uuid.UUID
+		var applicantName, applicantEmail, placa, marca, modelo, color, estado string
+		err := s.repo.pool.QueryRow(notifyCtx, `
+			SELECT u.id,
+			       TRIM(COALESCE(u.nombres, '') || ' ' || COALESCE(u.apellidos, '')),
+			       COALESCE(u.correo, ''),
+			       COALESCE(v.placa, ''),
+			       COALESCE(v.marca, ''),
+			       COALESCE(v.modelo, ''),
+			       COALESCE(v.color, ''),
+			       s.estado
+			FROM solicitud_conductor s
+			JOIN usuario u ON u.id = s.usuario_id
+			LEFT JOIN vehiculo v ON v.id = s.vehiculo_id
+			WHERE s.id = $1`, solicitudID).Scan(
+			&applicantID, &applicantName, &applicantEmail,
+			&placa, &marca, &modelo, &color, &estado,
+		)
+		if err != nil {
+			logger.Warn("auth_identity: failed to load driver request details for reassignment alert",
+				slog.String("solicitud_id", solicitudID.String()),
+				slog.String("error", err.Error()),
+			)
+			return
+		}
+
+		contacts, err := s.repo.ResolveNotificationRecipients(notifyCtx, &reviewerID, []string{"moderador", "admin"}, []uuid.UUID{applicantID})
+		if err != nil {
+			logger.Warn("auth_identity: failed to resolve recipients for driver reassignment",
+				slog.String("solicitud_id", solicitudID.String()),
+				slog.String("error", err.Error()),
+			)
+			return
+		}
+
+		shortRef := shortReferenceCode("COND", solicitudID)
+		applicantLabel := strings.TrimSpace(applicantName)
+		if applicantLabel == "" {
+			applicantLabel = applicantID.String()
+		}
+		applicantEmail = strings.TrimSpace(applicantEmail)
+		applicantDesc := applicantLabel
+		if applicantEmail != "" {
+			applicantDesc = fmt.Sprintf("%s (%s)", applicantLabel, applicantEmail)
+		}
+
+		placa = strings.ToUpper(strings.TrimSpace(placa))
+		vehicleDesc := joinNonEmpty(marca, modelo, color)
+		if placa != "" {
+			vehicleDesc = strings.TrimSpace(vehicleDesc + " (" + placa + ")")
+		}
+		subject := "Solicitud de conductor reasignada " + shortRef
+		if placa != "" {
+			subject += " - " + placa
+		}
+
+		details := []providers.AdminNotificationField{
+			{Label: "Solicitud", Value: fmt.Sprintf("%s (%s)", shortRef, solicitudID.String())},
+			{Label: "Estado", Value: estado},
+			{Label: "Solicitante", Value: applicantLabel},
+		}
+		if applicantEmail != "" {
+			details = append(details, providers.AdminNotificationField{Label: "Correo solicitante", Value: applicantEmail})
+		}
+		details = append(details,
+			providers.AdminNotificationField{Label: "Usuario ID", Value: applicantID.String()},
+			providers.AdminNotificationField{Label: "Placa", Value: placa},
+			providers.AdminNotificationField{Label: "Vehiculo", Value: joinNonEmpty(marca, modelo)},
+			providers.AdminNotificationField{Label: "Color", Value: strings.TrimSpace(color)},
+		)
+
+		msg := providers.AdminNotification{
+			Recipients:  reviewerContactsToRecipients(contacts),
+			EventType:   "reasignacion_conductor",
+			Subject:     subject,
+			Title:       "Solicitud de conductor reasignada " + shortRef,
+			Summary:     fmt.Sprintf("Se te asigno la revision de la solicitud %s de %s para el vehiculo %s.", shortRef, applicantDesc, vehicleDesc),
+			ReferenceID: shortRef,
+			OccurredAt:  time.Now().UTC(),
+			ActionURL:   buildDashboardItemURL(s.dashboardURL, "driver", solicitudID, false),
+			ActionLabel: "Revisar solicitud en el panel",
+			Details:     details,
+		}
+		s.sendAdminNotification(notifyCtx, msg, slog.String("solicitud_id", solicitudID.String()), slog.String("revisor_id", reviewerID.String()))
+	}()
+}
+
+func (s *Service) notifyIdentityReassignedAsync(verificacionID, reviewerID uuid.UUID) {
+	if s == nil || s.adminNotifier == nil || s.repo == nil || s.repo.pool == nil {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	go func() {
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		var applicantID uuid.UUID
+		var applicantName, applicantEmail, dni, refProveedor, estado string
+		err := s.repo.pool.QueryRow(notifyCtx, `
+			SELECT u.id,
+			       TRIM(COALESCE(u.nombres, '') || ' ' || COALESCE(u.apellidos, '')),
+			       COALESCE(u.correo, ''),
+			       COALESCE(vi.numero_documento, ''),
+			       COALESCE(vi.referencia_proveedor, ''),
+			       vi.estado
+			FROM verificacion_identidad vi
+			JOIN usuario u ON u.id = vi.usuario_id
+			WHERE vi.id = $1`, verificacionID).Scan(
+			&applicantID, &applicantName, &applicantEmail,
+			&dni, &refProveedor, &estado,
+		)
+		if err != nil {
+			logger.Warn("auth_identity: failed to load identity verification details for reassignment alert",
+				slog.String("verificacion_id", verificacionID.String()),
+				slog.String("error", err.Error()),
+			)
+			return
+		}
+
+		contacts, err := s.repo.ResolveNotificationRecipients(notifyCtx, &reviewerID, []string{"moderador", "admin"}, []uuid.UUID{applicantID})
+		if err != nil {
+			logger.Warn("auth_identity: failed to resolve recipients for identity reassignment",
+				slog.String("verificacion_id", verificacionID.String()),
+				slog.String("error", err.Error()),
+			)
+			return
+		}
+
+		shortRef := shortReferenceCode("DNI", verificacionID)
+		applicantLabel := strings.TrimSpace(applicantName)
+		if applicantLabel == "" {
+			applicantLabel = applicantID.String()
+		}
+		applicantEmail = strings.TrimSpace(applicantEmail)
+		applicantDesc := applicantLabel
+		if applicantEmail != "" {
+			applicantDesc = fmt.Sprintf("%s (%s)", applicantLabel, applicantEmail)
+		}
+		dni = strings.TrimSpace(dni)
+		refProveedor = strings.TrimSpace(refProveedor)
+
+		details := []providers.AdminNotificationField{
+			{Label: "Verificacion", Value: fmt.Sprintf("%s (%s)", shortRef, verificacionID.String())},
+			{Label: "Estado", Value: estado},
+			{Label: "Solicitante", Value: applicantLabel},
+		}
+		if applicantEmail != "" {
+			details = append(details, providers.AdminNotificationField{Label: "Correo solicitante", Value: applicantEmail})
+		}
+		details = append(details,
+			providers.AdminNotificationField{Label: "Usuario ID", Value: applicantID.String()},
+			providers.AdminNotificationField{Label: "DNI", Value: dni},
+		)
+		if refProveedor != "" {
+			details = append(details, providers.AdminNotificationField{Label: "Referencia RENIEC", Value: refProveedor})
+		}
+
+		msg := providers.AdminNotification{
+			Recipients:  reviewerContactsToRecipients(contacts),
+			EventType:   "reasignacion_identidad",
+			Subject:     "Verificacion de DNI reasignada " + shortRef,
+			Title:       "Verificacion de DNI reasignada " + shortRef,
+			Summary:     fmt.Sprintf("Se te asigno la revision de la verificacion de identidad %s de %s (DNI %s).", shortRef, applicantDesc, dni),
+			ReferenceID: shortRef,
+			OccurredAt:  time.Now().UTC(),
+			ActionURL:   buildDashboardItemURL(s.dashboardURL, "identity", verificacionID, false),
+			ActionLabel: "Revisar verificacion DNI en el panel",
+			Details:     details,
+		}
+		s.sendAdminNotification(notifyCtx, msg, slog.String("verificacion_id", verificacionID.String()), slog.String("revisor_id", reviewerID.String()))
+	}()
 }
 
 func (r *Repository) reassignDriverOrIdentity(ctx context.Context, kind string, targetID uuid.UUID, reviewerID *uuid.UUID) error {

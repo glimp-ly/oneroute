@@ -1,17 +1,22 @@
 package authidentity
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -221,7 +226,7 @@ func TestAdminBatchQueriesUseAnyArray(t *testing.T) {
 	}{
 		{"identity_docs", adminIdentityDocsBatchSQL, []string{"FROM documento_privado", "verificacion_identidad_id = ANY($1)", "ORDER BY created_at, id"}},
 		{"driver_docs", adminDriverDocsBatchSQL, []string{"FROM documento_conductor", "solicitud_conductor_id = ANY($1)", "ORDER BY created_at, id"}},
-		{"driver_identity", adminDriverLatestIdentityBatchSQL, []string{"DISTINCT ON (usuario_id)", "FROM verificacion_identidad", "usuario_id = ANY($1)", "ORDER BY usuario_id, created_at DESC, id DESC"}},
+		{"driver_identity", adminDriverLatestIdentityBatchSQL, []string{"DISTINCT ON (usuario_id)", "FROM verificacion_identidad", "referencia_proveedor", "usuario_id = ANY($1)", "ORDER BY usuario_id, created_at DESC, id DESC"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, frag := range tc.want {
@@ -644,5 +649,468 @@ func TestPasswordOperationsValidateAndHandleNilPoolBeforeTx(t *testing.T) {
 		Password:   "ValidPassword123!",
 	}); err == nil {
 		t.Fatal("expected unavailable error when repo is nil after hashing password")
+	}
+}
+
+type spyUploadFailStorage struct {
+	storage.PresignedStorage
+	uploadCalls int
+}
+
+func (s *spyUploadFailStorage) GeneratePresignedUploadURL(_ context.Context, _ storage.PresignedUploadRequest) (*storage.PresignedUploadResult, error) {
+	s.uploadCalls++
+	return nil, errors.New("unexpected upload presign call")
+}
+
+type stubIdentityProvider struct {
+	res *providers.IdentityVerificationResult
+	err error
+}
+
+func (p *stubIdentityProvider) Verify(_ context.Context, _ providers.IdentityVerificationRequest) (*providers.IdentityVerificationResult, error) {
+	return p.res, p.err
+}
+
+func TestSubmitDNIRejectsInvalidDNIBeforeUploadOrDB(t *testing.T) {
+	store := &spyUploadFailStorage{}
+	svc := NewService(NewRepository(nil), nil, Dependencies{
+		Storage:  store,
+		Identity: providers.NewMockIdentityProvider(false),
+	})
+
+	_, err := svc.submitDNI(context.Background(), identityRequest{
+		Numero: "00000000",
+		Tipo:   "DNI",
+		Documentos: []document{
+			{Tipo: "dni_frente", upload: upload{Mime: "image/jpeg", Size: 1024}},
+		},
+	})
+	var appErr *httpx.AppError
+	if !errors.As(err, &appErr) || appErr.Status != http.StatusBadRequest {
+		t.Fatalf("expected HTTP 400 AppError, got %v", err)
+	}
+	if !strings.Contains(appErr.Message, "invalido") {
+		t.Fatalf("expected rejection reason in message, got %q", appErr.Message)
+	}
+	if store.uploadCalls != 0 {
+		t.Fatalf("expected 0 upload presign calls on rejected DNI, got %d", store.uploadCalls)
+	}
+
+	// Custom provider returning rechazado with empty reason falls back cleanly.
+	svcFallback := NewService(NewRepository(nil), nil, Dependencies{
+		Storage: store,
+		Identity: &stubIdentityProvider{
+			res: &providers.IdentityVerificationResult{Status: "rechazado"},
+		},
+	})
+	_, err = svcFallback.submitDNI(context.Background(), identityRequest{
+		Numero: "72381920",
+		Tipo:   "DNI",
+		Documentos: []document{
+			{Tipo: "dni_frente", upload: upload{Mime: "image/jpeg", Size: 1024}},
+		},
+	})
+	if !errors.As(err, &appErr) || appErr.Status != http.StatusBadRequest || appErr.Message == "" {
+		t.Fatalf("expected HTTP 400 fallback error, got %v", err)
+	}
+	if store.uploadCalls != 0 {
+		t.Fatalf("expected 0 upload presign calls on rejected DNI fallback, got %d", store.uploadCalls)
+	}
+}
+
+func TestAdminIdentityReferenceSerialization(t *testing.T) {
+	ref := "RENIEC:ANA FLORES"
+	reqDTO := adminIdentityRequestDTO{
+		ID:                  uuid.New(),
+		Estado:              "pendiente",
+		TipoDocumento:       "DNI",
+		NumeroDocumento:     "72381920",
+		ReferenciaProveedor: &ref,
+		Documentos:          []docStatus{},
+	}
+	driverSummary := adminDriverIdentitySummaryDTO{
+		ID:                  uuid.New(),
+		Estado:              "pendiente",
+		NumeroDocumento:     "72381920",
+		ReferenciaProveedor: &ref,
+		Documentos:          []docStatus{},
+	}
+	rawReq, err := json.Marshal(reqDTO)
+	if err != nil {
+		t.Fatalf("marshal adminIdentityRequestDTO: %v", err)
+	}
+	rawDrv, err := json.Marshal(driverSummary)
+	if err != nil {
+		t.Fatalf("marshal adminDriverIdentitySummaryDTO: %v", err)
+	}
+	if !strings.Contains(string(rawReq), `"referencia_proveedor":"RENIEC:ANA FLORES"`) {
+		t.Fatalf("missing referencia_proveedor in %s", string(rawReq))
+	}
+	if !strings.Contains(string(rawDrv), `"referencia_proveedor":"RENIEC:ANA FLORES"`) {
+		t.Fatalf("missing referencia_proveedor in %s", string(rawDrv))
+	}
+}
+
+type spyAdminNotifier struct {
+	mu    sync.Mutex
+	calls []providers.AdminNotification
+	ch    chan providers.AdminNotification
+	err   error
+}
+
+func (s *spyAdminNotifier) NotifyAdmin(_ context.Context, msg providers.AdminNotification) error {
+	s.mu.Lock()
+	s.calls = append(s.calls, msg)
+	s.mu.Unlock()
+	if s.ch != nil {
+		s.ch <- msg
+	}
+	return s.err
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestNotifyDriverApplicationAsync(t *testing.T) {
+	ch := make(chan providers.AdminNotification, 1)
+	spy := &spyAdminNotifier{ch: ch}
+	svc := NewService(nil, nil, Dependencies{
+		AdminNotifier: spy,
+		DashboardURL:  "https://panel.byglimp.dev/",
+	})
+
+	solicitudID := uuid.MustParse("abcdef12-3456-7890-abcd-ef1234567890")
+	applicantID := uuid.New()
+	reviewerID := uuid.New()
+	svc.notifyDriverApplicationAsync(solicitudID, applicantID, driverRequest{
+		Vehiculo: vehicle{
+			Placa:  "abc-123",
+			Marca:  "Toyota",
+			Modelo: "Yaris",
+			Color:  "Gris",
+		},
+	}, driverApplicationMeta{
+		ReviewerID:     &reviewerID,
+		ReviewerEmail:  "revisor@oneroute.pe",
+		ApplicantName:  "Mateo Paredes",
+		ApplicantEmail: "mateo@oneroute.pe",
+	})
+
+	select {
+	case got := <-ch:
+		wantRef := "#COND-ABCDEF12"
+		if got.ToEmail != "revisor@oneroute.pe" {
+			t.Fatalf("ToEmail = %q, want revisor@oneroute.pe", got.ToEmail)
+		}
+		if len(got.Recipients) != 1 || got.Recipients[0].Email != "revisor@oneroute.pe" {
+			t.Fatalf("Recipients = %+v, want revisor@oneroute.pe", got.Recipients)
+		}
+		if got.EventType != "solicitud_conductor" {
+			t.Fatalf("EventType = %q, want solicitud_conductor", got.EventType)
+		}
+		if got.ReferenceID != wantRef {
+			t.Fatalf("ReferenceID = %q, want %s", got.ReferenceID, wantRef)
+		}
+		if got.ActionURL != "https://panel.byglimp.dev/?tab=driver&id=abcdef12-3456-7890-abcd-ef1234567890" {
+			t.Fatalf("ActionURL = %q", got.ActionURL)
+		}
+		if got.ActionLabel != "Revisar solicitud en el panel" {
+			t.Fatalf("ActionLabel = %q", got.ActionLabel)
+		}
+		if got.OccurredAt.IsZero() {
+			t.Fatal("expected non-zero OccurredAt")
+		}
+		if !strings.Contains(got.Subject, wantRef) || !strings.Contains(got.Subject, "ABC-123") ||
+			!strings.Contains(got.Summary, "Mateo Paredes") || !strings.Contains(got.Summary, "mateo@oneroute.pe") ||
+			!strings.Contains(got.Summary, "Toyota Yaris") {
+			t.Fatalf("unexpected notification content: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async driver admin notification")
+	}
+
+	// Unassigned request adds scope=unassigned in ActionURL and ErrNoAdminRecipients logs a warning gracefully.
+	logBuf := &syncBuffer{}
+	warnLogger := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	errCh := make(chan providers.AdminNotification, 1)
+	errSvc := NewService(nil, nil, Dependencies{
+		AdminNotifier: &spyAdminNotifier{ch: errCh, err: providers.ErrNoAdminRecipients},
+		DashboardURL:  "https://panel.byglimp.dev",
+		Logger:        warnLogger,
+	})
+	errSvc.notifyDriverApplicationAsync(solicitudID, applicantID, driverRequest{
+		Vehiculo: vehicle{Placa: "XYZ-999", Marca: "Kia", Modelo: "Rio", Color: "Negro"},
+	}, driverApplicationMeta{})
+	select {
+	case got := <-errCh:
+		if got.ToEmail != "" || len(got.Recipients) != 0 {
+			t.Fatalf("expected empty recipients fallback, got ToEmail=%q Recipients=%+v", got.ToEmail, got.Recipients)
+		}
+		wantURL := "https://panel.byglimp.dev/?tab=driver&id=abcdef12-3456-7890-abcd-ef1234567890&scope=unassigned"
+		if got.ActionURL != wantURL {
+			t.Fatalf("ActionURL = %q, want %q", got.ActionURL, wantURL)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async error-path notification")
+	}
+
+	// Wait briefly for warning log write after channel receive.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if strings.Contains(logBuf.String(), "no active worker recipients resolved") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(logBuf.String(), "no active worker recipients resolved") {
+		t.Fatalf("expected warning log for ErrNoAdminRecipients, got %q", logBuf.String())
+	}
+
+	nilSvc := NewService(nil, nil, Dependencies{})
+	nilSvc.notifyDriverApplicationAsync(solicitudID, applicantID, driverRequest{}, driverApplicationMeta{})
+}
+
+func TestBuildDashboardItemURL(t *testing.T) {
+	id := uuid.MustParse("11223344-5566-7788-99aa-bbccddeeff00")
+	if got := buildDashboardItemURL("", "driver", id, false); got != "" {
+		t.Fatalf("expected empty URL when baseURL is empty, got %q", got)
+	}
+	if got := buildDashboardItemURL("   ", "identity", id, true); got != "" {
+		t.Fatalf("expected empty URL when baseURL is whitespace, got %q", got)
+	}
+	if got := buildDashboardItemURL("https://panel.byglimp.dev/", "driver", id, false); got != "https://panel.byglimp.dev/?tab=driver&id=11223344-5566-7788-99aa-bbccddeeff00" {
+		t.Fatalf("assigned driver URL = %q", got)
+	}
+	if got := buildDashboardItemURL("https://panel.byglimp.dev", "identity", id, true); got != "https://panel.byglimp.dev/?tab=identity&id=11223344-5566-7788-99aa-bbccddeeff00&scope=unassigned" {
+		t.Fatalf("unassigned identity URL = %q", got)
+	}
+}
+
+func TestResolveNotificationRecipientsSQLStructure(t *testing.T) {
+	assignedWant := []string{
+		"FROM usuario u",
+		"WHERE u.id = $1",
+		"u.estado = 'activo'",
+		"TRIM(COALESCE(u.correo, '')) <> ''",
+	}
+	for _, frag := range assignedWant {
+		if !strings.Contains(resolveAssignedRecipientSQL, frag) {
+			t.Fatalf("resolveAssignedRecipientSQL missing %q", frag)
+		}
+	}
+
+	activeWant := []string{
+		"FROM usuario u",
+		"LEFT JOIN empleado_revisor er ON er.usuario_id = u.id",
+		"u.estado = 'activo'",
+		"TRIM(COALESCE(u.correo, '')) <> ''",
+		"NOT (u.id = ANY($2::uuid[]))",
+		"EXISTS (",
+		"FROM usuario_rol ur",
+		"JOIN rol r ON r.id = ur.rol_id",
+		"ur.activo = TRUE",
+		"r.activo = TRUE",
+		"r.codigo = ANY($1::varchar[])",
+		"ORDER BY COALESCE(er.disponible, FALSE) DESC",
+		"LIMIT 25",
+	}
+	for _, frag := range activeWant {
+		if !strings.Contains(resolveActiveWorkerRecipientsSQL, frag) {
+			t.Fatalf("resolveActiveWorkerRecipientsSQL missing %q", frag)
+		}
+	}
+}
+
+type stubReviewerRows struct {
+	items []struct {
+		id    uuid.UUID
+		name  string
+		email string
+	}
+	idx    int
+	closed bool
+}
+
+func (r *stubReviewerRows) Close()                                       { r.closed = true }
+func (r *stubReviewerRows) Err() error                                   { return nil }
+func (r *stubReviewerRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *stubReviewerRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r *stubReviewerRows) RawValues() [][]byte                          { return nil }
+func (r *stubReviewerRows) Values() ([]any, error)                       { return nil, nil }
+func (r *stubReviewerRows) Conn() *pgx.Conn                              { return nil }
+func (r *stubReviewerRows) Next() bool {
+	if r.idx >= len(r.items) {
+		return false
+	}
+	r.idx++
+	return true
+}
+func (r *stubReviewerRows) Scan(dest ...any) error {
+	cur := r.items[r.idx-1]
+	*(dest[0].(*uuid.UUID)) = cur.id
+	*(dest[1].(*string)) = cur.name
+	*(dest[2].(*string)) = cur.email
+	return nil
+}
+
+type stubRecipientDB struct {
+	queryRowErr error
+	assigned    struct {
+		id    uuid.UUID
+		name  string
+		email string
+	}
+	rows         *stubReviewerRows
+	queryCalls   int
+	lastExclude  []uuid.UUID
+	lastRoles    []string
+	rowQuerySeen bool
+}
+
+func (db *stubRecipientDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (db *stubRecipientDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	db.rowQuerySeen = true
+	if db.queryRowErr != nil {
+		return availabilityStubRow{scan: func(...any) error { return db.queryRowErr }}
+	}
+	return availabilityStubRow{scan: func(dest ...any) error {
+		*(dest[0].(*uuid.UUID)) = db.assigned.id
+		*(dest[1].(*string)) = db.assigned.name
+		*(dest[2].(*string)) = db.assigned.email
+		return nil
+	}}
+}
+
+func (db *stubRecipientDB) Query(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
+	db.queryCalls++
+	if len(args) >= 2 {
+		if roles, ok := args[0].([]string); ok {
+			db.lastRoles = roles
+		}
+		if excl, ok := args[1].([]uuid.UUID); ok {
+			db.lastExclude = excl
+		}
+	}
+	return db.rows, nil
+}
+
+func TestResolveNotificationRecipientsBehavior(t *testing.T) {
+	var nilRepo *Repository
+	if got, err := nilRepo.ResolveNotificationRecipients(context.Background(), nil, []string{"admin"}, nil); err != nil || got != nil {
+		t.Fatalf("nil repo returned (%v, %v), want (nil, nil)", got, err)
+	}
+
+	assignedID := uuid.New()
+	dbAssigned := &stubRecipientDB{
+		assigned: struct {
+			id    uuid.UUID
+			name  string
+			email string
+		}{id: assignedID, name: "Ana Mod", email: "ana@oneroute.pe"},
+	}
+	got, err := resolveNotificationRecipientsWithRunner(context.Background(), dbAssigned, &assignedID, []string{"moderador", "admin"}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !dbAssigned.rowQuerySeen || dbAssigned.queryCalls != 0 {
+		t.Fatalf("expected assigned QueryRow only, got rowSeen=%v queryCalls=%d", dbAssigned.rowQuerySeen, dbAssigned.queryCalls)
+	}
+	if len(got) != 1 || got[0].UserID != assignedID || got[0].Email != "ana@oneroute.pe" {
+		t.Fatalf("unexpected assigned recipient: %+v", got)
+	}
+
+	// When assigned reviewer is missing/inactive/no email (pgx.ErrNoRows), fall back to active workers.
+	w1 := uuid.New()
+	w2 := uuid.New()
+	dbFallback := &stubRecipientDB{
+		queryRowErr: pgx.ErrNoRows,
+		rows: &stubReviewerRows{
+			items: []struct {
+				id    uuid.UUID
+				name  string
+				email string
+			}{
+				{id: w1, name: "Luis Mod", email: "luis@oneroute.pe"},
+				{id: w2, name: "Sofia Admin", email: "sofia@oneroute.pe"},
+			},
+		},
+	}
+	gotFallback, err := resolveNotificationRecipientsWithRunner(context.Background(), dbFallback, &assignedID, []string{"moderador", "admin"}, nil)
+	if err != nil {
+		t.Fatalf("unexpected fallback error: %v", err)
+	}
+	if dbFallback.queryCalls != 1 || dbFallback.lastExclude == nil || len(dbFallback.lastExclude) != 0 {
+		t.Fatalf("expected non-nil empty exclude slice passed to Query, got calls=%d exclude=%#v", dbFallback.queryCalls, dbFallback.lastExclude)
+	}
+	if len(gotFallback) != 2 || gotFallback[0].Email != "luis@oneroute.pe" || gotFallback[1].Email != "sofia@oneroute.pe" {
+		t.Fatalf("unexpected fallback contacts: %+v", gotFallback)
+	}
+}
+
+func TestNotifyIdentityVerificationAsync(t *testing.T) {
+	ch := make(chan providers.AdminNotification, 1)
+	spy := &spyAdminNotifier{ch: ch}
+	svc := NewService(nil, nil, Dependencies{
+		AdminNotifier: spy,
+		DashboardURL:  "https://panel.byglimp.dev",
+	})
+
+	verifID := uuid.MustParse("deadbeef-1234-5678-90ab-cdef12345678")
+	applicantID := uuid.New()
+	createdAt := time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC)
+
+	svc.notifyIdentityVerificationAsync(verifID, applicantID, "72381920", &providers.IdentityVerificationResult{
+		Provider:  "manual_review",
+		Reference: "MANUAL-REF-1",
+		Status:    "en_revision",
+	}, verificationMeta{
+		ReviewerID:     nil,
+		ApplicantName:  "Lucia Quispe",
+		ApplicantEmail: "lucia@oneroute.pe",
+		CreatedAt:      createdAt,
+	})
+
+	select {
+	case got := <-ch:
+		wantRef := "#DNI-DEADBEEF"
+		if got.EventType != "verificacion_identidad" {
+			t.Fatalf("EventType = %q, want verificacion_identidad", got.EventType)
+		}
+		if got.ReferenceID != wantRef {
+			t.Fatalf("ReferenceID = %q, want %s", got.ReferenceID, wantRef)
+		}
+		if !got.OccurredAt.Equal(createdAt) {
+			t.Fatalf("OccurredAt = %v, want %v", got.OccurredAt, createdAt)
+		}
+		wantURL := "https://panel.byglimp.dev/?tab=identity&id=deadbeef-1234-5678-90ab-cdef12345678&scope=unassigned"
+		if got.ActionURL != wantURL {
+			t.Fatalf("ActionURL = %q, want %q", got.ActionURL, wantURL)
+		}
+		if got.ActionLabel != "Revisar verificacion DNI en el panel" {
+			t.Fatalf("ActionLabel = %q", got.ActionLabel)
+		}
+		if !strings.Contains(got.Subject, wantRef) || !strings.Contains(got.Summary, "Lucia Quispe") ||
+			!strings.Contains(got.Summary, "lucia@oneroute.pe") || !strings.Contains(got.Summary, "72381920") {
+			t.Fatalf("unexpected notification content: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async identity admin notification")
 	}
 }

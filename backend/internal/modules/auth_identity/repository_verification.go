@@ -3,6 +3,7 @@ package authidentity
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
@@ -11,45 +12,60 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func saveVerification(ctx context.Context, tx pgx.Tx, user uuid.UUID, p identityRequest, result *providers.IdentityVerificationResult, files []*storage.PresignedUploadResult, id *uuid.UUID) error {
+type verificationMeta struct {
+	ReviewerID     *uuid.UUID
+	ApplicantName  string
+	ApplicantEmail string
+	CreatedAt      time.Time
+}
+
+func saveVerification(ctx context.Context, tx pgx.Tx, user uuid.UUID, p identityRequest, result *providers.IdentityVerificationResult, files []*storage.PresignedUploadResult, id *uuid.UUID) (verificationMeta, error) {
+	var meta verificationMeta
 	var verified bool
-	if err := tx.QueryRow(ctx, "SELECT identidad_verificada FROM usuario WHERE id=$1 FOR UPDATE", user).Scan(&verified); err != nil {
-		return err
+	if err := tx.QueryRow(ctx, `
+		SELECT u.identidad_verificada,
+		       COALESCE(u.correo, ''),
+		       TRIM(COALESCE(u.nombres, '') || ' ' || COALESCE(u.apellidos, ''))
+		FROM usuario u
+		WHERE u.id=$1
+		FOR UPDATE`, user).Scan(&verified, &meta.ApplicantEmail, &meta.ApplicantName); err != nil {
+		return meta, err
 	}
 	var pending bool
 	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM verificacion_identidad WHERE usuario_id=$1 AND estado IN ('pendiente','en_revision'))", user).Scan(&pending); err != nil {
-		return err
+		return meta, err
 	}
 	if verified || pending {
-		return httpx.Conflict("CONFLICT", "Existe una verificacion activa.")
+		return meta, httpx.Conflict("CONFLICT", "Existe una verificacion activa.")
 	}
 	var reviewerID *uuid.UUID
 	if result.Status == "pendiente" || result.Status == "en_revision" {
 		var rErr error
 		reviewerID, rErr = pickAvailableReviewerTx(ctx, tx, []string{"moderador", "admin"}, []uuid.UUID{user})
 		if rErr != nil {
-			return rErr
+			return meta, rErr
 		}
 	}
+	meta.ReviewerID = reviewerID
 	err := tx.QueryRow(ctx, `
 		INSERT INTO verificacion_identidad(usuario_id,tipo_documento,numero_documento,pais_emisor_id,proveedor,referencia_proveedor,estado,motivo_rechazo,verificado_at,asignado_a,asignado_at)
 		VALUES($1,'DNI',$2,(SELECT id FROM pais
 		WHERE codigo_iso2='PE'),$3,$4,$5::varchar,NULLIF($6,''),CASE WHEN $5='aprobado' THEN now() END,$7,CASE WHEN $7::uuid IS NOT NULL THEN now() ELSE NULL END)
-		RETURNING id`, user, p.Numero, result.Provider, result.Reference, result.Status, result.RejectionReason, reviewerID).Scan(id)
+		RETURNING id, created_at`, user, p.Numero, result.Provider, result.Reference, result.Status, result.RejectionReason, reviewerID).Scan(id, &meta.CreatedAt)
 	if err != nil {
-		return err
+		return meta, err
 	}
 	for i, d := range p.Documentos {
 		if _, err = tx.Exec(ctx, `
 		INSERT INTO documento_privado(usuario_id,verificacion_identidad_id,tipo_documento,archivo_cifrado,mime_type)
 		VALUES($1,$2,$3,$4,$5)`, user, *id, d.Tipo, files[i].ObjectKey, d.Mime); err != nil {
-			return err
+			return meta, err
 		}
 	}
 	if result.Status == "aprobado" {
 		_, err = tx.Exec(ctx, "UPDATE usuario SET identidad_verificada=true WHERE id=$1", user)
 	}
-	return err
+	return meta, err
 }
 
 const updatePrivateDocsDecisionSQL = `

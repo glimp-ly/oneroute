@@ -385,9 +385,13 @@ func (h *Handler) AdminAssignReport(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, err)
 		return
 	}
-	if err := repo.assignReport(r.Context(), reporteID, req.RevisorID); err != nil {
+	summary, err := repo.assignReport(r.Context(), reporteID, req.RevisorID)
+	if err != nil {
 		httpx.WriteError(w, err)
 		return
+	}
+	if req.RevisorID != nil && summary != nil {
+		h.service.notifyReportAssignedAsync(*summary, *req.RevisorID)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": reporteID, "revisor_id": req.RevisorID}, nil)
 }
@@ -902,26 +906,79 @@ func (r *Repository) reviewReport(ctx context.Context, reporteID, actor uuid.UUI
 	})
 }
 
-func (r *Repository) assignReport(ctx context.Context, reporteID uuid.UUID, reviewerID *uuid.UUID) error {
-	return db.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
-		var reportanteID, reportadoID uuid.UUID
-		var estado string
+type assignedReportSummary struct {
+	ID              uuid.UUID
+	ViajeID         uuid.UUID
+	ReservaID       uuid.UUID
+	ReportanteID    uuid.UUID
+	ReportadoID     uuid.UUID
+	CategoriaNombre string
+	Descripcion     string
+	Estado          string
+	CreatedAt       time.Time
+}
+
+func (s *Service) notifyReportAssignedAsync(summary assignedReportSummary, reviewerID uuid.UUID) {
+	if s == nil || s.adminNotifier == nil || reviewerID == uuid.Nil {
+		return
+	}
+	occurredAt := summary.CreatedAt
+	if occurredAt.IsZero() {
+		occurredAt = time.Now().UTC()
+	}
+	s.dispatchReportAlertAsync(reportAlertInput{
+		ReportID:       summary.ID,
+		ViajeID:        summary.ViajeID,
+		ReservaID:      summary.ReservaID,
+		ReportanteID:   summary.ReportanteID,
+		ReportadoID:    summary.ReportadoID,
+		Estado:         summary.Estado,
+		Category:       summary.CategoriaNombre,
+		Descripcion:    summary.Descripcion,
+		OccurredAt:     occurredAt,
+		ReviewerID:     &reviewerID,
+		ExcludeUserIDs: nil,
+		Unassigned:     false,
+		EventType:      "reporte_asignado",
+		SubjectPrefix:  "Reclamo asignado",
+		TitlePrefix:    "Reclamo asignado",
+		AssignmentText: "Asignado a trabajador",
+	})
+}
+
+func (r *Repository) assignReport(ctx context.Context, reporteID uuid.UUID, reviewerID *uuid.UUID) (*assignedReportSummary, error) {
+	var summary assignedReportSummary
+	err := db.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		var categoriaID uuid.UUID
 		err := tx.QueryRow(ctx, `
-			SELECT reportante_id, reportado_id, estado
+			SELECT id, viaje_id, reserva_id, reportante_id, reportado_id, categoria_principal_id, descripcion, estado, created_at
 			FROM reporte
 			WHERE id = $1
-			FOR UPDATE`, reporteID).Scan(&reportanteID, &reportadoID, &estado)
+			FOR UPDATE`, reporteID).Scan(
+			&summary.ID, &summary.ViajeID, &summary.ReservaID, &summary.ReportanteID, &summary.ReportadoID,
+			&categoriaID, &summary.Descripcion, &summary.Estado, &summary.CreatedAt,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.NotFound("El reporte no existe.")
 		}
 		if err != nil {
 			return db.MapPgError(err)
 		}
-		if estado == "resuelto" || estado == "archivado" {
+		if summary.Estado == "resuelto" || summary.Estado == "archivado" {
 			return httpx.Conflict("CONFLICT", "No puedes reasignar un reclamo cerrado.")
 		}
+		if categoriaID != uuid.Nil {
+			_ = tx.QueryRow(ctx, `
+				SELECT COALESCE(nombre, '')
+				FROM categoria_reporte
+				WHERE id = $1`, categoriaID).Scan(&summary.CategoriaNombre)
+			summary.CategoriaNombre = strings.TrimSpace(summary.CategoriaNombre)
+			if summary.CategoriaNombre == "" {
+				summary.CategoriaNombre = categoriaID.String()
+			}
+		}
 		if reviewerID != nil {
-			if *reviewerID == reportanteID || *reviewerID == reportadoID {
+			if *reviewerID == summary.ReportanteID || *reviewerID == summary.ReportadoID {
 				return httpx.BadRequest("Un involucrado en el reclamo no puede ser su revisor.")
 			}
 			var eligible bool
@@ -960,4 +1017,8 @@ func (r *Repository) assignReport(ctx context.Context, reporteID uuid.UUID, revi
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &summary, nil
 }

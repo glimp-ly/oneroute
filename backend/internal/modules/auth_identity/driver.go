@@ -2,11 +2,15 @@ package authidentity
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/db"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,10 +44,115 @@ func (s *Service) apply(ctx context.Context, p driverRequest) (any, error) {
 	}
 	user, _ := auth.UserIDFromContext(ctx)
 	out := applicationResult{Estado: "pendiente", Documentos: files}
+	var meta driverApplicationMeta
 	err = db.WithTx(ctx, s.repo.pool, func(tx pgx.Tx) error {
-		return createDriverApplication(ctx, tx, user, p, files, &out.ID)
+		var txErr error
+		meta, txErr = createDriverApplication(ctx, tx, user, p, files, &out.ID)
+		return txErr
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	s.notifyDriverApplicationAsync(out.ID, user, p, meta)
+	return out, nil
+}
+
+func joinNonEmpty(parts ...string) string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func (s *Service) notifyDriverApplicationAsync(solicitudID, applicantID uuid.UUID, p driverRequest, meta driverApplicationMeta) {
+	if s.adminNotifier == nil {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	shortRef := shortReferenceCode("COND", solicitudID)
+	placa := strings.ToUpper(strings.TrimSpace(p.Vehiculo.Placa))
+	marca := strings.TrimSpace(p.Vehiculo.Marca)
+	modelo := strings.TrimSpace(p.Vehiculo.Modelo)
+	color := strings.TrimSpace(p.Vehiculo.Color)
+
+	applicantLabel := strings.TrimSpace(meta.ApplicantName)
+	if applicantLabel == "" {
+		applicantLabel = applicantID.String()
+	}
+	applicantEmail := strings.TrimSpace(meta.ApplicantEmail)
+	applicantDesc := applicantLabel
+	if applicantEmail != "" {
+		applicantDesc = fmt.Sprintf("%s (%s)", applicantLabel, applicantEmail)
+	}
+
+	assignmentLabel := "Sin asignar - en cola"
+	if meta.ReviewerID != nil {
+		assignmentLabel = "Asignado a revisor"
+	}
+
+	details := []providers.AdminNotificationField{
+		{Label: "Solicitud", Value: fmt.Sprintf("%s (%s)", shortRef, solicitudID.String())},
+		{Label: "Estado", Value: "Pendiente"},
+		{Label: "Asignacion", Value: assignmentLabel},
+		{Label: "Solicitante", Value: applicantLabel},
+	}
+	if applicantEmail != "" {
+		details = append(details, providers.AdminNotificationField{Label: "Correo solicitante", Value: applicantEmail})
+	}
+	details = append(details,
+		providers.AdminNotificationField{Label: "Usuario ID", Value: applicantID.String()},
+		providers.AdminNotificationField{Label: "Placa", Value: placa},
+		providers.AdminNotificationField{Label: "Vehiculo", Value: joinNonEmpty(marca, modelo)},
+		providers.AdminNotificationField{Label: "Color", Value: color},
+	)
+
+	subject := "Nueva solicitud de conductor " + shortRef
+	if placa != "" {
+		subject += " - " + placa
+	}
+	vehicleSummary := joinNonEmpty(marca, modelo, color)
+	if placa != "" {
+		vehicleSummary = strings.TrimSpace(vehicleSummary + " (" + placa + ")")
+	}
+
+	msg := providers.AdminNotification{
+		EventType:   "solicitud_conductor",
+		Subject:     subject,
+		Title:       "Nueva solicitud de conductor " + shortRef,
+		Summary:     fmt.Sprintf("El usuario %s envio una solicitud para registrarse como conductor con el vehiculo %s.", applicantDesc, vehicleSummary),
+		ReferenceID: shortRef,
+		OccurredAt:  time.Now().UTC(),
+		ActionURL:   buildDashboardItemURL(s.dashboardURL, "driver", solicitudID, meta.ReviewerID == nil),
+		ActionLabel: "Revisar solicitud en el panel",
+		Details:     details,
+	}
+
+	go func() {
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if s.repo != nil && s.repo.pool != nil {
+			contacts, err := s.repo.ResolveNotificationRecipients(notifyCtx, meta.ReviewerID, []string{"moderador", "admin"}, []uuid.UUID{applicantID})
+			if err != nil {
+				logger.Warn("auth_identity: failed to resolve recipients for driver application",
+					slog.String("solicitud_id", solicitudID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else {
+				msg.Recipients = reviewerContactsToRecipients(contacts)
+			}
+		} else if email := strings.TrimSpace(meta.ReviewerEmail); email != "" {
+			msg.ToEmail = email
+			msg.Recipients = []providers.AdminRecipient{{Email: email}}
+		}
+		s.sendAdminNotification(notifyCtx, msg, slog.String("solicitud_id", solicitudID.String()))
+	}()
 }
 
 func (s *Service) reviewDriver(ctx context.Context, p driverDecision) (any, error) {

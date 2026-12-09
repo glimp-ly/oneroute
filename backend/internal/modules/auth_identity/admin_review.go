@@ -53,16 +53,17 @@ type adminApplicantDTO struct {
 }
 
 type adminIdentityRequestDTO struct {
-	ID              uuid.UUID         `json:"id"`
-	Estado          string            `json:"estado"`
-	TipoDocumento   string            `json:"tipo_documento"`
-	NumeroDocumento string            `json:"numero_documento"`
-	MotivoRechazo   *string           `json:"motivo_rechazo,omitempty"`
-	CreatedAt       time.Time         `json:"created_at"`
-	VerificadoAt    *time.Time        `json:"verificado_at,omitempty"`
-	AsignadoA       *adminAssigneeDTO `json:"asignado_a,omitempty"`
-	Solicitante     adminApplicantDTO `json:"solicitante"`
-	Documentos      []docStatus       `json:"documentos"`
+	ID                  uuid.UUID         `json:"id"`
+	Estado              string            `json:"estado"`
+	TipoDocumento       string            `json:"tipo_documento"`
+	NumeroDocumento     string            `json:"numero_documento"`
+	ReferenciaProveedor *string           `json:"referencia_proveedor,omitempty"`
+	MotivoRechazo       *string           `json:"motivo_rechazo,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+	VerificadoAt        *time.Time        `json:"verificado_at,omitempty"`
+	AsignadoA           *adminAssigneeDTO `json:"asignado_a,omitempty"`
+	Solicitante         adminApplicantDTO `json:"solicitante"`
+	Documentos          []docStatus       `json:"documentos"`
 }
 
 type adminVehicleDTO struct {
@@ -77,10 +78,11 @@ type adminVehicleDTO struct {
 }
 
 type adminDriverIdentitySummaryDTO struct {
-	ID              uuid.UUID   `json:"id"`
-	Estado          string      `json:"estado"`
-	NumeroDocumento string      `json:"numero_documento"`
-	Documentos      []docStatus `json:"documentos"`
+	ID                  uuid.UUID   `json:"id"`
+	Estado              string      `json:"estado"`
+	NumeroDocumento     string      `json:"numero_documento"`
+	ReferenciaProveedor *string     `json:"referencia_proveedor,omitempty"`
+	Documentos          []docStatus `json:"documentos"`
 }
 
 type adminDriverRequestDTO struct {
@@ -126,7 +128,7 @@ const (
 		ORDER BY created_at, id`
 
 	adminDriverLatestIdentityBatchSQL = `
-		SELECT DISTINCT ON (usuario_id) id, usuario_id, estado, numero_documento
+		SELECT DISTINCT ON (usuario_id) id, usuario_id, estado, numero_documento, referencia_proveedor
 		FROM verificacion_identidad
 		WHERE usuario_id = ANY($1)
 		ORDER BY usuario_id, created_at DESC, id DESC`
@@ -529,7 +531,7 @@ func buildAssignee(id *uuid.UUID, nombres, apellidos, correo *string, asignadoAt
 
 func (r *Repository) listAdminIdentityRequests(ctx context.Context, statuses []string, scope string, actor uuid.UUID) ([]adminIdentityRequestDTO, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT vi.id, vi.estado, vi.tipo_documento, vi.numero_documento, vi.motivo_rechazo,
+		SELECT vi.id, vi.estado, vi.tipo_documento, vi.numero_documento, vi.referencia_proveedor, vi.motivo_rechazo,
 		       vi.created_at, vi.verificado_at,
 		       a.id, a.nombres, a.apellidos, a.correo, vi.asignado_at,
 		       u.id, u.nombres, u.apellidos, u.correo, COALESCE(u.telefono,''), COALESCE(u.foto_perfil,''),
@@ -559,7 +561,7 @@ func (r *Repository) listAdminIdentityRequests(ctx context.Context, statuses []s
 		var aNombres, aApellidos, aCorreo *string
 		var aAt *time.Time
 		if err := rows.Scan(
-			&item.ID, &item.Estado, &item.TipoDocumento, &item.NumeroDocumento, &item.MotivoRechazo,
+			&item.ID, &item.Estado, &item.TipoDocumento, &item.NumeroDocumento, &item.ReferenciaProveedor, &item.MotivoRechazo,
 			&item.CreatedAt, &item.VerificadoAt,
 			&aID, &aNombres, &aApellidos, &aCorreo, &aAt,
 			&item.Solicitante.UsuarioID, &item.Solicitante.Nombres, &item.Solicitante.Apellidos,
@@ -713,17 +715,19 @@ func (r *Repository) listAdminDriverRequests(ctx context.Context, statuses []str
 	for idRows.Next() {
 		var viID, userID uuid.UUID
 		var estado, numDoc string
-		if err := idRows.Scan(&viID, &userID, &estado, &numDoc); err != nil {
+		var refProveedor *string
+		if err := idRows.Scan(&viID, &userID, &estado, &numDoc, &refProveedor); err != nil {
 			idRows.Close()
 			return nil, err
 		}
 		verifIDs = append(verifIDs, viID)
 		for _, idx := range indicesByUserID[userID] {
 			items[idx].Identidad = &adminDriverIdentitySummaryDTO{
-				ID:              viID,
-				Estado:          estado,
-				NumeroDocumento: numDoc,
-				Documentos:      make([]docStatus, 0),
+				ID:                  viID,
+				Estado:              estado,
+				NumeroDocumento:     numDoc,
+				ReferenciaProveedor: refProveedor,
+				Documentos:          make([]docStatus, 0),
 			}
 			indicesByVerifID[viID] = append(indicesByVerifID[viID], idx)
 		}

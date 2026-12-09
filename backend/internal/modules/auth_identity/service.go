@@ -3,6 +3,9 @@ package authidentity
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -20,40 +23,115 @@ type Dependencies struct {
 	Wallet           contracts.WalletPort
 	OTP              providers.OTPProvider
 	Identity         providers.IdentityProvider
+	AdminNotifier    providers.AdminNotifier
 	Storage          storage.PresignedStorage
 	GoogleVerifier   GoogleTokenVerifier
 	ReportDispatcher contracts.ReportQueueDispatcher
+	DashboardURL     string
 	OTPTTL           time.Duration
+	Logger           *slog.Logger
 }
 type Service struct {
 	wallet           contracts.WalletPort
 	otp              providers.OTPProvider
 	identity         providers.IdentityProvider
+	adminNotifier    providers.AdminNotifier
 	storage          storage.PresignedStorage
 	googleVerifier   GoogleTokenVerifier
 	reportDispatcher contracts.ReportQueueDispatcher
+	dashboardURL     string
 	otpTTL           time.Duration
+	logger           *slog.Logger
 	repo             *Repository
 	tokens           *auth.Manager
 }
 
 func NewService(r *Repository, m *auth.Manager, d Dependencies) *Service {
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return &Service{
 		repo:             r,
 		tokens:           m,
 		wallet:           d.Wallet,
 		otp:              d.OTP,
 		identity:         d.Identity,
+		adminNotifier:    d.AdminNotifier,
 		storage:          d.Storage,
 		googleVerifier:   d.GoogleVerifier,
 		reportDispatcher: d.ReportDispatcher,
+		dashboardURL:     strings.TrimRight(strings.TrimSpace(d.DashboardURL), "/"),
 		otpTTL:           d.OTPTTL,
+		logger:           logger,
 	}
 }
 
 // SetReportDispatcher attaches the cross-module report queue dispatcher.
 func (s *Service) SetReportDispatcher(d contracts.ReportQueueDispatcher) {
 	s.reportDispatcher = d
+}
+
+func buildDashboardItemURL(baseURL, tab string, id uuid.UUID, unassigned bool) string {
+	cleanBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if cleanBase == "" {
+		return ""
+	}
+	target := fmt.Sprintf("%s/?tab=%s&id=%s", cleanBase, url.QueryEscape(strings.TrimSpace(tab)), id.String())
+	if unassigned {
+		target += "&scope=unassigned"
+	}
+	return target
+}
+
+func shortReferenceCode(prefix string, id uuid.UUID) string {
+	hexID := strings.ToUpper(strings.ReplaceAll(id.String(), "-", ""))
+	if len(hexID) > 8 {
+		hexID = hexID[:8]
+	}
+	return fmt.Sprintf("#%s-%s", strings.ToUpper(strings.TrimSpace(prefix)), hexID)
+}
+
+func reviewerContactsToRecipients(contacts []contracts.ReviewerContact) []providers.AdminRecipient {
+	if len(contacts) == 0 {
+		return nil
+	}
+	out := make([]providers.AdminRecipient, 0, len(contacts))
+	for _, c := range contacts {
+		email := strings.TrimSpace(c.Email)
+		if email == "" {
+			continue
+		}
+		out = append(out, providers.AdminRecipient{
+			Name:  strings.TrimSpace(c.Name),
+			Email: email,
+		})
+	}
+	return out
+}
+
+func (s *Service) sendAdminNotification(ctx context.Context, msg providers.AdminNotification, attrs ...any) {
+	if s == nil || s.adminNotifier == nil {
+		return
+	}
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	err := s.adminNotifier.NotifyAdmin(ctx, msg)
+	if err == nil {
+		return
+	}
+	fields := append([]any{
+		slog.String("event_type", msg.EventType),
+		slog.String("reference_id", msg.ReferenceID),
+	}, attrs...)
+	if errors.Is(err, providers.ErrNoAdminRecipients) {
+		logger.Warn("auth_identity: no active worker recipients resolved for admin notification", fields...)
+		return
+	}
+	fields = append(fields, slog.String("error", err.Error()))
+	logger.Warn("auth_identity: failed to send admin notification", fields...)
 }
 
 // Rotation takes a row lock so concurrent refreshes cannot reuse a credential.

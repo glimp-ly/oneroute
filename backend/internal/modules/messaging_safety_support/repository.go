@@ -847,6 +847,7 @@ func (r *Repository) CreateReport(ctx context.Context, reporterID uuid.UUID, req
 		}
 	}
 
+	categoriaNombre := strings.TrimSpace(req.CategoriaNombre)
 	categoriaPrincipalID := req.CategoriaPrincipalID
 	if categoriaPrincipalID == uuid.Nil {
 		err = tx.QueryRow(ctx, `
@@ -854,12 +855,20 @@ func (r *Repository) CreateReport(ctx context.Context, reporterID uuid.UUID, req
 			FROM categoria_reporte
 			WHERE LOWER(nombre) = LOWER($1) AND activo = TRUE
 			LIMIT 1
-		`, strings.TrimSpace(req.CategoriaNombre)).Scan(&categoriaPrincipalID)
+		`, categoriaNombre).Scan(&categoriaPrincipalID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, httpx.BadRequest("La categoria de reporte indicada no existe.")
 			}
 			return nil, db.MapPgError(err)
+		}
+	} else if categoriaNombre == "" {
+		if scanErr := tx.QueryRow(ctx, `
+			SELECT COALESCE(nombre, '')
+			FROM categoria_reporte
+			WHERE id = $1
+		`, categoriaPrincipalID).Scan(&categoriaNombre); scanErr == nil {
+			categoriaNombre = strings.TrimSpace(categoriaNombre)
 		}
 	}
 
@@ -906,6 +915,8 @@ func (r *Repository) CreateReport(ctx context.Context, reporterID uuid.UUID, req
 			return nil, db.MapPgError(err)
 		}
 	}
+	rep.CategoriaNombre = categoriaNombre
+	rep.ResponsableID = responsableID
 
 	_, err = tx.Exec(ctx, `
 		INSERT INTO investigacion (reporte_id, responsable_id, estado) VALUES ($1, $2, 'abierta') ON CONFLICT DO NOTHING

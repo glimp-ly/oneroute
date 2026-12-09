@@ -56,6 +56,7 @@ type AppDependencies struct {
 	PaymentGateway   providers.PaymentGateway
 	IdentityProvider providers.IdentityProvider
 	OTPProvider      providers.OTPProvider
+	AdminNotifier    providers.AdminNotifier
 	Hub              *realtime.Hub
 	PushProvider     realtime.PushProvider
 	AuthManager      *auth.Manager
@@ -124,6 +125,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 			var identityPort contracts.IdentityPort
 			var authRepo *authidentity.Repository
 			var authSvc *authidentity.Service
+			dashboardURL := ""
+			if deps.Config != nil {
+				dashboardURL = deps.Config.App.DashboardPublicURL
+			}
 			if deps.AuthMiddleware != nil {
 				authRepo = authidentity.NewRepository(deps.Pool)
 				identityPort = authRepo
@@ -135,9 +140,12 @@ func NewRouter(deps AppDependencies) http.Handler {
 				moduleDeps := authidentity.Dependencies{
 					OTP:            deps.OTPProvider,
 					Identity:       deps.IdentityProvider,
+					AdminNotifier:  deps.AdminNotifier,
 					Wallet:         walletPort,
 					Storage:        store,
 					GoogleVerifier: authidentity.NewGoogleJWKSIDTokenVerifier(googleClientIDs, nil),
+					DashboardURL:   dashboardURL,
+					Logger:         logger,
 				}
 				if deps.Config != nil {
 					moduleDeps.OTPTTL = deps.Config.Providers.OTPTTL
@@ -154,6 +162,10 @@ func NewRouter(deps AppDependencies) http.Handler {
 					msgSvc.SetStorage(store)
 				}
 				msgSvc.SetReviewerQueue(authRepo)
+				if deps.AdminNotifier != nil {
+					msgSvc.SetAdminNotifier(deps.AdminNotifier)
+				}
+				msgSvc.SetDashboardURL(dashboardURL)
 				if authSvc != nil {
 					authSvc.SetReportDispatcher(msgSvc)
 				}
@@ -463,6 +475,7 @@ func buildDependencies(ctx context.Context, cfg *config.Config, logger *slog.Log
 		PaymentGateway:   selected.payment,
 		IdentityProvider: selected.identity,
 		OTPProvider:      selected.otp,
+		AdminNotifier:    selected.adminNotifier,
 		Hub:              hub,
 		PushProvider:     selected.push,
 		AuthManager:      authMgr,

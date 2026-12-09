@@ -3,17 +3,20 @@ package messagingsafetysupport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/contracts"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/providers"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/realtime"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/storage"
 )
@@ -46,6 +49,8 @@ type Service struct {
 	reviewerQueue contracts.ReviewerQueuePort
 	hub           *realtime.Hub
 	pushProvider  realtime.PushProvider
+	adminNotifier providers.AdminNotifier
+	dashboardURL  string
 	storage       storage.PresignedStorage
 	logger        *slog.Logger
 }
@@ -78,6 +83,16 @@ func (s *Service) SetReviewerQueue(q contracts.ReviewerQueuePort) {
 	if r, ok := s.repo.(*Repository); ok && r != nil {
 		r.SetReviewerQueue(q)
 	}
+}
+
+// SetAdminNotifier attaches the operational admin email notifier for new reports.
+func (s *Service) SetAdminNotifier(n providers.AdminNotifier) {
+	s.adminNotifier = n
+}
+
+// SetDashboardURL configures the base internal dashboard URL used in report alert deep links.
+func (s *Service) SetDashboardURL(raw string) {
+	s.dashboardURL = strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
 // Ensure Service implements contracts.NotificationPort
@@ -507,8 +522,241 @@ func (s *Service) CreateReport(ctx context.Context, reporterID uuid.UUID, req Cr
 	if s.hub != nil {
 		s.hub.Publish(realtime.UserRoom(req.ReportadoID), "report.received", rep)
 	}
+	s.notifyReportAdminAsync(rep, req)
 
 	return rep, nil
+}
+
+func truncateTextUTF8(s string, maxBytes int) string {
+	trimmed := strings.TrimSpace(s)
+	if maxBytes <= 0 || len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	limit := maxBytes
+	if limit > 3 {
+		limit -= 3
+	}
+	for limit > 0 && !utf8.RuneStart(trimmed[limit]) {
+		limit--
+	}
+	return strings.TrimSpace(trimmed[:limit]) + "..."
+}
+
+func formatReportShortRef(id uuid.UUID) string {
+	return fmt.Sprintf("#REC-%X", id[:4])
+}
+
+func buildReportDashboardURL(baseURL string, reportID uuid.UUID, unassigned bool) string {
+	clean := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if clean == "" || reportID == uuid.Nil {
+		return ""
+	}
+	u := fmt.Sprintf("%s/?tab=reports&id=%s", clean, reportID.String())
+	if unassigned {
+		u += "&scope=unassigned"
+	}
+	return u
+}
+
+func formatUserSummaryName(summary *contracts.UserSummary) string {
+	if summary == nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSpace(summary.Nombres) + " " + strings.TrimSpace(summary.Apellidos))
+}
+
+func reviewerContactsToAdminRecipients(contacts []contracts.ReviewerContact) []providers.AdminRecipient {
+	if len(contacts) == 0 {
+		return nil
+	}
+	out := make([]providers.AdminRecipient, 0, len(contacts))
+	for _, c := range contacts {
+		email := strings.TrimSpace(c.Email)
+		if email == "" {
+			continue
+		}
+		out = append(out, providers.AdminRecipient{
+			Name:  strings.TrimSpace(c.Name),
+			Email: email,
+		})
+	}
+	return out
+}
+
+type reportAlertInput struct {
+	ReportID       uuid.UUID
+	ViajeID        uuid.UUID
+	ReservaID      uuid.UUID
+	ReportanteID   uuid.UUID
+	ReportadoID    uuid.UUID
+	Estado         string
+	Category       string
+	Descripcion    string
+	OccurredAt     time.Time
+	ReviewerID     *uuid.UUID
+	ExcludeUserIDs []uuid.UUID
+	Unassigned     bool
+	EventType      string
+	SubjectPrefix  string
+	TitlePrefix    string
+	AssignmentText string
+}
+
+func (s *Service) dispatchReportAlertAsync(in reportAlertInput) {
+	if s == nil || s.adminNotifier == nil || in.ReportID == uuid.Nil {
+		return
+	}
+	notifier := s.adminNotifier
+	identityPort := s.identityPort
+	reviewerQueue := s.reviewerQueue
+	dashboardURL := s.dashboardURL
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	var reviewerIDCopy *uuid.UUID
+	if in.ReviewerID != nil {
+		id := *in.ReviewerID
+		reviewerIDCopy = &id
+	}
+	excludeCopy := append([]uuid.UUID(nil), in.ExcludeUserIDs...)
+
+	go func() {
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		shortRef := formatReportShortRef(in.ReportID)
+		reporterName := in.ReportanteID.String()
+		reporterAccount := in.ReportanteID.String()
+		reportedName := in.ReportadoID.String()
+
+		if identityPort != nil {
+			if summary, err := identityPort.GetUserSummary(notifyCtx, in.ReportanteID); err != nil {
+				logger.Warn("messaging_safety_support: failed to resolve reporter summary for admin notification",
+					slog.String("reporte_id", in.ReportID.String()),
+					slog.String("reportante_id", in.ReportanteID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else if summary != nil {
+				if name := formatUserSummaryName(summary); name != "" {
+					reporterName = name
+				}
+				if email := strings.TrimSpace(summary.Correo); email != "" {
+					reporterAccount = email
+				}
+			}
+
+			if summary, err := identityPort.GetUserSummary(notifyCtx, in.ReportadoID); err != nil {
+				logger.Warn("messaging_safety_support: failed to resolve reported user summary for admin notification",
+					slog.String("reporte_id", in.ReportID.String()),
+					slog.String("reportado_id", in.ReportadoID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else if summary != nil {
+				if name := formatUserSummaryName(summary); name != "" {
+					reportedName = name
+				}
+			}
+		}
+
+		var recipients []providers.AdminRecipient
+		if reviewerQueue != nil {
+			contacts, err := reviewerQueue.ResolveNotificationRecipients(notifyCtx, reviewerIDCopy, supportStaffRoles, excludeCopy)
+			if err != nil {
+				logger.Warn("messaging_safety_support: failed to resolve worker recipients for report notification",
+					slog.String("reporte_id", in.ReportID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else {
+				recipients = reviewerContactsToAdminRecipients(contacts)
+			}
+		}
+
+		category := strings.TrimSpace(in.Category)
+		subject := fmt.Sprintf("%s %s", in.SubjectPrefix, shortRef)
+		if category != "" {
+			subject = fmt.Sprintf("%s %s: %s", in.SubjectPrefix, shortRef, category)
+		}
+		descPreview := truncateTextUTF8(in.Descripcion, 240)
+
+		msg := providers.AdminNotification{
+			Recipients:  recipients,
+			EventType:   in.EventType,
+			Subject:     subject,
+			Title:       fmt.Sprintf("%s %s", in.TitlePrefix, shortRef),
+			Summary:     descPreview,
+			ReferenceID: shortRef,
+			OccurredAt:  in.OccurredAt,
+			ActionURL:   buildReportDashboardURL(dashboardURL, in.ReportID, in.Unassigned),
+			ActionLabel: "Atender reclamo en el panel",
+			Details: []providers.AdminNotificationField{
+				{Label: "Reclamo", Value: fmt.Sprintf("%s (%s)", shortRef, in.ReportID.String())},
+				{Label: "Estado", Value: in.Estado},
+				{Label: "Asignacion", Value: in.AssignmentText},
+				{Label: "Categoria / Motivo", Value: category},
+				{Label: "Reportante", Value: reporterName},
+				{Label: "Cuenta reportante", Value: reporterAccount},
+				{Label: "Reportado", Value: reportedName},
+				{Label: "Viaje ID", Value: in.ViajeID.String()},
+				{Label: "Reserva ID", Value: in.ReservaID.String()},
+				{Label: "Descripcion", Value: descPreview},
+			},
+		}
+
+		if err := notifier.NotifyAdmin(notifyCtx, msg); err != nil {
+			if errors.Is(err, providers.ErrNoAdminRecipients) {
+				logger.Warn("messaging_safety_support: no worker or fallback recipients available for report notification",
+					slog.String("reporte_id", in.ReportID.String()),
+					slog.String("reference_id", shortRef),
+				)
+				return
+			}
+			logger.Warn("messaging_safety_support: failed to send admin notification for report",
+				slog.String("reporte_id", in.ReportID.String()),
+				slog.String("reference_id", shortRef),
+				slog.String("error", err.Error()),
+			)
+		}
+	}()
+}
+
+func (s *Service) notifyReportAdminAsync(rep *ReportDTO, req CreateReportReq) {
+	if s.adminNotifier == nil || rep == nil {
+		return
+	}
+
+	category := strings.TrimSpace(rep.CategoriaNombre)
+	if category == "" {
+		category = strings.TrimSpace(req.CategoriaNombre)
+	}
+	if category == "" && rep.CategoriaPrincipalID != uuid.Nil {
+		category = rep.CategoriaPrincipalID.String()
+	}
+
+	assignmentLabel := "Sin asignar - en cola"
+	if rep.ResponsableID != nil {
+		assignmentLabel = "Asignado a trabajador"
+	}
+
+	s.dispatchReportAlertAsync(reportAlertInput{
+		ReportID:       rep.ID,
+		ViajeID:        rep.ViajeID,
+		ReservaID:      rep.ReservaID,
+		ReportanteID:   rep.ReportanteID,
+		ReportadoID:    rep.ReportadoID,
+		Estado:         rep.Estado,
+		Category:       category,
+		Descripcion:    rep.Descripcion,
+		OccurredAt:     rep.CreatedAt,
+		ReviewerID:     rep.ResponsableID,
+		ExcludeUserIDs: []uuid.UUID{rep.ReportanteID, rep.ReportadoID},
+		Unassigned:     rep.ResponsableID == nil,
+		EventType:      "reporte_incidente",
+		SubjectPrefix:  "Nuevo reclamo",
+		TitlePrefix:    "Nuevo reclamo",
+		AssignmentText: assignmentLabel,
+	})
 }
 
 func (s *Service) GetReceivedReports(ctx context.Context, userID uuid.UUID) ([]ReceivedReportDTO, error) {

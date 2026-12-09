@@ -144,6 +144,8 @@ type ReportDTO struct {
 	ReportanteID         uuid.UUID  `json:"reportante_id"`
 	ReportadoID          uuid.UUID  `json:"reportado_id"`
 	CategoriaPrincipalID uuid.UUID  `json:"categoria_principal_id"`
+	CategoriaNombre      string     `json:"-"`
+	ResponsableID        *uuid.UUID `json:"-"`
 	Descripcion          string     `json:"descripcion"`
 	Estado               string     `json:"estado"`
 	NotificadoAt         *time.Time `json:"notificado_at,omitempty"`
