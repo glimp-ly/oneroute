@@ -202,6 +202,7 @@ type TicketDTO struct {
 	Descripcion string     `json:"descripcion"`
 	Prioridad   string     `json:"prioridad"`
 	Estado      string     `json:"estado"`
+	AsignadoA   *uuid.UUID `json:"asignado_a,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 }

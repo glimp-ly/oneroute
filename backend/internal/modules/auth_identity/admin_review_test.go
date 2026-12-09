@@ -498,20 +498,54 @@ func TestAdminSummarySQLUsesSinglePassFilteredCTEs(t *testing.T) {
 		"sc_stats AS",
 		"inv_stats AS",
 		"rep_stats AS",
+		"ticket_stats AS",
 		"usr_stats AS",
-		"FROM vi_stats, sc_stats, inv_stats, rep_stats, usr_stats",
+		"FROM vi_stats, sc_stats, inv_stats, rep_stats, ticket_stats, usr_stats",
+		"AS tickets_pendientes",
+		"AS mis_tickets_pendientes",
+		"AS cola_tickets_sin_asignar",
+		"AS tickets_resueltos",
 	}
 	for _, frag := range requiredCTEs {
 		if !strings.Contains(adminSummarySQL, frag) {
 			t.Fatalf("adminSummarySQL missing %q", frag)
 		}
 	}
-	if count := strings.Count(adminSummarySQL, "COUNT(*) FILTER (WHERE"); count != 14 {
-		t.Fatalf("expected 14 FILTER counts in adminSummarySQL, got %d", count)
+	if count := strings.Count(adminSummarySQL, "COUNT(*) FILTER (WHERE"); count != 18 {
+		t.Fatalf("expected 18 FILTER counts in adminSummarySQL, got %d", count)
 	}
-	for _, tbl := range []string{"FROM verificacion_identidad", "FROM solicitud_conductor", "FROM investigacion", "FROM reporte", "FROM usuario"} {
+	for _, tbl := range []string{"FROM verificacion_identidad", "FROM solicitud_conductor", "FROM investigacion", "FROM reporte", "FROM ticket_soporte", "FROM usuario"} {
 		if count := strings.Count(adminSummarySQL, tbl); count != 1 {
 			t.Fatalf("expected %q once in adminSummarySQL, got %d", tbl, count)
+		}
+	}
+}
+
+func TestAdminSummaryDTOJSONIncludesTicketKPIs(t *testing.T) {
+	dto := adminSummaryDTO{
+		TicketsPendientes:     7,
+		MisTicketsPendientes:  2,
+		ColaTicketsSinAsignar: 3,
+		TicketsResueltos:      15,
+	}
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatalf("json.Marshal(adminSummaryDTO): %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	want := map[string]float64{
+		"tickets_pendientes":       7,
+		"mis_tickets_pendientes":   2,
+		"cola_tickets_sin_asignar": 3,
+		"tickets_resueltos":        15,
+	}
+	for key, wantVal := range want {
+		gotVal, ok := decoded[key].(float64)
+		if !ok || gotVal != wantVal {
+			t.Fatalf("decoded[%q] = %v (%T), want %v", key, decoded[key], decoded[key], wantVal)
 		}
 	}
 }

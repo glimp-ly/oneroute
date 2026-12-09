@@ -546,16 +546,24 @@ func formatReportShortRef(id uuid.UUID) string {
 	return fmt.Sprintf("#REC-%X", id[:4])
 }
 
-func buildReportDashboardURL(baseURL string, reportID uuid.UUID, unassigned bool) string {
+func buildDashboardTabURL(baseURL, tab string, itemID uuid.UUID, unassigned bool) string {
 	clean := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if clean == "" || reportID == uuid.Nil {
+	if clean == "" || itemID == uuid.Nil {
 		return ""
 	}
-	u := fmt.Sprintf("%s/?tab=reports&id=%s", clean, reportID.String())
+	u := fmt.Sprintf("%s/?tab=%s&id=%s", clean, tab, itemID.String())
 	if unassigned {
 		u += "&scope=unassigned"
 	}
 	return u
+}
+
+func buildReportDashboardURL(baseURL string, reportID uuid.UUID, unassigned bool) string {
+	return buildDashboardTabURL(baseURL, "reports", reportID, unassigned)
+}
+
+func buildTicketDashboardURL(baseURL string, ticketID uuid.UUID, unassigned bool) string {
+	return buildDashboardTabURL(baseURL, "tickets", ticketID, unassigned)
 }
 
 func formatUserSummaryName(summary *contracts.UserSummary) string {
@@ -815,7 +823,187 @@ func (s *Service) CreateTicket(ctx context.Context, userID uuid.UUID, req Create
 	if req.Categoria == "" || req.Asunto == "" || req.Descripcion == "" {
 		return nil, httpx.BadRequest("categoria, asunto y descripcion son obligatorios.")
 	}
-	return s.repo.CreateTicket(ctx, userID, req)
+	t, err := s.repo.CreateTicket(ctx, userID, req)
+	if err != nil {
+		return nil, err
+	}
+	s.notifyTicketAdminAsync(t)
+	return t, nil
+}
+
+type ticketAlertInput struct {
+	TicketID       uuid.UUID
+	Codigo         string
+	UsuarioID      uuid.UUID
+	Categoria      string
+	Asunto         string
+	Descripcion    string
+	Prioridad      string
+	Estado         string
+	OccurredAt     time.Time
+	AssigneeID     *uuid.UUID
+	ExcludeUserIDs []uuid.UUID
+	Unassigned     bool
+	EventType      string
+	SubjectPrefix  string
+	TitlePrefix    string
+	AssignmentText string
+}
+
+func (s *Service) dispatchTicketAlertAsync(in ticketAlertInput) {
+	if s == nil || s.adminNotifier == nil || in.TicketID == uuid.Nil {
+		return
+	}
+	notifier := s.adminNotifier
+	identityPort := s.identityPort
+	reviewerQueue := s.reviewerQueue
+	dashboardURL := s.dashboardURL
+	logger := s.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	var assigneeIDCopy *uuid.UUID
+	if in.AssigneeID != nil {
+		id := *in.AssigneeID
+		assigneeIDCopy = &id
+	}
+	excludeCopy := append([]uuid.UUID(nil), in.ExcludeUserIDs...)
+
+	go func() {
+		notifyCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		shortRef := "#TKT-" + strings.TrimSpace(in.Codigo)
+		requesterName := in.UsuarioID.String()
+		requesterAccount := in.UsuarioID.String()
+
+		if identityPort != nil {
+			if summary, err := identityPort.GetUserSummary(notifyCtx, in.UsuarioID); err != nil {
+				logger.Warn("messaging_safety_support: failed to resolve ticket requester summary for admin notification",
+					slog.String("ticket_id", in.TicketID.String()),
+					slog.String("usuario_id", in.UsuarioID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else if summary != nil {
+				if name := formatUserSummaryName(summary); name != "" {
+					requesterName = name
+				}
+				if email := strings.TrimSpace(summary.Correo); email != "" {
+					requesterAccount = email
+				}
+			}
+		}
+
+		var recipients []providers.AdminRecipient
+		if reviewerQueue != nil {
+			contacts, err := reviewerQueue.ResolveNotificationRecipients(notifyCtx, assigneeIDCopy, supportStaffRoles, excludeCopy)
+			if err != nil {
+				logger.Warn("messaging_safety_support: failed to resolve worker recipients for ticket notification",
+					slog.String("ticket_id", in.TicketID.String()),
+					slog.String("error", err.Error()),
+				)
+			} else {
+				recipients = reviewerContactsToAdminRecipients(contacts)
+			}
+		}
+
+		descPreview := truncateTextUTF8(in.Descripcion, 240)
+		occurredAt := in.OccurredAt
+		if occurredAt.IsZero() {
+			occurredAt = time.Now().UTC()
+		}
+
+		msg := providers.AdminNotification{
+			Recipients:  recipients,
+			EventType:   in.EventType,
+			Subject:     fmt.Sprintf("%s %s: %s", in.SubjectPrefix, shortRef, in.Asunto),
+			Title:       fmt.Sprintf("%s %s", in.TitlePrefix, shortRef),
+			Summary:     descPreview,
+			ReferenceID: shortRef,
+			OccurredAt:  occurredAt,
+			ActionURL:   buildTicketDashboardURL(dashboardURL, in.TicketID, in.Unassigned),
+			ActionLabel: "Atender ticket en el panel",
+			Details: []providers.AdminNotificationField{
+				{Label: "Ticket", Value: shortRef},
+				{Label: "Estado", Value: in.Estado},
+				{Label: "Asignacion", Value: in.AssignmentText},
+				{Label: "Categoria", Value: in.Categoria},
+				{Label: "Prioridad", Value: in.Prioridad},
+				{Label: "Solicitante", Value: requesterName},
+				{Label: "Cuenta solicitante", Value: requesterAccount},
+				{Label: "Asunto", Value: in.Asunto},
+				{Label: "Descripcion", Value: descPreview},
+			},
+		}
+
+		if err := notifier.NotifyAdmin(notifyCtx, msg); err != nil {
+			if errors.Is(err, providers.ErrNoAdminRecipients) {
+				logger.Warn("messaging_safety_support: no worker or fallback recipients available for ticket notification",
+					slog.String("ticket_id", in.TicketID.String()),
+					slog.String("reference_id", shortRef),
+				)
+				return
+			}
+			logger.Warn("messaging_safety_support: failed to send admin notification for ticket",
+				slog.String("ticket_id", in.TicketID.String()),
+				slog.String("reference_id", shortRef),
+				slog.String("error", err.Error()),
+			)
+		}
+	}()
+}
+
+func (s *Service) notifyTicketAdminAsync(t *TicketDTO) {
+	if s == nil || s.adminNotifier == nil || t == nil {
+		return
+	}
+	assignmentText := "Sin asignar - en cola"
+	if t.AsignadoA != nil {
+		assignmentText = "Asignado a trabajador"
+	}
+	s.dispatchTicketAlertAsync(ticketAlertInput{
+		TicketID:       t.ID,
+		Codigo:         t.Codigo,
+		UsuarioID:      t.UsuarioID,
+		Categoria:      t.Categoria,
+		Asunto:         t.Asunto,
+		Descripcion:    t.Descripcion,
+		Prioridad:      t.Prioridad,
+		Estado:         t.Estado,
+		OccurredAt:     t.CreatedAt,
+		AssigneeID:     t.AsignadoA,
+		ExcludeUserIDs: []uuid.UUID{t.UsuarioID},
+		Unassigned:     t.AsignadoA == nil,
+		EventType:      "ticket_soporte",
+		SubjectPrefix:  "Nuevo ticket de soporte",
+		TitlePrefix:    "Nuevo ticket de soporte",
+		AssignmentText: assignmentText,
+	})
+}
+
+func (s *Service) notifyTicketAssignedAsync(summary assignedTicketSummary, assigneeID uuid.UUID) {
+	if s == nil || s.adminNotifier == nil || summary.ID == uuid.Nil || assigneeID == uuid.Nil {
+		return
+	}
+	s.dispatchTicketAlertAsync(ticketAlertInput{
+		TicketID:       summary.ID,
+		Codigo:         summary.Codigo,
+		UsuarioID:      summary.UsuarioID,
+		Categoria:      summary.Categoria,
+		Asunto:         summary.Asunto,
+		Descripcion:    summary.Descripcion,
+		Prioridad:      summary.Prioridad,
+		Estado:         summary.Estado,
+		OccurredAt:     summary.CreatedAt,
+		AssigneeID:     &assigneeID,
+		ExcludeUserIDs: nil,
+		Unassigned:     false,
+		EventType:      "ticket_asignado",
+		SubjectPrefix:  "Ticket asignado",
+		TitlePrefix:    "Ticket asignado",
+		AssignmentText: "Asignado a trabajador",
+	})
 }
 
 func (s *Service) GetUserTickets(ctx context.Context, userID uuid.UUID) ([]TicketDTO, error) {

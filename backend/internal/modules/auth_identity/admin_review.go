@@ -30,6 +30,10 @@ type adminSummaryDTO struct {
 	ColaReportesSinAsignar    int                      `json:"cola_reportes_sin_asignar"`
 	ReportesPendientes        int                      `json:"reportes_pendientes"`
 	ReportesResueltos         int                      `json:"reportes_resueltos"`
+	TicketsPendientes         int                      `json:"tickets_pendientes"`
+	MisTicketsPendientes      int                      `json:"mis_tickets_pendientes"`
+	ColaTicketsSinAsignar     int                      `json:"cola_tickets_sin_asignar"`
+	TicketsResueltos          int                      `json:"tickets_resueltos"`
 	MiDisponibilidad          *reviewerAvailabilityDTO `json:"mi_disponibilidad,omitempty"`
 }
 
@@ -163,6 +167,14 @@ const (
 				COUNT(*) FILTER (WHERE estado IN ('resuelto', 'archivado')) AS reportes_resueltos
 			FROM reporte
 		),
+		ticket_stats AS (
+			SELECT
+				COUNT(*) FILTER (WHERE estado IN ('abierto', 'en_proceso', 'esperando_usuario')) AS tickets_pendientes,
+				COUNT(*) FILTER (WHERE estado IN ('abierto', 'en_proceso', 'esperando_usuario') AND asignado_a = $1) AS mis_tickets_pendientes,
+				COUNT(*) FILTER (WHERE estado IN ('abierto', 'en_proceso', 'esperando_usuario') AND asignado_a IS NULL) AS cola_tickets_sin_asignar,
+				COUNT(*) FILTER (WHERE estado IN ('resuelto', 'cerrado')) AS tickets_resueltos
+			FROM ticket_soporte
+		),
 		usr_stats AS (
 			SELECT
 				COUNT(*) FILTER (WHERE estado = 'activo') AS total_usuarios
@@ -182,8 +194,12 @@ const (
 			vi_stats.cola_dni_sin_asignar,
 			inv_stats.cola_reportes_sin_asignar,
 			rep_stats.reportes_pendientes,
-			rep_stats.reportes_resueltos
-		FROM vi_stats, sc_stats, inv_stats, rep_stats, usr_stats`
+			rep_stats.reportes_resueltos,
+			ticket_stats.tickets_pendientes,
+			ticket_stats.mis_tickets_pendientes,
+			ticket_stats.cola_tickets_sin_asignar,
+			ticket_stats.tickets_resueltos
+		FROM vi_stats, sc_stats, inv_stats, rep_stats, ticket_stats, usr_stats`
 )
 
 func normalizeAdminStatusFilter(raw string) ([]string, error) {
@@ -395,6 +411,10 @@ func (r *Repository) getAdminSummary(ctx context.Context, actor uuid.UUID) (*adm
 		&out.ColaReportesSinAsignar,
 		&out.ReportesPendientes,
 		&out.ReportesResueltos,
+		&out.TicketsPendientes,
+		&out.MisTicketsPendientes,
+		&out.ColaTicketsSinAsignar,
+		&out.TicketsResueltos,
 	)
 	if err != nil {
 		return nil, err

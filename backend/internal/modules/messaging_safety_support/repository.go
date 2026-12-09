@@ -1084,17 +1084,35 @@ func (r *Repository) CreateTicket(ctx context.Context, userID uuid.UUID, req Cre
 		prioridad = "normal"
 	}
 
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	defer tx.Rollback(ctx)
+
+	var responsableID *uuid.UUID
+	if r.reviewerQueue != nil {
+		responsableID, err = r.reviewerQueue.PickAvailableReviewer(ctx, tx, supportStaffRoles, []uuid.UUID{userID})
+		if err != nil {
+			return nil, db.MapPgError(err)
+		}
+	}
+
 	query := `
-		INSERT INTO ticket_soporte (usuario_id, viaje_id, reserva_id, pago_id, categoria, asunto, descripcion, prioridad)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, codigo, usuario_id, viaje_id, reserva_id, pago_id, categoria, asunto, descripcion, prioridad, estado, created_at, updated_at
+		INSERT INTO ticket_soporte (usuario_id, viaje_id, reserva_id, pago_id, categoria, asunto, descripcion, prioridad, asignado_a)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id, codigo, usuario_id, viaje_id, reserva_id, pago_id, categoria, asunto, descripcion, prioridad, estado, asignado_a, created_at, updated_at
 	`
 
 	var t TicketDTO
-	err := r.pool.QueryRow(ctx, query, userID, req.ViajeID, req.ReservaID, req.PagoID, req.Categoria, req.Asunto, req.Descripcion, prioridad).Scan(
-		&t.ID, &t.Codigo, &t.UsuarioID, &t.ViajeID, &t.ReservaID, &t.PagoID, &t.Categoria, &t.Asunto, &t.Descripcion, &t.Prioridad, &t.Estado, &t.CreatedAt, &t.UpdatedAt,
+	err = tx.QueryRow(ctx, query, userID, req.ViajeID, req.ReservaID, req.PagoID, req.Categoria, req.Asunto, req.Descripcion, prioridad, responsableID).Scan(
+		&t.ID, &t.Codigo, &t.UsuarioID, &t.ViajeID, &t.ReservaID, &t.PagoID, &t.Categoria, &t.Asunto, &t.Descripcion, &t.Prioridad, &t.Estado, &t.AsignadoA, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
 		return nil, db.MapPgError(err)
 	}
 	return &t, nil

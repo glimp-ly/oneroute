@@ -175,7 +175,15 @@ func (s *Service) DispatchQueuedReports(ctx context.Context) (int, error) {
 	if !ok || repo.pool == nil {
 		return 0, nil
 	}
-	return repo.dispatchQueuedReports(ctx, s.reviewerQueue)
+	reportAssigned, err := repo.dispatchQueuedReports(ctx, s.reviewerQueue)
+	if err != nil {
+		return reportAssigned, err
+	}
+	ticketAssigned, err := repo.dispatchQueuedTickets(ctx, s.reviewerQueue)
+	if err != nil {
+		return reportAssigned + ticketAssigned, err
+	}
+	return reportAssigned + ticketAssigned, nil
 }
 
 func (r *Repository) dispatchQueuedReports(ctx context.Context, queue contracts.ReviewerQueuePort) (int, error) {
@@ -981,19 +989,8 @@ func (r *Repository) assignReport(ctx context.Context, reporteID uuid.UUID, revi
 			if *reviewerID == summary.ReportanteID || *reviewerID == summary.ReportadoID {
 				return httpx.BadRequest("Un involucrado en el reclamo no puede ser su revisor.")
 			}
-			var eligible bool
-			if err := tx.QueryRow(ctx, `
-				SELECT EXISTS (
-					SELECT 1
-					FROM usuario u
-					JOIN usuario_rol ur ON ur.usuario_id = u.id
-					JOIN rol r ON r.id = ur.rol_id
-					WHERE u.id = $1
-					  AND u.estado = 'activo'
-					  AND ur.activo = TRUE
-					  AND r.activo = TRUE
-					  AND r.codigo = ANY($2)
-				)`, *reviewerID, supportStaffRoles).Scan(&eligible); err != nil {
+			eligible, err := r.isActiveSupportStaff(ctx, tx, *reviewerID)
+			if err != nil {
 				return db.MapPgError(err)
 			}
 			if !eligible {
