@@ -80,12 +80,7 @@ fun AppNavHost(
 ) {
     val route = nav.current
     val isAuth = route.isAuthRoute()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-
-    LaunchedEffect(isAuth) {
-        if (isAuth && drawerState.isOpen) drawerState.close()
-    }
 
     LaunchedEffect(state.isAuthenticated) {
         if (state.isAuthenticated) {
@@ -101,70 +96,80 @@ fun AppNavHost(
     }
 
     BackHandler(enabled = nav.canGoBack) { nav.back() }
-    BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
     val variant = route.skeletonVariant()
     val section = route.dataSection()
     val showSkeleton = section != null && state.shouldShowSkeletonFor(section)
     val screen: @Composable () -> Unit = { RouteContent(route, state, nav) }
 
-    val openAppMenu: (() -> Unit)? = remember(isAuth, scope, drawerState) {
-        if (isAuth) null else { { scope.launch { drawerState.open() }; Unit } }
+    val appContent: @Composable () -> Unit = {
+        if (variant == null || section == null) {
+            screen()
+        } else {
+            SkeletonContentHost(
+                variant = variant,
+                isLoading = showSkeleton,
+                content = screen
+            )
+        }
+        if (!isAuth && state.isAuthenticated && authController != null &&
+            (authController.profileSetupRequired || authController.profileEditorOpen)
+        ) {
+            ProfileDetailsDialog(
+                controller = authController,
+                onLogout = { authController.logout { nav.resetTo(Route.Login) } }
+            )
+        }
+        if (state.isAuthenticated && messagingController?.pendingSosId != null) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Alerta SOS pendiente") },
+                text = { Text("La alerta se enviará en cinco segundos. Puedes cancelar antes del envío.") },
+                confirmButton = {
+                    TextButton(onClick = { messagingController.cancelPendingSos() }) { Text("Cancelar") }
+                }
+            )
+        }
+        state.activeBlockingOperation?.let { op ->
+            OperationLoadingModal(operation = op)
+        }
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = !isAuth,
-        drawerContent = {
-            if (!isAuth) {
-                CompositionLocalProvider(LocalAuthController provides authController) {
+    CompositionLocalProvider(
+        LocalOpenAppMenu provides null,
+        LocalAuthController provides authController,
+        LocalBookingsController provides bookingsController,
+        LocalRoutesController provides routesController,
+        LocalMessagingController provides messagingController,
+        LocalTrackingController provides trackingController,
+        LocalPaymentsController provides paymentsController
+    ) {
+        if (isAuth) {
+            appContent()
+        } else {
+            val drawerState = rememberDrawerState(DrawerValue.Closed)
+            val openAppMenu: () -> Unit = remember(scope, drawerState) {
+                { scope.launch { drawerState.open() } }
+            }
+
+            BackHandler(enabled = drawerState.isOpen) {
+                scope.launch { drawerState.close() }
+            }
+
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = true,
+                drawerContent = {
                     AppMenuDrawerContent(
                         state = state,
                         nav = nav,
                         onClose = { scope.launch { drawerState.close() } }
                     )
                 }
-            }
-        }
-    ) {
-        CompositionLocalProvider(
-            LocalOpenAppMenu provides openAppMenu,
-            LocalAuthController provides authController,
-            LocalBookingsController provides bookingsController,
-            LocalRoutesController provides routesController,
-            LocalMessagingController provides messagingController,
-            LocalTrackingController provides trackingController,
-            LocalPaymentsController provides paymentsController
-        ) {
-            if (variant == null || section == null) {
-                screen()
-            } else {
-                SkeletonContentHost(
-                    variant = variant,
-                    isLoading = showSkeleton,
-                    content = screen
-                )
-            }
-            if (!isAuth && state.isAuthenticated && authController != null &&
-                (authController.profileSetupRequired || authController.profileEditorOpen)
             ) {
-                ProfileDetailsDialog(
-                    controller = authController,
-                    onLogout = { authController.logout { nav.resetTo(Route.Login) } }
-                )
-            }
-            if (state.isAuthenticated && messagingController?.pendingSosId != null) {
-                AlertDialog(
-                    onDismissRequest = {},
-                    title = { Text("Alerta SOS pendiente") },
-                    text = { Text("La alerta se enviará en cinco segundos. Puedes cancelar antes del envío.") },
-                    confirmButton = {
-                        TextButton(onClick = { messagingController.cancelPendingSos() }) { Text("Cancelar") }
-                    }
-                )
-            }
-            state.activeBlockingOperation?.let { op ->
-                OperationLoadingModal(operation = op)
+                CompositionLocalProvider(LocalOpenAppMenu provides openAppMenu) {
+                    appContent()
+                }
             }
         }
     }

@@ -108,18 +108,7 @@ fun AppTopBar(
             if (showBrandLogo) {
                 val openMenu = onBrandLogoClick ?: LocalOpenAppMenu.current
                 val leadingModifier = Modifier.padding(start = if (onBack == null) 4.dp else 0.dp)
-                if (photoUrl.isNullOrBlank()) {
-                    BrandLogo(modifier = leadingModifier, onClick = openMenu)
-                } else {
-                    AvatarBadge(
-                        initials = avatarInitials ?: authController?.profileDetails?.name.orEmpty().take(1).uppercase(),
-                        photoUrl = photoUrl,
-                        size = 36,
-                        modifier = if (openMenu != null) {
-                            leadingModifier.clip(CircleShape).clickable(onClickLabel = "Abrir menú", onClick = openMenu)
-                        } else leadingModifier
-                    )
-                }
+                BrandLogo(modifier = leadingModifier, onClick = openMenu)
                 Spacer(Modifier.width(10.dp))
             }
             Column(Modifier.weight(1f)) {
