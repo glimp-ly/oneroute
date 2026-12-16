@@ -209,24 +209,6 @@ func (r *Repository) InsertRouteRequestPassenger(ctx context.Context, tx pgx.Tx,
 	return id, nil
 }
 
-const checkBaseRouteOrderSQL = `
-SELECT
-    ST_LineLocatePoint(ruta_base::geometry, ST_SetSRID(ST_MakePoint($2::double precision, $3::double precision), 4326))::double precision,
-    ST_LineLocatePoint(ruta_base::geometry, ST_SetSRID(ST_MakePoint($4::double precision, $5::double precision), 4326))::double precision
-FROM solicitud_ruta
-WHERE id = $1;`
-
-func (r *Repository) ProjectPickupDropoffOnBase(ctx context.Context, q db.DBTX, solicitudRutaID uuid.UUID, pickup, dropoff geo.Point) (float64, float64, error) {
-	var fPickup, fDropoff float64
-	err := q.QueryRow(ctx, checkBaseRouteOrderSQL,
-		solicitudRutaID, pickup.Lng, pickup.Lat, dropoff.Lng, dropoff.Lat,
-	).Scan(&fPickup, &fDropoff)
-	if err != nil {
-		return 0, 0, db.MapPgError(err)
-	}
-	return fPickup, fDropoff, nil
-}
-
 const lockRouteRequestForUpdateSQL = `
 SELECT id, codigo, creador_id, origen_nombre, destino_nombre,
        ST_Y(origen_ubicacion::geometry)::double precision,
@@ -257,10 +239,10 @@ func (r *Repository) LockRouteRequestForUpdate(ctx context.Context, tx pgx.Tx, s
 	return &out, nil
 }
 
-func (r *Repository) HasWaitingPassenger(ctx context.Context, tx pgx.Tx, solicitudRutaID, pasajeroID uuid.UUID) (bool, error) {
+func (r *Repository) HasActivePassenger(ctx context.Context, tx pgx.Tx, solicitudRutaID, pasajeroID uuid.UUID) (bool, error) {
 	var exists bool
 	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM solicitud_ruta_pasajero WHERE solicitud_ruta_id = $1 AND pasajero_id = $2 AND estado = 'esperando')`,
+		`SELECT EXISTS (SELECT 1 FROM solicitud_ruta_pasajero WHERE solicitud_ruta_id = $1 AND pasajero_id = $2 AND estado IN ('esperando', 'aceptado'))`,
 		solicitudRutaID, pasajeroID,
 	).Scan(&exists)
 	if err != nil {
@@ -283,7 +265,7 @@ func (r *Repository) NextRouteRequestQueueOrder(ctx context.Context, tx pgx.Tx, 
 
 const lockWaitingPassengersWithDetourSQL = `
 SELECT sp.id, sp.solicitud_ruta_id, sp.pasajero_id,
-       (u.nombres || ' ' || u.apellidos),
+       concat_ws(' ', u.nombres, u.apellidos),
        sp.numero_orden, sp.es_creador, sp.asientos_solicitados,
        COALESCE(sp.nombre_recogida, ''),
        ST_Y(sp.punto_recogida::geometry)::double precision,
@@ -302,8 +284,8 @@ SELECT sp.id, sp.solicitud_ruta_id, sp.pasajero_id,
        sp.reserva_id,
        sp.created_at,
        GREATEST(
-           ST_Distance(sr.ruta_base, sp.punto_recogida) / 1000.0,
-           ST_Distance(sr.ruta_base, sp.punto_destino) / 1000.0,
+           CASE WHEN ST_Equals(sp.punto_recogida::geometry, sr.origen_ubicacion::geometry) THEN 0 ELSE ST_Distance(sr.ruta_base, sp.punto_recogida) / 1000.0 END,
+           CASE WHEN ST_Equals(sp.punto_destino::geometry, sr.destino_ubicacion::geometry) THEN 0 ELSE ST_Distance(sr.ruta_base, sp.punto_destino) / 1000.0 END,
            COALESCE(ST_Distance(sr.ruta_base, sp.punto_modificacion) / 1000.0, 0)
        )::double precision,
        ST_LineLocatePoint(sr.ruta_base::geometry, sp.punto_recogida::geometry)::double precision,
@@ -471,7 +453,7 @@ func (r *Repository) UpdateRouteRequestStateAndRoute(
 }
 
 const selectRouteRequestByIDSQL = `
-SELECT sr.id, sr.codigo, sr.creador_id, (u.nombres || ' ' || u.apellidos),
+SELECT sr.id, sr.codigo, sr.creador_id, concat_ws(' ', u.nombres, u.apellidos),
        sr.origen_nombre, sr.destino_nombre,
        ST_Y(sr.origen_ubicacion::geometry)::double precision,
        ST_X(sr.origen_ubicacion::geometry)::double precision,
@@ -584,7 +566,7 @@ func (r *Repository) ListRouteRequests(ctx context.Context, viewerID uuid.UUID, 
 	args = append(args, q.Limit, q.Offset())
 
 	sql := fmt.Sprintf(`
-SELECT sr.id, sr.codigo, sr.creador_id, (u.nombres || ' ' || u.apellidos),
+SELECT sr.id, sr.codigo, sr.creador_id, concat_ws(' ', u.nombres, u.apellidos),
        sr.origen_nombre, sr.destino_nombre,
        ST_Y(sr.origen_ubicacion::geometry)::double precision,
        ST_X(sr.origen_ubicacion::geometry)::double precision,
@@ -651,7 +633,7 @@ LIMIT $%d OFFSET $%d;`, whereClause, limitIdx, offsetIdx)
 
 const listRouteRequestPassengersSQL = `
 SELECT sp.id, sp.solicitud_ruta_id, sp.pasajero_id,
-       (u.nombres || ' ' || u.apellidos),
+       concat_ws(' ', u.nombres, u.apellidos),
        sp.numero_orden, sp.es_creador, sp.asientos_solicitados,
        COALESCE(sp.nombre_recogida, ''),
        ST_Y(sp.punto_recogida::geometry)::double precision,
@@ -672,9 +654,8 @@ SELECT sp.id, sp.solicitud_ruta_id, sp.pasajero_id,
 FROM solicitud_ruta_pasajero sp
 JOIN usuario u ON u.id = sp.pasajero_id
 WHERE sp.solicitud_ruta_id = ANY($1)
-  AND sp.estado IN ('esperando', 'aceptado')
+  AND sp.estado = 'esperando'
 ORDER BY sp.solicitud_ruta_id,
-         CASE sp.estado WHEN 'esperando' THEN 0 ELSE 1 END,
          sp.numero_orden ASC,
          sp.created_at ASC;`
 

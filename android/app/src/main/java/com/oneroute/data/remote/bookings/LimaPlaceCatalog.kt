@@ -25,6 +25,8 @@ object LimaPlaceCatalog {
     )
 
     private val places = listOf(
+        NamedPlace(listOf("chiclayo"), "Plaza de Armas, Chiclayo", -6.7714, -79.8409),
+        NamedPlace(listOf("pimentel"), "Malecón de Pimentel", -6.8370, -79.9340),
         NamedPlace(listOf("miraflores", "ovalo", "kennedy", "mi ubicacion"), "Ovalo de Miraflores", -12.1191, -77.0290),
         NamedPlace(listOf("arequipa", "cdra. 35", "cdra 35", "petit thouars"), "Av. Arequipa cdra. 35", -12.1060, -77.0320),
         NamedPlace(listOf("san isidro", "centro empresarial", "canaval"), "Centro Empresarial San Isidro", -12.0942, -77.0365),

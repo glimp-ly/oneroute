@@ -109,7 +109,7 @@ func (p *OSRMProvider) ComputeRoute(ctx context.Context, origin, destination Poi
 	}
 
 	endpoint := fmt.Sprintf(
-		"%s/route/v1/driving/%s?overview=simplified&geometries=geojson&steps=false",
+		"%s/route/v1/driving/%s?overview=full&geometries=geojson&steps=false",
 		p.baseURL,
 		strings.Join(coordParts, ";"),
 	)

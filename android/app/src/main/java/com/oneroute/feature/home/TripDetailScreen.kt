@@ -63,7 +63,13 @@ import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
-import com.oneroute.core.maps.LimaCoordinates
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.oneroute.core.maps.OneRouteMapView
+import com.oneroute.core.maps.PointField
+import com.oneroute.core.network.ApiResult
+import com.oneroute.data.model.RouteStop
+import com.oneroute.data.remote.bookings.PointRequestDto
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -98,31 +104,27 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
     }
 
     var showRequestSheet by remember { mutableStateOf(false) }
-    var pickupInput by remember(trip?.id) { mutableStateOf(trip?.originDetail ?: "") }
-    var destInput by remember(trip?.id) { mutableStateOf(trip?.destinationDetail ?: "") }
+    val road = trip?.road.orEmpty()
+    var selectedPickup by remember(tripId) { mutableStateOf<RouteStop?>(null) }
+    var selectedDropoff by remember(tripId) { mutableStateOf<RouteStop?>(null) }
+    val requestedSegment = state.searchPickup != null && state.searchDropoff != null
+    val pickup = selectedPickup ?: state.searchPickup.takeIf { requestedSegment } ?: road.firstOrNull()?.let { RouteStop(trip?.origin.orEmpty(), it) }
+    val dropoff = selectedDropoff ?: state.searchDropoff.takeIf { requestedSegment } ?: road.lastOrNull()?.let { RouteStop(trip?.destination.orEmpty(), it) }
+    val pickupDto = pickup?.let { PointRequestDto(it.point.lat, it.point.lng, it.name.take(120)) }
+    val dropoffDto = dropoff?.let { PointRequestDto(it.point.lat, it.point.lng, it.name.take(120)) }
     var seatsInput by remember { mutableIntStateOf(1) }
     var selectedPayId by remember(state.selectedPaymentId) { mutableStateOf(state.selectedPaymentId) }
     var activeRequestId by remember { mutableStateOf<String?>(null) }
-    var liveQuote by remember(tripId) { mutableStateOf<QuoteResponseDto?>(null) }
-    var quoteError by remember(tripId) { mutableStateOf<String?>(null) }
+    var liveQuote by remember(showRequestSheet, pickupDto, dropoffDto, seatsInput) { mutableStateOf<QuoteResponseDto?>(null) }
+    var quoteError by remember(showRequestSheet, pickupDto, dropoffDto, seatsInput) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(showRequestSheet, pickupInput, destInput, seatsInput, bookingsController, state.isAuthenticated) {
-        if (showRequestSheet && bookingsController != null && state.isAuthenticated && trip != null) {
+    LaunchedEffect(showRequestSheet, pickupDto, dropoffDto, seatsInput, bookingsController, state.isAuthenticated) {
+        if (showRequestSheet && bookingsController != null && state.isAuthenticated && pickupDto != null && dropoffDto != null) {
             delay(250L)
-            bookingsController.quoteTrip(
-                tripId = trip.id,
-                pickupText = pickupInput,
-                destinationText = destInput,
-                seats = seatsInput,
-                onQuoted = {
-                    liveQuote = it
-                    quoteError = null
-                },
-                onError = { msg ->
-                    liveQuote = null
-                    quoteError = msg
-                }
-            )
+            when (val res = bookingsController.quoteTrip(tripId, pickupDto, dropoffDto, seatsInput)) {
+                is ApiResult.Success -> liveQuote = res.data
+                is ApiResult.Failure -> quoteError = res.error.message
+            }
         }
     }
 
@@ -147,15 +149,21 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
             onDismissRequest = { showRequestSheet = false },
             title = { Text("Solicitar Tramo de Viaje") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         if (trip.autoAccept && trip.gpsReliable) "Aceptación automática disponible: pasarás directo a retención de 60 s."
                         else "El conductor revisará tu solicitud y tendrá 60 s para responder.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
-                    AppTextField(value = pickupInput, onValueChange = { pickupInput = it }, label = "Punto de recogida en ruta", leadingIcon = Icons.Rounded.LocationOn)
-                    AppTextField(value = destInput, onValueChange = { destInput = it }, label = "Punto de descenso en ruta", leadingIcon = Icons.Rounded.LocationOn)
+                    if (pickup != null && dropoff != null) {
+                        PointField("Recogida", pickup, road) { selectedPickup = it }
+                        PointField("Descenso", dropoff, road) { selectedDropoff = it }
+                        Text("Desvío permitido por punto: ${trip.maxDetourKm} km", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    } else {
+                        Text("El viaje aún no tiene un trazado disponible.", color = DangerRed)
+                        TextButton(onClick = { bookingsController?.loadTripDetail(tripId) }) { Text("Reintentar") }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Asientos:", style = MaterialTheme.typography.titleSmall)
                         CounterStepper(value = seatsInput, onChange = { seatsInput = it }, range = 1..trip.seatsLeft.coerceAtLeast(1))
@@ -175,14 +183,15 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
             confirmButton = {
                 PrimaryPillButton(
                     text = if (state.bookingsBusy) "Enviando..." else "Enviar solicitud",
-                    enabled = !state.bookingsBusy,
+                    enabled = !state.bookingsBusy && (liveQuote != null || !state.isAuthenticated || bookingsController == null),
                     onClick = {
                         val methodName = state.paymentMethods.firstOrNull { it.id == selectedPayId }?.name ?: "Pago digital"
                         if (bookingsController != null && state.isAuthenticated) {
+                            if (pickupDto == null || dropoffDto == null || liveQuote == null) return@PrimaryPillButton
                             bookingsController.createRequest(
                                 tripId = trip.id,
-                                pickupText = pickupInput,
-                                destinationText = destInput,
+                                pickup = pickupDto,
+                                destination = dropoffDto,
                                 seats = seatsInput,
                                 paymentMethodName = methodName,
                                 onSuccess = { created ->
@@ -194,7 +203,7 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 }
                             )
                         } else {
-                            val req = state.requestTrip(trip.id, pickupInput, destInput, seatsInput, methodName)
+                            val req = state.requestTrip(trip.id, pickup?.name ?: trip.origin, dropoff?.name ?: trip.destination, seatsInput, methodName)
                             showRequestSheet = false
                             if (req != null) {
                                 activeRequestId = req.id
@@ -358,28 +367,13 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
 
         ScreenList(padding) {
             item {
-                val originPoint = LimaCoordinates.resolve(trip.origin)
-                val destPoint = LimaCoordinates.resolve(trip.destination, LimaCoordinates.defaultDestination)
-                StylizedMapCanvas(
-                    modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(24.dp)),
-                    progress = 0.35f,
-                    origin = originPoint,
-                    destination = destPoint,
-                    interactive = false
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        MapOverlayPill(if (trip.gpsReliable) "GPS confiable" else "GPS desactualizado (solo manual)")
-                        StatusPill("${trip.durationMin} min", container = CardSurface, content = TextPrimary, icon = Icons.Rounded.Schedule)
-                    }
-                    MapOverlayPill(
-                        "${trip.distanceKm} km • ${trip.via}",
-                        container = PrimaryBlue,
-                        content = Color.White,
-                        modifier = Modifier.align(Alignment.Center)
+                if (road.isNotEmpty()) {
+                    OneRouteMapView(
+                        modifier = Modifier.fillMaxWidth().height(254.dp).clip(RoundedCornerShape(24.dp)),
+                        origin = road.first(), destination = road.last(), geometry = road, interactive = true
                     )
+                } else {
+                    TextButton(onClick = { bookingsController?.loadTripDetail(tripId) }) { Text("Cargar recorrido del viaje") }
                 }
             }
 

@@ -56,9 +56,10 @@ import com.oneroute.core.components.MapOverlayPill
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
-import com.oneroute.core.maps.LimaCoordinates
+import androidx.compose.runtime.DisposableEffect
+import com.oneroute.data.remote.tracking.LocalTrackingController
+import com.oneroute.core.maps.TripRoadMap
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -126,6 +127,12 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
         )
     }
 
+    val trackingController = LocalTrackingController.current
+    DisposableEffect(activeTrip.id, trackingController, state.isAuthenticated) {
+        if (state.isAuthenticated) trackingController?.subscribeTrip(activeTrip.id)
+        onDispose { trackingController?.unsubscribeTrip(activeTrip.id) }
+    }
+
     Scaffold(
         topBar = {
             AppTopBar(
@@ -146,27 +153,23 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 .padding(top = padding.calculateTopPadding())
                 .verticalScroll(rememberScrollState())
         ) {
-            val originPoint = LimaCoordinates.resolve(activeTrip.origin)
-            val destPoint = LimaCoordinates.resolve(activeTrip.destination, LimaCoordinates.defaultDestination)
-            StylizedMapCanvas(
+            TripRoadMap(
                 modifier = Modifier.fillMaxWidth().height(230.dp),
-                progress = 0.7f,
-                origin = originPoint,
-                destination = destPoint,
+                progress = 0f,
+                tripId = activeTrip.id,
+                authenticated = state.isAuthenticated,
+                demoOrigin = activeTrip.origin,
+                demoDestination = activeTrip.destination,
                 interactive = false
             ) {
                 MapOverlayPill(
-                    "$firstName • 4 min",
+                    firstName,
                     container = TextPrimary,
                     content = Color.White,
                     modifier = Modifier.align(Alignment.TopStart).padding(14.dp)
                 )
                 MapOverlayPill(
-                    "Tú a 45 m",
-                    modifier = Modifier.align(Alignment.Center)
-                )
-                MapOverlayPill(
-                    "Av. José Larco esquina Av. Diagonal",
+                    activeTrip.originDetail,
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                 )
             }

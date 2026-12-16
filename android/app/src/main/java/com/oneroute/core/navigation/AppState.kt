@@ -1,5 +1,7 @@
 package com.oneroute.core.navigation
 
+import com.oneroute.data.model.RouteStop
+
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -95,9 +97,13 @@ class AppState {
         private set
     var activeBlockingOperation by mutableStateOf<BlockingOperation?>(null)
         private set
-    var searchOriginQuery by mutableStateOf("Ovalo de Miraflores")
+    var searchPickup by mutableStateOf<RouteStop?>(null)
         private set
-    var searchDestinationQuery by mutableStateOf("Centro Empresarial San Isidro")
+    var searchDropoff by mutableStateOf<RouteStop?>(null)
+        private set
+    var searchOriginQuery by mutableStateOf("")
+        private set
+    var searchDestinationQuery by mutableStateOf("")
         private set
     var searchPassengers by mutableStateOf(1)
         private set
@@ -316,7 +322,16 @@ class AppState {
         bookingsError = message
     }
 
+    fun selectSearchPoints(pickup: RouteStop?, dropoff: RouteStop?) {
+        searchPickup = pickup
+        searchDropoff = dropoff
+        searchOriginQuery = pickup?.name.orEmpty()
+        searchDestinationQuery = dropoff?.name.orEmpty()
+    }
+
     fun updateSearchFilters(origin: String, destination: String, seats: Int) {
+        if (searchPickup?.name != origin) searchPickup = null
+        if (searchDropoff?.name != destination) searchDropoff = null
         searchOriginQuery = origin
         searchDestinationQuery = destination
         searchPassengers = seats.coerceIn(1, 4)

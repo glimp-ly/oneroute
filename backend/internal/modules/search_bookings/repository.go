@@ -199,6 +199,7 @@ candidates AS (
 		g.placa,
 		g.veh_cap,
 		g.comodidades,
+		g.ruta_operativa,
 		g.p_frac,
 		g.d_frac,
 		g.p_detour_km,
@@ -278,6 +279,7 @@ SELECT
 	s.placa,
 	s.veh_cap,
 	s.comodidades,
+	ST_AsGeoJSON(ST_SimplifyPreserveTopology(s.ruta_operativa::geometry, 0.00005), 6),
 	COUNT(*) OVER()::int AS total_count
 FROM scored s
 WHERE s.asientos_disponibles >= $5
@@ -358,7 +360,8 @@ WITH candidates AS (
 		COALESCE(veh.color, '') AS veh_color,
 		veh.placa,
 		veh.capacidad_pasajeros::int AS veh_cap,
-		veh.comodidades
+		veh.comodidades,
+		COALESCE(v.ruta_operativa, rt.geometria) AS ruta_operativa
 	FROM viaje v
 	JOIN ruta rt ON rt.id = v.ruta_id
 	JOIN usuario u ON u.id = v.conductor_id
@@ -403,6 +406,7 @@ SELECT
 	c.placa,
 	c.veh_cap,
 	c.comodidades,
+	ST_AsGeoJSON(ST_SimplifyPreserveTopology(c.ruta_operativa::geometry, 0.00005), 6),
 	COUNT(*) OVER()::int AS total_count
 FROM candidates c
 WHERE c.asientos_disponibles >= $1
@@ -443,7 +447,7 @@ func scanTripSearchRows(rows pgx.Rows) ([]tripSearchRow, int, error) {
 			&row.ConductorViajes, &row.ConductorVerificado,
 			&row.VehiculoMarca, &row.VehiculoModelo, &row.VehiculoAnio,
 			&row.VehiculoColor, &row.VehiculoPlaca, &row.VehiculoCapacidad,
-			&row.ComodidadesJSON, &total,
+			&row.ComodidadesJSON, &row.RutaOperativaGeoJSONStr, &total,
 		); err != nil {
 			return nil, 0, db.MapPgError(err)
 		}

@@ -24,6 +24,8 @@ class RoutesRepository(
     private val gson: Gson,
     private val now: () -> ZonedDateTime = { ZonedDateTime.now(ZoneId.of(LIMA_ZONE)) }
 ) {
+    suspend fun previewPoints(body: PreviewRouteRequestDto) = safeApiCall(gson) { api.previewRoute(body) }
+
     /** Distancia y duracion reales de la ruta del borrador, sin guardar nada. */
     suspend fun previewRoute(draft: TripDraft): ApiResult<PreviewRouteResponseDto> {
         val ruta = buildCreateRouteRequest(draft) ?: return missingRoutePoints()
@@ -31,7 +33,8 @@ class RoutesRepository(
             api.previewRoute(
                 PreviewRouteRequestDto(
                     origen = ruta.origen.copy(nombre = null),
-                    destino = ruta.destino.copy(nombre = null)
+                    destino = ruta.destino.copy(nombre = null),
+                    waypoints = ruta.paradas?.map { it.copy(nombre = null) }
                 )
             )
         }
@@ -83,7 +86,7 @@ class RoutesRepository(
 
     private fun missingRoutePoints(): ApiResult.Failure = failure(
         code = "ROUTE_POINTS_MISSING",
-        message = "Elige el punto de recogida en el mapa y el destino en la lista de destinos frecuentes."
+        message = "Elige el punto de recogida y el destino en el mapa."
     )
 
     private fun failure(code: String, message: String): ApiResult.Failure =

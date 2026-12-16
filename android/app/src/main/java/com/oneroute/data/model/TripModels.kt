@@ -1,5 +1,7 @@
 package com.oneroute.data.model
 
+import com.oneroute.core.maps.MapLatLng
+
 data class Driver(
     val id: String,
     val name: String,
@@ -32,7 +34,9 @@ data class AvailableTrip(
     val perks: List<String>,
     val autoAccept: Boolean = false,
     val gpsReliable: Boolean = true,
-    val distanceKm: Double = 14.2
+    val distanceKm: Double = 14.2,
+    val road: List<MapLatLng> = emptyList(),
+    val maxDetourKm: Double? = null
 )
 
 enum class TripRole { PASSENGER, DRIVER }
@@ -97,6 +101,8 @@ data class HistoryTrip(
     val conductorId: String = ""
 )
 
+data class RouteStop(val name: String, val point: MapLatLng)
+
 data class TripDraft(
     val origin: String = "Chiclayo (Plaza de Armas)",
     val destination: String = "Pimentel (Malecón)",
@@ -117,7 +123,9 @@ data class TripDraft(
     val originLng: Double? = -79.8409,
     val destinationLat: Double? = -6.8370,
     val destinationLng: Double? = -79.9340,
-    val durationMin: Int? = null
+    val durationMin: Int? = null,
+    val stops: List<RouteStop> = emptyList(),
+    val maxDetourKm: Double = 1.5
 ) {
     val earnings: Int get() = seats * pricePerSeat
 

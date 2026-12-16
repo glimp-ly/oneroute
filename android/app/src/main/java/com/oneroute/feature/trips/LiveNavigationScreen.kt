@@ -64,10 +64,10 @@ import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
 import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.StylizedQrCode
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.TripRoadMap
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -300,15 +300,15 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
         containerColor = CanvasBackground
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-            val originPoint = LimaCoordinates.resolve(effectiveTrip.origin)
-            val destPoint = LimaCoordinates.resolve(effectiveTrip.destination, LimaCoordinates.defaultDestination)
             var recenterNonce by remember { mutableIntStateOf(0) }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                StylizedMapCanvas(
+                TripRoadMap(
                     modifier = Modifier.fillMaxSize(),
                     progress = liveProgress,
-                    origin = originPoint,
-                    destination = destPoint,
+                    tripId = targetTripId,
+                    authenticated = state.isAuthenticated,
+                    demoOrigin = effectiveTrip.origin,
+                    demoDestination = effectiveTrip.destination,
                     interactive = true,
                     recenterNonce = recenterNonce
                 )

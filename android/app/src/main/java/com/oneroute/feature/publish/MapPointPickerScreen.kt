@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -88,14 +89,17 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
     var targetPoint by remember { mutableStateOf(initialPoint) }
     var currentCenter by remember { mutableStateOf(initialPoint) }
     var recenterNonce by remember { mutableIntStateOf(0) }
-    var resolvedDetail by remember { mutableStateOf(preset.detail) }
+    var resolvedDetail by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf(draft.pickupPoint) }
 
     LaunchedEffect(currentCenter) {
-        delay(600L)
+        address = gpsLabel(currentCenter.lat, currentCenter.lng)
+        resolvedDetail = ""
+        delay(1100L)
         val place = PublicMapsClient.shared.reverseGeocode(currentCenter)
         if (place != null) {
             resolvedDetail = place.detail
-            state.updateDraft { it.copy(pickupPoint = place.shortAddress) }
+            address = place.shortAddress
         }
     }
 
@@ -138,14 +142,8 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                 StatusPill("Paso 1 de 2", container = CardSurface, content = PrimaryBlueDark)
             }
 
-            Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MapOverlayPill("Mueve el mapa para fijar el punto exacto", container = TextPrimary, content = Color.White)
-                IconBubble(Icons.Rounded.LocationOn, size = 48, container = PrimaryBlue, tint = Color.White)
-            }
+            Icon(Icons.Rounded.LocationOn, null, tint = PrimaryBlue,
+                modifier = Modifier.align(Alignment.Center).size(42.dp).offset(y = (-20).dp))
 
             Column(
                 Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
@@ -167,11 +165,6 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                         recenterNonce++
                     }) {
                         Icon(Icons.Rounded.MyLocation, contentDescription = "Centrar", tint = PrimaryBlue)
-                    }
-                }
-                Surface(color = CardSurface, shape = CircleShape, shadowElevation = 3.dp) {
-                    IconButton(onClick = {}) {
-                        Icon(Icons.Rounded.Traffic, contentDescription = null, tint = PrimaryBlueDark)
                     }
                 }
             }
@@ -203,7 +196,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                             Text("RECOGIDA DE PASAJEROS", style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
                             StatusPill("OpenStreetMap", container = SoftContainer, content = TextSecondary)
                         }
-                        Text(draft.pickupPoint, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Text(address, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                         Text(resolvedDetail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     IconBubble(Icons.Rounded.Search, size = 38, container = SoftContainer, tint = TextSecondary)
@@ -222,7 +215,7 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                     }
                 )
 
-                Text("Puntos sugeridos cercanos sin tráfico:", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                Text("Puntos sugeridos en Chiclayo:", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     suggestedPickupPlaces.forEachIndexed { idx, item ->
                         SelectChip(
@@ -264,7 +257,9 @@ fun MapPointPickerScreen(state: AppState, nav: AppNavigator) {
                     icon = Icons.Rounded.CheckCircle,
                     onClick = {
                         // El backend calcula la ruta desde estas coordenadas (Modulo 2).
-                        state.updateDraft { it.copy(originLat = lat, originLng = lon) }
+                        state.updateDraft { it.copy(
+                            origin = address, pickupPoint = address, originLat = lat, originLng = lon
+                        ) }
                         nav.navigate(Route.PublishPreview)
                     }
                 )

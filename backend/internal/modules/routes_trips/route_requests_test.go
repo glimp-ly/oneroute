@@ -235,11 +235,11 @@ func TestSelectAcceptedOperationalWaypoints(t *testing.T) {
 
 	accepted := []routeRequestPassengerRow{
 		{
-			NumeroOrden:         1,
-			PuntoRecogida:       orig,
-			PuntoDestino:        dest,
-			FraccionRecogida:    0.0,
-			FraccionDestino:     1.0,
+			NumeroOrden:      1,
+			PuntoRecogida:    orig,
+			PuntoDestino:     dest,
+			FraccionRecogida: 0.0,
+			FraccionDestino:  1.0,
 		},
 		{
 			NumeroOrden:          2,
@@ -456,5 +456,53 @@ func TestRouteRequestSQLAndModuleBoundaries(t *testing.T) {
 		if forbiddenWrite.Match(raw) {
 			t.Errorf("%s contains forbidden direct write to search_bookings table", name)
 		}
+	}
+}
+
+// Dada una cola parcialmente atendida, solo deben quedar los puntos de quienes esperan.
+func TestWaitingRouteIncludesCustomEndpoints(t *testing.T) {
+	pickup := geo.Point{Lat: -6.78, Lng: -79.85}
+	stop := geo.Point{Lat: -6.8, Lng: -79.89}
+	drop := geo.Point{Lat: -6.82, Lng: -79.91}
+	rows := []routeRequestPassengerRow{
+		{Estado: "aceptado", PuntoRecogida: geo.Point{Lat: -6.79, Lng: -79.86}},
+		{Estado: "esperando", PuntoRecogida: pickup, FraccionRecogida: 0.2, PuntoDestino: drop, FraccionDestino: 0.8, PuntoModificacion: &stop, FraccionModificacion: 0.5},
+	}
+	got := selectRemainingModificationWaypoints(chiclayo.ToGeo(), pimentel.ToGeo(), rows)
+	if len(got) != 3 || got[0] != pickup || got[1] != stop || got[2] != drop {
+		t.Fatalf("paradas de la cola: %+v", got)
+	}
+}
+
+// Si OSRM falla, el sistema debe conservar el recorrido anterior.
+func TestOperationalRouteDoesNotInventRoads(t *testing.T) {
+	s := NewService(nil, Dependencies{Routing: failingRoutingProvider{err: errors.New("sin servicio")}})
+	route, err := s.computeRoadRoute(context.Background(), chiclayo.ToGeo(), pimentel.ToGeo(), nil)
+	var appErr *httpx.AppError
+	if route != nil || !errors.As(err, &appErr) || appErr.Status != 503 {
+		t.Fatalf("se esperaba 503, se obtuvo %v, %v", route, err)
+	}
+}
+
+func TestQueueStopLimits(t *testing.T) {
+	stop := geo.Point{Lat: -6.8, Lng: -79.89}
+	row := routeRequestPassengerRow{
+		FraccionRecogida: 0.3, FraccionDestino: 0.9,
+		PuntoModificacion: &stop, FraccionModificacion: 0.6, MaxPointDetourKm: 1.5,
+	}
+	if err := validateQueueStop(row, 1.5); err != nil {
+		t.Fatal(err)
+	}
+	if validateQueueStop(row, 1.4) == nil {
+		t.Fatal("se aceptó un desvío excesivo")
+	}
+	row.FraccionModificacion = 0.95
+	if validateQueueStop(row, 1.5) == nil {
+		t.Fatal("se aceptó una parada posterior al descenso")
+	}
+	row.PuntoModificacion = nil
+	row.FraccionDestino = 0.1
+	if validateQueueStop(row, 1.5) == nil {
+		t.Fatal("se aceptó un tramo en sentido contrario")
 	}
 }

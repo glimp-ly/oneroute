@@ -53,7 +53,8 @@ import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.maps.MapLatLng
-import com.oneroute.core.maps.RoutePreviewResult
+import com.oneroute.core.maps.RoadPreview
+import com.oneroute.data.model.RouteStop
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -85,13 +86,9 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
     }
     val routes = LocalRoutesController.current
     // Con backend, el saldo de comisiones lo valida el servidor (COMMISSION_BALANCE_LOW).
-    val canPublish = if (routes != null) !state.routesBusy else state.canPublishTrip()
-
-    // Distancia y duracion reales de OSRM para el resumen.
-    LaunchedEffect(Unit) {
-        routes?.clearError()
-        routes?.previewDraftRoute()
-    }
+    var ready by remember { mutableStateOf(false) }
+    val canPublish = if (routes != null) ready && !state.routesBusy else state.canPublishTrip()
+    LaunchedEffect(Unit) { routes?.clearError() }
 
     Scaffold(
         topBar = {
@@ -119,6 +116,7 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                     PrimaryPillButton(
                         text = when {
                             state.routesBusy -> "Publicando..."
+                            routes != null && !ready -> "Verifica la ruta"
                             canPublish -> "Publicar viaje ahora"
                             else -> "Recarga comisiones primero"
                         },
@@ -199,35 +197,20 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             Text("Itinerario y Recorrido", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             StatusPill(draft.dateLabel, container = SoftContainer, content = TextSecondary)
                         }
-                        var previewRoute by remember { mutableStateOf<RoutePreviewResult?>(null) }
-                        val originPt = if (draft.hasRouteCoordinates) {
-                            MapLatLng(draft.originLat!!, draft.originLng!!)
-                        } else {
-                            LimaCoordinates.resolve(draft.origin)
-                        }
-                        val destPt = if (draft.hasRouteCoordinates) {
-                            MapLatLng(draft.destinationLat!!, draft.destinationLng!!)
-                        } else {
-                            LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
-                        }
-                        StylizedMapCanvas(
-                            modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(16.dp)),
-                            progress = 0.5f,
-                            origin = originPt,
-                            destination = destPt,
-                            interactive = false,
-                            onRouteResolved = { previewRoute = it }
-                        ) {
-                            Row(
-                                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                val km = previewRoute?.distanceKm ?: draft.distanceKm
-                                val min = previewRoute?.durationMin ?: draft.durationMin ?: 35
-                                MapOverlayPill("${"%.1f".format(km)} km • ~$min min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                                MapOverlayPill(if (previewRoute?.fromNetwork == true) "Ruta OSRM" else "Ruta directa", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
+                        if (draft.hasRouteCoordinates) {
+                            RoadPreview(
+                                RouteStop(draft.origin, MapLatLng(draft.originLat!!, draft.originLng!!)),
+                                RouteStop(draft.destination, MapLatLng(draft.destinationLat!!, draft.destinationLng!!)),
+                                draft.stops
+                            ) { result ->
+                                ready = result != null
+                                result?.let { state.applyRoutePreview(it.distanceKm, it.durationMin) }
                             }
                         }
+                        draft.stops.forEachIndexed { index, stop ->
+                            Text("Parada ${index + 1} · ${stop.name}", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        }
+                        Text("Desvío permitido por punto: ${draft.maxDetourKm} km", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         RouteTimeline(
                             departure = "${draft.time} hrs",
                             origin = draft.origin,

@@ -28,6 +28,7 @@ data class TripVehicleDto(
 )
 
 data class SearchTripItemDto(
+    @SerializedName("ruta_operativa_geojson") val rutaOperativaGeoJson: JsonElement? = null,
     @SerializedName("viaje_id") val viajeId: String = "",
     @SerializedName("codigo") val codigo: String = "",
     @SerializedName("estado") val estado: String = "",

@@ -111,7 +111,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             api = networkModule.createService<RoutesApi>(),
             gson = networkModule.gson
         ),
-        scope = viewModelScope
+        scope = viewModelScope,
+        socket = networkModule.webSocketClient
     )
 
     // Modulo 3 (search_bookings)

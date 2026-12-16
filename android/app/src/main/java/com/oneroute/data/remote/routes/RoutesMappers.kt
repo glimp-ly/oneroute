@@ -64,7 +64,10 @@ fun buildCreateRouteRequest(draft: TripDraft): CreateRouteRequestDto? {
     return CreateRouteRequestDto(
         nombre = nombre,
         origen = PointDto(lat = origenLat, lng = origenLng, nombre = draft.origin.trim().take(MAX_POINT_NAME)),
-        destino = PointDto(lat = destinoLat, lng = destinoLng, nombre = draft.destination.trim().take(MAX_POINT_NAME))
+        destino = PointDto(lat = destinoLat, lng = destinoLng, nombre = draft.destination.trim().take(MAX_POINT_NAME)),
+        paradas = draft.stops.takeIf { it.isNotEmpty() }?.map {
+            PointDto(it.point.lat, it.point.lng, it.name.take(MAX_POINT_NAME))
+        }
     )
 }
 
@@ -83,6 +86,7 @@ fun buildCreateTripRequest(
     vehiculoId = vehiculoId,
     salidaProgramadaAt = salidaIso,
     capacidadTotal = draft.seats,
+    desvioMaximoKm = draft.maxDetourKm,
     tipoTarifa = "por_asiento",
     precioAsientoCompleto = draft.pricePerSeat.toDouble(),
     equipajePermitido = draft.luggage.trim().take(MAX_LUGGAGE).ifBlank { null },

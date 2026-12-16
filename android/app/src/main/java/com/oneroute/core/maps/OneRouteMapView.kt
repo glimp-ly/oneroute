@@ -2,6 +2,20 @@ package com.oneroute.core.maps
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.view.MotionEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.oneroute.BuildConfig
+import com.oneroute.core.theme.CardSurface
+import com.oneroute.core.theme.TextPrimary
+import kotlinx.coroutines.delay
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -19,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -51,11 +66,11 @@ private val markerBitmapCache = LruCache<String, Bitmap>(24)
 
 private fun configureOsmdroid(context: Context) {
     if (osmdroidConfigured) return
-    synchronized(OpenStreetMapTileSource) {
+    synchronized(Configuration.getInstance()) {
         if (osmdroidConfigured) return
         val appContext = context.applicationContext
         val cfg = Configuration.getInstance()
-        cfg.userAgentValue = "${appContext.packageName}/1.0"
+        cfg.userAgentValue = "OneRouteAndroid/${BuildConfig.VERSION_NAME} (${appContext.packageName})"
         val baseDir = File(appContext.cacheDir, "osmdroid")
         val tileDir = File(baseDir, "tiles")
         if (!tileDir.exists()) {
@@ -69,21 +84,17 @@ private fun configureOsmdroid(context: Context) {
         }
         cfg.osmdroidBasePath = baseDir
         cfg.osmdroidTileCache = tileDir
-        cfg.tileFileSystemCacheMaxBytes = 48L * 1024L * 1024L
-        cfg.tileFileSystemCacheTrimBytes = 32L * 1024L * 1024L
+        cfg.tileFileSystemCacheMaxBytes = 128L * 1024L * 1024L
+        cfg.tileFileSystemCacheTrimBytes = 96L * 1024L * 1024L
         osmdroidConfigured = true
     }
 }
 
-private object OpenStreetMapTileSource : XYTileSource(
-    "OpenStreetMap",
-    0,
-    19,
-    256,
-    ".png",
-    arrayOf("https://tile.openstreetmap.org/"),
-    "© OpenStreetMap contributors"
-)
+private val roadTiles by lazy {
+    val base = BuildConfig.MAP_TILES_URL
+    if (base.isBlank()) TileSourceFactory.MAPNIK
+    else XYTileSource("OneRoute-${base.hashCode()}", 0, 19, 256, ".png", arrayOf("$base/"), "© OpenStreetMap contributors")
+}
 
 private fun createCircleMarkerDrawable(
     context: Context,
@@ -132,7 +143,9 @@ fun OneRouteMapView(
     origin: MapLatLng = LimaCoordinates.defaultOrigin,
     destination: MapLatLng? = LimaCoordinates.defaultDestination,
     showRoute: Boolean = true,
-    progress: Float = 0.5f,
+    progress: Float = 0f,
+    // null permite resolver una ruta simple. Una lista suministrada siempre es autoritativa.
+    geometry: List<MapLatLng>? = null,
     interactive: Boolean = false,
     pickerMode: Boolean = false,
     centerTarget: MapLatLng? = null,
@@ -160,12 +173,12 @@ fun OneRouteMapView(
     val currentOnMarkerClick by rememberUpdatedState(onMarkerClick)
     val currentOnRouteResolved by rememberUpdatedState(onRouteResolved)
 
-    var resolvedRoute by remember(origin, destination, showRoute, pickerMode) {
+    var resolvedRoute by remember(origin, destination, showRoute, pickerMode, geometry) {
         mutableStateOf<RoutePreviewResult?>(null)
     }
 
-    LaunchedEffect(origin, destination, showRoute, pickerMode) {
-        if (showRoute && destination != null && !pickerMode) {
+    LaunchedEffect(origin, destination, showRoute, pickerMode, geometry) {
+        if (geometry == null && showRoute && destination != null && !pickerMode) {
             val result = PublicMapsClient.shared.fetchRoute(origin, destination)
             resolvedRoute = result
             currentOnRouteResolved?.invoke(result)
@@ -177,8 +190,9 @@ fun OneRouteMapView(
     val mapView = remember {
         configureOsmdroid(context)
         MapView(context).apply {
-            setTileSource(OpenStreetMapTileSource)
-            isTilesScaledToDpi = true
+            setTileSource(roadTiles)
+            // Evitar ampliar una tesela de 256 px hasta 3 o 4 veces en pantallas densas.
+            tilesScaleFactor = resources.displayMetrics.density.coerceIn(1f, 1.6f)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 4.0
             maxZoomLevel = 19.0
@@ -231,11 +245,28 @@ fun OneRouteMapView(
     var lastOverlayKey by remember { mutableStateOf("") }
     var lastRecenterNonce by remember { mutableStateOf(-1) }
 
-    val routePoints = remember(resolvedRoute, origin, destination, showRoute, pickerMode) {
-        when {
-            !showRoute || pickerMode || destination == null -> emptyList()
-            resolvedRoute != null -> resolvedRoute!!.points
-            else -> listOf(origin, destination)
+    val routePoints = when {
+        !showRoute -> emptyList()
+        geometry != null -> geometry
+        else -> resolvedRoute?.takeIf { it.fromNetwork }?.points.orEmpty()
+    }
+    var loading by remember { mutableStateOf(true) }
+    var retry by remember { mutableStateOf(0) }
+    var timedOut by remember { mutableStateOf(false) }
+    DisposableEffect(mapView) {
+        val tiles = mapView.mapOverlay.tileStates
+        val observe = Runnable {
+            val pending = tiles.total == 0 || tiles.notFound > 0 || tiles.scaled > 0
+            if (loading != pending) loading = pending
+        }
+        tiles.runAfters.add(observe)
+        onDispose { tiles.runAfters.remove(observe) }
+    }
+    LaunchedEffect(loading, retry) {
+        timedOut = false
+        if (loading) {
+            delay(9000)
+            timedOut = true
         }
     }
 
@@ -243,14 +274,19 @@ fun OneRouteMapView(
     val primaryBlueDarkInt = PrimaryBlueDark.toArgb()
     val dangerRedInt = DangerRed.toArgb()
 
-    Box(modifier = modifier) {
+    Box(modifier = modifier.clipToBounds()) {
         AndroidView(
             factory = { mapView },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clipToBounds(),
             update = { view ->
                 view.setMultiTouchControls(interactive)
                 if (interactive) {
-                    view.setOnTouchListener(null)
+                    view.setOnTouchListener { v, event ->
+                        v.parent?.requestDisallowInterceptTouchEvent(
+                            event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
+                        )
+                        false
+                    }
                 } else {
                     view.setOnTouchListener { _, _ -> true }
                 }
@@ -261,7 +297,7 @@ fun OneRouteMapView(
                         val markerSig = markers.joinToString(";") {
                             "${it.id}:${it.label}:${it.point.lat},${it.point.lng}:${it.isSelected}"
                         }
-                        "markers:$markerSig"
+                        "markers:$markerSig:${routePoints.hashCode()}"
                     }
                     routePoints.size >= 2 -> {
                         "route:${routePoints.size}:${routePoints.first().lat},${routePoints.first().lng}:${routePoints.last().lat},${routePoints.last().lng}:${routePoints.hashCode()}:p=$quantizedProgress"
@@ -277,36 +313,22 @@ fun OneRouteMapView(
                     lastOverlayKey = desiredOverlayKey
                     view.overlays.clear()
 
-                    if (markers.isNotEmpty()) {
-                        markers.forEach { pin ->
-                            val marker = Marker(view).apply {
-                                position = GeoPoint(pin.point.lat, pin.point.lng)
-                                title = pin.label
-                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                infoWindow = null
-                                icon = createCircleMarkerDrawable(
-                                    context = context,
-                                    fillColor = if (pin.isSelected) primaryBlueDarkInt else primaryBlueInt,
-                                    radiusDp = if (pin.isSelected) 9f else 7f,
-                                    withHalo = pin.isSelected
-                                )
-                                setOnMarkerClickListener { _, _ ->
-                                    currentOnMarkerClick?.invoke(pin.id)
-                                    true
-                                }
-                            }
-                            view.overlays.add(marker)
-                        }
-                    } else if (routePoints.size >= 2) {
+                    if (routePoints.size >= 2) {
                         val geoPoints = routePoints.map { GeoPoint(it.lat, it.lng) }
-                        val polyline = Polyline(view).apply {
-                            setPoints(geoPoints)
-                            outlinePaint.color = primaryBlueInt
-                            outlinePaint.strokeWidth = 10f
-                            outlinePaint.strokeCap = Paint.Cap.ROUND
-                            outlinePaint.strokeJoin = Paint.Join.ROUND
+                        fun drawLine(color: Int, widthDp: Float) {
+                            view.overlays.add(Polyline(view).apply {
+                                setPoints(geoPoints)
+                                outlinePaint.apply {
+                                    isAntiAlias = true
+                                    this.color = color
+                                    strokeWidth = widthDp * context.resources.displayMetrics.density
+                                    strokeCap = Paint.Cap.ROUND
+                                    strokeJoin = Paint.Join.ROUND
+                                }
+                            })
                         }
-                        view.overlays.add(polyline)
+                        drawLine(android.graphics.Color.WHITE, 7f)
+                        drawLine(primaryBlueInt, 4.5f)
 
                         val startMarker = Marker(view).apply {
                             position = geoPoints.first()
@@ -339,7 +361,7 @@ fun OneRouteMapView(
                             }
                             view.overlays.add(activeMarker)
                         }
-                    } else if (!pickerMode) {
+                    } else if (!pickerMode && markers.isEmpty()) {
                         val singlePoint = centerTarget ?: origin
                         val marker = Marker(view).apply {
                             position = GeoPoint(singlePoint.lat, singlePoint.lng)
@@ -354,13 +376,32 @@ fun OneRouteMapView(
                         }
                         view.overlays.add(marker)
                     }
+                    markers.forEach { pin ->
+                        val marker = Marker(view).apply {
+                            position = GeoPoint(pin.point.lat, pin.point.lng)
+                            title = pin.label
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            infoWindow = null
+                            icon = createCircleMarkerDrawable(
+                                context = context,
+                                fillColor = if (pin.isSelected) primaryBlueDarkInt else primaryBlueInt,
+                                radiusDp = if (pin.isSelected) 9f else 7f,
+                                withHalo = pin.isSelected
+                            )
+                            setOnMarkerClickListener { _, _ ->
+                                currentOnMarkerClick?.invoke(pin.id)
+                                true
+                            }
+                        }
+                        view.overlays.add(marker)
+                    }
                     view.invalidate()
                 }
 
                 val desiredCameraKey = when {
                     pickerMode -> "picker:${centerTarget?.lat},${centerTarget?.lng}"
-                    markers.isNotEmpty() -> "markers:${markers.joinToString(";") { "${it.id}:${it.point.lat},${it.point.lng}" }}"
-                    routePoints.size >= 2 -> "route:${routePoints.size}:${routePoints.first().lat},${routePoints.last().lat}"
+                    routePoints.size >= 2 -> "route:${routePoints.hashCode()}"
+                    markers.isNotEmpty() -> "markers:${markers.hashCode()}"
                     else -> "single:${(centerTarget ?: origin).lat},${(centerTarget ?: origin).lng}"
                 }
 
@@ -371,14 +412,14 @@ fun OneRouteMapView(
                     view.post {
                         val geoToFit = when {
                             pickerMode -> emptyList()
-                            markers.isNotEmpty() -> markers.map { GeoPoint(it.point.lat, it.point.lng) }
                             routePoints.size >= 2 -> routePoints.map { GeoPoint(it.lat, it.lng) }
+                            markers.isNotEmpty() -> markers.map { GeoPoint(it.point.lat, it.point.lng) }
                             else -> emptyList()
                         }
 
                         if (geoToFit.size >= 2 && hasSpread(geoToFit) && view.width > 0 && view.height > 0) {
                             val box = BoundingBox.fromGeoPointsSafe(geoToFit)
-                            view.zoomToBoundingBox(box, false, 64)
+                            view.zoomToBoundingBox(box, false, (32 * context.resources.displayMetrics.density).roundToInt().coerceAtMost(view.height / 4))
                         } else {
                             val target = when {
                                 pickerMode -> centerTarget ?: origin
@@ -393,6 +434,20 @@ fun OneRouteMapView(
             }
         )
         content()
+        if (loading && !timedOut) LinearProgressIndicator(Modifier.align(Alignment.TopCenter))
+        if (loading && timedOut) {
+            TextButton(
+                modifier = Modifier.align(Alignment.Center).background(CardSurface),
+                onClick = { retry++; mapView.invalidate() }
+            ) { Text("Reintentar carga del mapa") }
+        }
+        Text(
+            "© OpenStreetMap contributors",
+            modifier = Modifier.align(Alignment.BottomEnd).background(CardSurface.copy(alpha = 0.9f))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary
+        )
     }
 }
 

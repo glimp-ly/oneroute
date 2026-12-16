@@ -1,6 +1,7 @@
 package com.oneroute.core.maps
 
 import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
 import com.oneroute.core.network.SharedHttpRuntime
 import com.oneroute.data.remote.bookings.LimaPlaceCatalog
@@ -22,6 +23,22 @@ data class MapLatLng(
     val lat: Double,
     val lng: Double
 )
+
+/** GeoJSON usa [longitud, latitud]. Nunca unir tramos a través de un punto corrupto. */
+fun JsonElement?.routePoints(): List<MapLatLng> {
+    val line = this?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyList()
+    if (line["type"]?.takeIf { it.isJsonPrimitive }?.asString != "LineString") return emptyList()
+    val coords = line["coordinates"]?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+    if (coords.size() < 2) return emptyList()
+    return coords.map { value ->
+        val pair = value.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+        if (pair.size() < 2) return emptyList()
+        fun number(index: Int) = pair[index].takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asDouble
+        val lat = number(1)?.takeIf { it in -90.0..90.0 } ?: return emptyList()
+        val lng = number(0)?.takeIf { it in -180.0..180.0 } ?: return emptyList()
+        MapLatLng(lat, lng)
+    }
+}
 
 data class MapPin(
     val id: String,
@@ -162,7 +179,7 @@ class PublicMapsClient(
             runCatching {
                 val url = String.format(
                     Locale.US,
-                    "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=simplified&geometries=geojson",
+                    "%s/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
                     osrmBase,
                     origin.lng,
                     origin.lat,
@@ -322,7 +339,7 @@ class PublicMapsClient(
     }
 
     private fun coordKey(point: MapLatLng): String =
-        String.format(Locale.US, "%.4f,%.4f", point.lat, point.lng)
+        String.format(Locale.US, "%.6f,%.6f", point.lat, point.lng)
 
     companion object {
         val shared: PublicMapsClient by lazy { PublicMapsClient() }

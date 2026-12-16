@@ -21,6 +21,15 @@ import (
 
 const detourEpsilonKm = 1e-6
 
+// RouteRequestsRoom solo anuncia cambios. Los datos se consultan con la sesión del usuario.
+const RouteRequestsRoom = "route_requests"
+
+func (s *Service) announceQueueChange() {
+	if s.hub != nil {
+		s.hub.Publish(RouteRequestsRoom, "route_request.changed", struct{}{})
+	}
+}
+
 type queuedPassengerCandidate struct {
 	Row              routeRequestPassengerRow
 	MaxPointDetourKm float64
@@ -70,51 +79,16 @@ func selectCompatiblePassengers(
 	return accepted, skipped, remaining
 }
 
-// selectRemainingModificationWaypoints obtiene los puntos de modificacion
-// unicamente de los pasajeros que permanecen en estado 'esperando', ordenados
-// por fraccion_ruta y numero_orden, sin duplicados cercanos (< 20 m).
-func selectRemainingModificationWaypoints(origin, dest geo.Point, remaining []routeRequestPassengerRow) []geo.Point {
-	type modPoint struct {
-		point geo.Point
-		frac  float64
-		orden int
-	}
-
-	mods := make([]modPoint, 0, len(remaining))
-	for _, row := range remaining {
-		if row.Estado != routeRequestPassengerEsperando || row.PuntoModificacion == nil {
-			continue
+// La cola y el viaje usan las mismas reglas de orden espacial y deduplicación.
+// Solo los pasajeros pendientes pueden modificar el recorrido que queda abierto.
+func selectRemainingModificationWaypoints(origin, dest geo.Point, rows []routeRequestPassengerRow) []geo.Point {
+	waiting := make([]routeRequestPassengerRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Estado == routeRequestPassengerEsperando {
+			waiting = append(waiting, row)
 		}
-		mods = append(mods, modPoint{
-			point: *row.PuntoModificacion,
-			frac:  row.FraccionRuta,
-			orden: row.NumeroOrden,
-		})
 	}
-	if len(mods) == 0 {
-		return nil
-	}
-
-	sort.SliceStable(mods, func(i, j int) bool {
-		if mods[i].frac != mods[j].frac {
-			return mods[i].frac < mods[j].frac
-		}
-		return mods[i].orden < mods[j].orden
-	})
-
-	prev := origin
-	out := make([]geo.Point, 0, len(mods))
-	for _, m := range mods {
-		if geo.HaversineKm(prev, m.point) < operationalDedupKm {
-			continue
-		}
-		out = append(out, m.point)
-		prev = m.point
-	}
-	for len(out) > 0 && geo.HaversineKm(out[len(out)-1], dest) < operationalDedupKm {
-		out = out[:len(out)-1]
-	}
-	return out
+	return selectAcceptedOperationalWaypoints(origin, dest, waiting)
 }
 
 // selectAcceptedOperationalWaypoints extrae los puntos intermedios (recogida,
@@ -130,7 +104,6 @@ func selectAcceptedOperationalWaypoints(origin, dest geo.Point, accepted []route
 	for _, row := range accepted {
 		pts := []opCandidate{
 			{point: row.PuntoRecogida, frac: row.FraccionRecogida, orden: row.NumeroOrden},
-			{point: row.PuntoDestino, frac: row.FraccionDestino, orden: row.NumeroOrden},
 		}
 		if row.PuntoModificacion != nil {
 			pts = append(pts, opCandidate{
@@ -139,6 +112,7 @@ func selectAcceptedOperationalWaypoints(origin, dest geo.Point, accepted []route
 				orden: row.NumeroOrden,
 			})
 		}
+		pts = append(pts, opCandidate{point: row.PuntoDestino, frac: row.FraccionDestino, orden: row.NumeroOrden})
 		for _, pt := range pts {
 			if geo.HaversineKm(origin, pt.point) < operationalDedupKm ||
 				geo.HaversineKm(dest, pt.point) < operationalDedupKm {
@@ -183,7 +157,7 @@ func (s *Service) CreateRouteRequest(ctx context.Context, creatorID uuid.UUID, r
 	originPt := req.Origen.ToGeo()
 	destPt := req.Destino.ToGeo()
 
-	baseRoute, err := s.computeRouteWithFallback(ctx, originPt, destPt, nil)
+	baseRoute, err := s.computeRoadRoute(ctx, originPt, destPt, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -197,29 +171,12 @@ func (s *Service) CreateRouteRequest(ctx context.Context, creatorID uuid.UUID, r
 	}
 	baseDistKm := math.Max(0.01, round3(baseRoute.DistanceKm))
 
-	actualEWKT := baseEWKT
-	actualDistKm := baseDistKm
 	var modPt *geo.Point
 	var modName string
 	if req.PuntoModificacion != nil {
 		pt := req.PuntoModificacion.ToGeo()
 		modPt = &pt
 		modName = trimSpace(req.PuntoModificacion.Nombre)
-		if geo.HaversineKm(originPt, pt) >= operationalDedupKm && geo.HaversineKm(destPt, pt) >= operationalDedupKm {
-			actualRoute, err := s.computeRouteWithFallback(ctx, originPt, destPt, []geo.Point{pt})
-			if err != nil {
-				return nil, err
-			}
-			actualGeoJSON, err := cloneValidGeoJSON(actualRoute.GeoJSON)
-			if err != nil {
-				return nil, err
-			}
-			actualEWKT, err = geoJSONToLineStringEWKT(actualGeoJSON)
-			if err != nil {
-				return nil, err
-			}
-			actualDistKm = math.Max(0.01, round3(actualRoute.DistanceKm))
-		}
 	}
 
 	var salidaDeseada *time.Time
@@ -248,9 +205,9 @@ func (s *Service) CreateRouteRequest(ctx context.Context, creatorID uuid.UUID, r
 			Origen:            originPt,
 			Destino:           destPt,
 			RutaBaseEWKT:      baseEWKT,
-			RutaActualEWKT:    actualEWKT,
+			RutaActualEWKT:    baseEWKT,
 			DistanciaBaseKm:   baseDistKm,
-			DistanciaActualKm: actualDistKm,
+			DistanciaActualKm: baseDistKm,
 			DesvioMaximoKm:    desvioMax,
 			SalidaDeseadaAt:   salidaDeseada,
 			Observaciones:     optionalPointerString(req.Observaciones),
@@ -273,12 +230,18 @@ func (s *Service) CreateRouteRequest(ctx context.Context, creatorID uuid.UUID, r
 			Modificacion:       modPt,
 			NombreModificacion: modName,
 		})
-		return txErr
+		if txErr != nil || modPt == nil {
+			return txErr
+		}
+		return s.recomputeWaitingQueueRoute(ctx, tx, &routeRequestLockRow{
+			ID: solicitudRutaID, Origen: originPt, Destino: destPt, DesvioMaximoKm: desvioMax,
+		}, routeRequestEstadoAbierta)
 	})
 	if txErr != nil {
 		return nil, txErr
 	}
 
+	s.announceQueueChange()
 	return s.GetRouteRequest(ctx, creatorID, solicitudRutaID)
 }
 
@@ -367,12 +330,12 @@ func (s *Service) JoinRouteRequest(ctx context.Context, pasajeroID, solicitudRut
 		}
 		creadorID = sr.CreadorID
 
-		already, err := s.repo.HasWaitingPassenger(ctx, tx, solicitudRutaID, pasajeroID)
+		already, err := s.repo.HasActivePassenger(ctx, tx, solicitudRutaID, pasajeroID)
 		if err != nil {
 			return err
 		}
 		if already {
-			return httpx.Conflict("ALREADY_IN_ROUTE_REQUEST", "Ya estas en la cola de espera de esta solicitud.")
+			return httpx.Conflict("ALREADY_IN_ROUTE_REQUEST", "Ya participas en esta solicitud de ruta.")
 		}
 
 		recogida := sr.Origen
@@ -396,18 +359,6 @@ func (s *Service) JoinRouteRequest(ctx context.Context, pasajeroID, solicitudRut
 			return httpx.Validation("Los datos enviados no son validos.", map[string]string{
 				"punto_destino": "El destino debe ser distinto del punto de recogida.",
 			})
-		}
-
-		if req.PuntoRecogida != nil || req.PuntoDestino != nil {
-			fRec, fDest, projErr := s.repo.ProjectPickupDropoffOnBase(ctx, tx, solicitudRutaID, recogida, destino)
-			if projErr != nil {
-				return projErr
-			}
-			if fDest <= fRec {
-				return httpx.Validation("Los puntos no siguen el sentido de la ruta.", map[string]string{
-					"punto_destino": "El punto de destino debe quedar por delante de la recogida.",
-				})
-			}
 		}
 
 		nuevoOrden, err = s.repo.NextRouteRequestQueueOrder(ctx, tx, solicitudRutaID)
@@ -445,6 +396,7 @@ func (s *Service) JoinRouteRequest(ctx context.Context, pasajeroID, solicitudRut
 		return nil, txErr
 	}
 
+	s.announceQueueChange()
 	if creadorID != uuid.Nil && creadorID != pasajeroID {
 		if s.hub != nil {
 			s.hub.Publish(realtime.UserRoom(creadorID), "route_request.passenger_joined", map[string]any{
@@ -517,6 +469,7 @@ func (s *Service) LeaveRouteRequest(ctx context.Context, pasajeroID, solicitudRu
 		return nil, txErr
 	}
 
+	s.announceQueueChange()
 	s.publishQueueUpdates(solicitudRutaID, remaining)
 
 	return s.GetRouteRequest(ctx, pasajeroID, solicitudRutaID)
@@ -633,7 +586,7 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 		}
 
 		opWaypoints := selectAcceptedOperationalWaypoints(sr.Origen, sr.Destino, acceptedRows)
-		opRoute, err := s.computeRouteWithFallback(ctx, sr.Origen, sr.Destino, opWaypoints)
+		opRoute, err := s.computeRoadRoute(ctx, sr.Origen, sr.Destino, opWaypoints)
 		if err != nil {
 			return err
 		}
@@ -833,6 +786,7 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 		})
 	}
 
+	s.announceQueueChange()
 	s.publishQueueUpdates(solicitudRutaID, remainingRows)
 
 	return &AcceptRouteRequestResultDTO{
@@ -854,7 +808,27 @@ func (s *Service) recomputeWaitingQueueRoute(ctx context.Context, tx pgx.Tx, sr 
 	if err != nil {
 		return err
 	}
+	// El alta se serializa con el bloqueo de solicitud_ruta. La última fila es la nueva.
+	if len(waiting) == 0 {
+		return httpx.Conflict("ROUTE_REQUEST_CLOSED", "La solicitud ya no tiene pasajeros.")
+	}
+	if err := validateQueueStop(waiting[len(waiting)-1], sr.DesvioMaximoKm); err != nil {
+		return err
+	}
 	return s.applyWaitingRouteUpdate(ctx, tx, sr, waiting, targetState)
+}
+
+func validateQueueStop(row routeRequestPassengerRow, maxKm float64) error {
+	if row.MaxPointDetourKm > maxKm+detourEpsilonKm {
+		return httpx.Validation("El punto supera el desvío permitido para esta ruta.", nil)
+	}
+	if row.FraccionDestino <= row.FraccionRecogida {
+		return httpx.Validation("El descenso debe quedar después de la recogida.", nil)
+	}
+	if row.PuntoModificacion != nil && (row.FraccionModificacion < row.FraccionRecogida || row.FraccionModificacion > row.FraccionDestino) {
+		return httpx.Validation("La parada debe quedar entre la recogida y el descenso.", nil)
+	}
+	return nil
 }
 
 func (s *Service) applyWaitingRouteUpdate(
@@ -877,7 +851,7 @@ func (s *Service) applyWaitingRouteUpdate(
 		)
 	}
 
-	route, err := s.computeRouteWithFallback(ctx, sr.Origen, sr.Destino, waypoints)
+	route, err := s.computeRoadRoute(ctx, sr.Origen, sr.Destino, waypoints)
 	if err != nil {
 		return err
 	}

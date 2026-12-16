@@ -81,6 +81,7 @@ class PublicMapsClientTest {
         assertEquals(-77.0290, result.points.first().lng, 0.0001)
 
         val recorded = server.takeRequest()
+        assertEquals("full", recorded.requestUrl?.queryParameter("overview"))
         assertEquals("OneRouteAndroid/1.0 (https://oneroute.pe)", recorded.getHeader("User-Agent"))
         assertTrue(recorded.path.orEmpty().contains("/route/v1/driving/-77.029000,-12.119100;-77.036500,-12.094200"))
     }

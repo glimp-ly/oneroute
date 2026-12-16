@@ -809,7 +809,7 @@ func (s *Service) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID
 	}
 
 	origin, dest, waypoints := orderOperationalStops(stops)
-	route, err := s.computeRouteWithFallback(ctx, origin, dest, waypoints)
+	route, err := s.computeRoadRoute(ctx, origin, dest, waypoints)
 	if err != nil {
 		return err
 	}
@@ -847,22 +847,19 @@ func (s *Service) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID
 	return nil
 }
 
-// computeRouteWithFallback calcula la ruta usando el proveedor configurado y
-// cae a MockRoutingProvider si el proveedor es nil o falla (por ejemplo, blip de OSRM).
-func (s *Service) computeRouteWithFallback(ctx context.Context, origin, dest geo.Point, waypoints []geo.Point) (*geo.RouteGeometry, error) {
-	if s.routing != nil {
-		route, err := s.routing.ComputeRoute(ctx, origin, dest, waypoints)
-		if err == nil && route != nil && len(route.GeoJSON) > 0 {
-			return route, nil
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			s.logger.WarnContext(ctx, "proveedor de ruteo fallo, usando respaldo offline", "error", err.Error())
-		}
+// Si el motor falla, no sobrescribir la geometría vial con una línea simulada.
+func (s *Service) computeRoadRoute(ctx context.Context, origin, dest geo.Point, waypoints []geo.Point) (*geo.RouteGeometry, error) {
+	if s.routing == nil {
+		return nil, mapRoutingError(errors.New("sin proveedor de rutas"))
 	}
-	return geo.NewMockRoutingProvider().ComputeRoute(ctx, origin, dest, waypoints)
+	route, err := s.routing.ComputeRoute(ctx, origin, dest, waypoints)
+	if err != nil {
+		return nil, mapRoutingError(err)
+	}
+	if route == nil || len(route.GeoJSON) == 0 || route.DistanceKm <= 0 {
+		return nil, mapRoutingError(errors.New("ruta sin geometría o distancia válida"))
+	}
+	return route, nil
 }
 
 // orderOperationalStops ordena de forma determinista el origen, el destino y

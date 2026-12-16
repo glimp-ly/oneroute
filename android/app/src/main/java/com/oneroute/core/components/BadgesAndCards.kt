@@ -326,6 +326,7 @@ fun StylizedMapCanvas(
     destination: MapLatLng? = LimaCoordinates.defaultDestination,
     interactive: Boolean = false,
     recenterNonce: Int = 0,
+    geometry: List<MapLatLng>? = null,
     onRouteResolved: ((RoutePreviewResult) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
@@ -337,6 +338,7 @@ fun StylizedMapCanvas(
         progress = progress,
         interactive = interactive,
         recenterNonce = recenterNonce,
+        geometry = geometry,
         onRouteResolved = onRouteResolved,
         content = content
     )

@@ -3,6 +3,8 @@ package com.oneroute.data.remote.bookings
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.routePoints
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.RealtimeWebSocketClient
 import com.oneroute.data.model.RideRequest
@@ -21,7 +23,7 @@ val LocalBookingsController = staticCompositionLocalOf<BookingsController?> { nu
 class BookingsController(
     private val state: AppState,
     private val repository: BookingsRepository,
-    webSocketClient: RealtimeWebSocketClient,
+    private val webSocketClient: RealtimeWebSocketClient,
     private val scope: CoroutineScope
 ) {
     private var searchJob: Job? = null
@@ -38,6 +40,7 @@ class BookingsController(
         scope.launch {
             webSocketClient.events.collect { event ->
                 when (event.type) {
+                    "route_request.passenger_accepted",
                     "request.accepted_hold",
                     "request.rejected",
                     "request.expired",
@@ -65,7 +68,9 @@ class BookingsController(
         forceSkeleton: Boolean = false
     ) {
         state.updateSearchFilters(originText, destinationText, seats)
-        val signature = "${originText.trim()}|${destinationText.trim()}|$seats|$useSpatialFilter|${dateIso.orEmpty()}"
+        val pickupPin = state.searchPickup
+        val dropoffPin = state.searchDropoff
+        val signature = "${pickupPin?.point}|${dropoffPin?.point}|${originText.trim()}|${destinationText.trim()}|$seats|$useSpatialFilter|${dateIso.orEmpty()}"
         val nowMs = System.currentTimeMillis()
         val sameSearchInFlight = searchJob?.isActive == true && activeSearchSignature == signature
         val completedRecently = lastSearchSignature == signature &&
@@ -95,8 +100,10 @@ class BookingsController(
             state.updateBookingsBusy(true)
             state.updateBookingsError(null)
             try {
-                val resolvedOrigin = if (useSpatialFilter) LimaPlaceCatalog.resolveOrNull(originText) else null
-                val resolvedDestination = if (useSpatialFilter) LimaPlaceCatalog.resolveOrNull(destinationText) else null
+                val resolvedOrigin = pickupPin?.let { PointRequestDto(it.point.lat, it.point.lng, it.name) }
+                    ?: LimaPlaceCatalog.resolveOrNull(originText)
+                val resolvedDestination = dropoffPin?.let { PointRequestDto(it.point.lat, it.point.lng, it.name) }
+                    ?: LimaPlaceCatalog.resolveOrNull(destinationText)
                 val applySpatial = useSpatialFilter && resolvedOrigin != null && resolvedDestination != null
                 val origin = if (applySpatial) resolvedOrigin else null
                 val destination = if (applySpatial) resolvedDestination else null
@@ -108,20 +115,8 @@ class BookingsController(
                         lastSearchCompletedAtMs = System.currentTimeMillis()
                     }
                     is ApiResult.Failure -> {
-                        if (applySpatial) {
-                            when (val openRes = repository.searchTrips(null, null, seats.coerceAtLeast(1), dateIso)) {
-                                is ApiResult.Success -> {
-                                    state.applyRemoteAvailableTrips(openRes.data)
-                                    succeeded = true
-                                    lastSearchCompletedAtMs = System.currentTimeMillis()
-                                }
-                                is ApiResult.Failure -> {
-                                    state.updateBookingsError(openRes.error.message)
-                                }
-                            }
-                        } else {
-                            state.updateBookingsError(res.error.message)
-                        }
+                        state.updateBookingsError(res.error.message)
+                        if (applySpatial) state.applyRemoteAvailableTrips(emptyList())
                     }
                 }
             } finally {
@@ -132,6 +127,25 @@ class BookingsController(
                     state.finishSectionLoad(section, markLoaded = succeeded)
                 }
             }
+        }
+    }
+
+    suspend fun watchRoad(tripId: String, update: (List<MapLatLng>) -> Unit) = kotlinx.coroutines.coroutineScope {
+        var receivedUpdate = false
+        launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            webSocketClient.events.collect { event ->
+                if (event.type == "trip.route_updated" && event.room == "trip:$tripId") {
+                    val points = event.payload?.takeIf { it.isJsonObject }?.asJsonObject?.get("geojson").routePoints()
+                    if (points.isNotEmpty()) {
+                        receivedUpdate = true
+                        update(points)
+                    }
+                }
+            }
+        }
+        val result = repository.getTripDetail(tripId)
+        if (!receivedUpdate) {
+            update(if (result is ApiResult.Success) result.data.rutaOperativaGeoJson.routePoints() else emptyList())
         }
     }
 
@@ -158,28 +172,17 @@ class BookingsController(
         }
     }
 
-    fun quoteTrip(
+    suspend fun quoteTrip(
         tripId: String,
-        pickupText: String,
-        destinationText: String,
-        seats: Int,
-        onQuoted: (QuoteResponseDto) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        scope.launch {
-            val pickup = LimaPlaceCatalog.resolve(pickupText, LimaPlaceCatalog.defaultOrigin)
-            val destination = LimaPlaceCatalog.resolve(destinationText, LimaPlaceCatalog.defaultDestination)
-            when (val res = repository.quoteTrip(tripId, pickup, destination, seats)) {
-                is ApiResult.Success -> onQuoted(res.data)
-                is ApiResult.Failure -> onError(res.error.message)
-            }
-        }
-    }
+        pickup: PointRequestDto,
+        destination: PointRequestDto,
+        seats: Int
+    ) = repository.quoteTrip(tripId, pickup, destination, seats)
 
     fun createRequest(
         tripId: String,
-        pickupText: String,
-        destinationText: String,
+        pickup: PointRequestDto,
+        destination: PointRequestDto,
         seats: Int,
         paymentMethodName: String,
         onSuccess: (RideRequest) -> Unit,
@@ -195,8 +198,6 @@ class BookingsController(
                 badge = "Solicitud de viaje"
             )
             try {
-                val pickup = LimaPlaceCatalog.resolve(pickupText, LimaPlaceCatalog.defaultOrigin)
-                val destination = LimaPlaceCatalog.resolve(destinationText, LimaPlaceCatalog.defaultDestination)
                 when (val res = repository.createRequest(tripId, pickup, destination, seats)) {
                     is ApiResult.Success -> {
                         val dto = res.data

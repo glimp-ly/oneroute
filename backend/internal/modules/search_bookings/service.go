@@ -107,6 +107,7 @@ func (s *Service) SearchTrips(ctx context.Context, q SearchTripsQuery) ([]Search
 			q.Seats,
 		)
 		out = append(out, SearchTripItem{
+			RutaOperativaGeoJSON: parseOptionalGeoJSON(row.RutaOperativaGeoJSONStr),
 			ViajeID:               row.ViajeID.String(),
 			Codigo:                row.Codigo,
 			Estado:                row.Estado,

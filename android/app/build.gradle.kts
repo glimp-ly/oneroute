@@ -29,6 +29,10 @@ fun resolveBuildString(key: String, defaultValue: String): String {
 val apiBaseUrl = resolveBuildString("API_BASE_URL", "http://10.0.2.2:8080/api/v1/")
     .let { if (it.endsWith("/")) it else "$it/" }
 val wsUrl = resolveBuildString("WS_URL", "ws://10.0.2.2:8080/api/v1/ws")
+val mapTilesUrl = resolveBuildString("MAP_TILES_URL", "").trimEnd('/')
+require(mapTilesUrl.isEmpty() || mapTilesUrl.matches(Regex("https://[A-Za-z0-9.-]+(/[A-Za-z0-9_./-]*)?"))) {
+    "MAP_TILES_URL debe ser un directorio HTTPS público sin credenciales"
+}
 val googleWebClientId = resolveBuildString("GOOGLE_WEB_CLIENT_ID", "")
 
 val releaseSigningPropsFile = File(System.getProperty("user.home"), ".android/oneroute-release.properties")
@@ -62,6 +66,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        buildConfigField("String", "MAP_TILES_URL", "\"$mapTilesUrl\"")
         buildConfigField("String", "WS_URL", "\"$wsUrl\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }

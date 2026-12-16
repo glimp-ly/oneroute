@@ -176,6 +176,7 @@ type TripVehicleDTO struct {
 
 // SearchTripItem representa un resultado de GET /trips/search.
 type SearchTripItem struct {
+	RutaOperativaGeoJSON json.RawMessage `json:"ruta_operativa_geojson,omitempty"`
 	ViajeID               string         `json:"viaje_id"`
 	Codigo                string         `json:"codigo"`
 	Estado                string         `json:"estado"`

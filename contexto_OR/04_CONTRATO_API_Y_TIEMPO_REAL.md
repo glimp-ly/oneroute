@@ -152,3 +152,11 @@ El reto público sirve para iniciar sesión o crear cuenta. El reto de vinculaci
 - `chat.message_new` → sala `reservation:{reserva_id}`.
 - `sos.alert_ack` → sala `user:{usuario_id}` (confirmación del servidor antes de mostrar enviado).
 - `notification.new` → sala `user:{usuario_id}`.
+
+## 4. Planificación de rutas y cola compartida
+
+- El mapa de Android usa teselas de OpenStreetMap y conserva en el dispositivo las zonas consultadas (caché de hasta 128 MiB). Para servir teselas propias con licencia desde un dominio público de R2, configurar `MAP_TILES_URL=https://mapas.example.org/tiles` en `android/local.properties` y recompilar. El cliente añade `/{z}/{x}/{y}.png` (XYZ, 256 px, niveles 0 a 19). No incluir credenciales ni descargar en bloque las [teselas públicas de OSM](https://operations.osmfoundation.org/policies/tiles/).
+- `POST /api/v1/routes/preview` calcula por calles con OSRM. El mapa base y el cálculo son independientes. La caché permite reutilizar imágenes, pero un recorrido nuevo necesita conexión al backend. PostGIS conserva el trazado. La búsqueda devuelve `ruta_operativa_geojson` simplificada y el detalle del viaje devuelve el trazado completo.
+- `POST /api/v1/route-requests` asigna el turno 1 al creador. Las operaciones sobre `/api/v1/route-requests/{id}` son `POST /join`, `DELETE /leave` y `POST /accept`. La tolerancia se mide en km desde los puntos hasta la ruta base. El conductor puede elegir un límite menor al de la solicitud.
+- Al aceptar, se recorre la cola por turno y se comprueban los asientos y el desvío. Con seis personas, tres plazas y el turno 2 fuera del límite, viajan 1, 3 y 4. Los turnos 2, 5 y 6 pasan a 1, 2 y 3. Cada recorrido conserva las paradas de su propio grupo y los extremos comunes.
+- Suscripción autenticada mediante `{"type":"subscribe","room":"route_requests"}`. El evento `route_request.changed` avisa de cambios sin incluir ubicaciones. El cliente vuelve a consultar la lista. Las salas personales reciben `route_request.passenger_accepted` o `route_request.queue_updated` según corresponda.

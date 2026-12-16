@@ -1,6 +1,10 @@
 package com.oneroute.feature.home
 
-import android.widget.Toast
+import androidx.compose.material3.TextButton
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.PointField
+import com.oneroute.data.model.RouteStop
+import com.oneroute.data.remote.bookings.LimaPlaceCatalog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,10 +86,14 @@ import com.oneroute.core.theme.TextSecondary
 
 @Composable
 fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
-    val context = LocalContext.current
     val bookingsController = LocalBookingsController.current
-    var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
-    var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
+    val origin = state.searchOriginQuery
+    val destination = state.searchDestinationQuery
+    fun knownPlace(value: String) = LimaPlaceCatalog.resolveOrNull(value)?.let {
+        RouteStop(value, MapLatLng(it.lat, it.lng))
+    }
+    val pickup = state.searchPickup ?: knownPlace(origin)
+    val dropoff = state.searchDropoff ?: knownPlace(destination)
     val dates = listOf("Todos", "Hoy", "Mañana")
     var selectedDate by rememberSaveable { mutableIntStateOf(state.searchDateIndex) }
     var passengers by rememberSaveable { mutableIntStateOf(state.searchPassengers) }
@@ -100,7 +108,7 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
         else -> null
     }
 
-    LaunchedEffect(bookingsController, state.isAuthenticated, origin, destination, passengers, selectedDateIso) {
+    LaunchedEffect(bookingsController, state.isAuthenticated, pickup, dropoff, origin, destination, passengers, selectedDateIso) {
         if (bookingsController != null && state.isAuthenticated) {
             kotlinx.coroutines.delay(350L)
             bookingsController.searchTrips(
@@ -168,11 +176,11 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
                 filteredTrips.firstOrNull { it.id == selectedMapTripId } ?: filteredTrips.firstOrNull()
             }
             val pins = remember(filteredTrips, selectedTrip?.id) {
-                filteredTrips.map { t ->
+                filteredTrips.mapNotNull { t ->
                     MapPin(
                         id = t.id,
                         label = "${t.origin} - S/ ${t.price}",
-                        point = LimaCoordinates.resolve(t.origin),
+                        point = t.road.firstOrNull() ?: return@mapNotNull null,
                         isSelected = selectedTrip?.id == t.id
                     )
                 }
@@ -180,9 +188,9 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
             Box(Modifier.fillMaxSize().padding(padding)) {
                 OneRouteMapView(
                     modifier = Modifier.fillMaxSize(),
-                    origin = LimaCoordinates.resolve(origin),
-                    destination = null,
-                    showRoute = false,
+                    origin = selectedTrip?.road?.firstOrNull() ?: pickup?.point ?: MapLatLng(-6.7714, -79.8409),
+                    destination = selectedTrip?.road?.lastOrNull(),
+                    geometry = selectedTrip?.road.orEmpty(),
                     interactive = true,
                     markers = pins,
                     onMarkerClick = { clickedId -> selectedMapTripId = clickedId }
@@ -207,32 +215,21 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
             item {
                 AppCard(container = SoftContainer, corner = 24) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.fillMaxWidth()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(end = 10.dp)) {
-                                    Box(Modifier.size(10.dp).clip(CircleShape).background(SuccessGreen))
-                                    Box(Modifier.width(2.dp).height(46.dp).background(OutlineSoft))
-                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    InlineField("Punto de partida", origin, { origin = it }, Icons.Rounded.MyLocation)
-                                    InlineField("Destino", destination, { destination = it })
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    val tmp = origin
-                                    origin = destination
-                                    destination = tmp
-                                },
-                                shape = CircleShape,
-                                color = PrimaryContainer,
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 8.dp).size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.SwapVert, contentDescription = "Intercambiar", tint = PrimaryBlueDark, modifier = Modifier.size(18.dp))
-                                }
-                            }
+                        val road = filteredTrips.firstOrNull()?.road.orEmpty()
+                        val center = road.firstOrNull() ?: MapLatLng(-6.7714, -79.8409)
+                        PointField("Punto de partida", pickup ?: RouteStop("", dropoff?.point ?: center), road) {
+                            state.selectSearchPoints(it, dropoff)
+                        }
+                        PointField("Destino", dropoff ?: RouteStop("", pickup?.point ?: center), road) {
+                            state.selectSearchPoints(pickup, it)
+                        }
+                        if (pickup == null || dropoff == null) {
+                            Text("Mostramos todas las rutas. Fija ambos puntos para buscar por cercanía.",
+                                style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { state.selectSearchPoints(dropoff, pickup) }) { Text("Intercambiar") }
+                            TextButton(onClick = { state.selectSearchPoints(null, null) }) { Text("Ver todas") }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -316,6 +313,7 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
                             IconBubble(Icons.Rounded.SearchOff, size = 48, container = PrimaryContainer, tint = PrimaryBlueDark)
                             Text("Sin viajes con $passengers lugares", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             Text("Reduce el número de pasajeros o ajusta los filtros.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            TextButton(onClick = { nav.navigate(Route.RouteRequests) }) { Text("Solicitar esta ruta") }
                         }
                     }
                 }
@@ -327,32 +325,6 @@ fun SearchTripsScreen(state: AppState, nav: AppNavigator) {
 
             item { Spacer(Modifier.height(64.dp)) }
         }
-        }
-    }
-}
-
-@Composable
-private fun InlineField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null
-) {
-    Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 36.dp)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.titleSmall.copy(color = TextPrimary),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            if (trailingIcon != null) {
-                Icon(trailingIcon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
-            }
         }
     }
 }

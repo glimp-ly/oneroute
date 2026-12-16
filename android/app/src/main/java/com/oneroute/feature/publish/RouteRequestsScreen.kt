@@ -1,5 +1,11 @@
 package com.oneroute.feature.publish
 
+import androidx.compose.ui.draw.clip
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.oneroute.core.maps.*
+import com.oneroute.data.model.RouteStop
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,7 +107,6 @@ import com.oneroute.data.remote.routes.RouteRequestPassengerDto
 import com.oneroute.data.remote.routes.RouteRequestSummaryDto
 import java.util.Locale
 
-private val allCatalogPlaces: List<PublishPlace> = suggestedPickupPlaces + frequentDestinations
 
 @Composable
 fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
@@ -111,9 +116,10 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
     var joinTarget by remember { mutableStateOf<RouteRequestSummaryDto?>(null) }
     var acceptTarget by remember { mutableStateOf<RouteRequestSummaryDto?>(null) }
 
-    LaunchedEffect(routesController, state.isAuthenticated) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(routesController, state.isAuthenticated, lifecycle) {
         if (routesController != null && state.isAuthenticated) {
-            routesController.refreshRouteRequests()
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { routesController.observeRequests() }
         }
     }
 
@@ -288,6 +294,8 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
 
     if (showCreateDialog && routesController != null) {
         CreateRouteRequestDialog(
+            initialOrigin = state.searchPickup,
+            initialDestination = state.searchDropoff,
             onDismiss = { showCreateDialog = false },
             onSubmit = { dto ->
                 showCreateDialog = false
@@ -314,7 +322,7 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
     acceptTarget?.let { target ->
         if (routesController != null) {
             AcceptRouteRequestDialog(
-                target = target,
+                target = openRequests.firstOrNull { it.id == target.id } ?: target,
                 vehicles = routesController.driverApprovedVehicles,
                 onRefreshVehicles = { routesController.refreshApprovedVehicles() },
                 onDismiss = { acceptTarget = null },
@@ -389,7 +397,7 @@ private fun RouteRequestSummaryCard(
     onOpenMyTrips: (String?) -> Unit
 ) {
     val orderedQueue = remember(item.pasajeros) {
-        item.pasajeros.sortedBy { it.numeroOrden }
+        item.pasajeros.filter { it.estado == "esperando" }.sortedBy { it.numeroOrden }
     }
     val isWaiting = item.miEstado == "esperando"
     val isAccepted = item.miEstado == "aceptado" || !item.miViajeId.isNullOrBlank()
@@ -469,6 +477,21 @@ private fun RouteRequestSummaryCard(
                 }
             }
 
+            val road = remember(item.geojsonActual) { item.geojsonActual.routePoints() }
+            if (road.isNotEmpty() && !isAccepted) {
+                val pins = orderedQueue.flatMap { passenger ->
+                    listOfNotNull(passenger.puntoRecogida, passenger.puntoModificacion, passenger.puntoDestino)
+                        .filter { it.lat != item.origen.lat || it.lng != item.origen.lng }
+                        .filter { it.lat != item.destino.lat || it.lng != item.destino.lng }
+                        .mapIndexed { index, point ->
+                            MapPin("${passenger.id}:$index", point.nombre.orEmpty(), point.stop().point)
+                        }
+                }
+                OneRouteMapView(
+                    Modifier.fillMaxWidth().height(206.dp).clip(RoundedCornerShape(16.dp)),
+                    origin = road.first(), destination = road.last(), geometry = road, markers = pins, interactive = true
+                )
+            }
             if (!item.observaciones.isNullOrBlank()) {
                 Text(
                     "Nota: ${item.observaciones}",
@@ -527,7 +550,7 @@ private fun RouteRequestSummaryCard(
                         PrimaryPillButton(
                             text = "Aceptar pasajeros",
                             icon = Icons.Rounded.DirectionsCar,
-                            enabled = !isBusy && item.totalEsperando > 0,
+                            enabled = !isBusy && !isWaiting && !isAccepted && item.totalEsperando > 0,
                             onClick = onAcceptClick
                         )
                     } else {
@@ -539,7 +562,7 @@ private fun RouteRequestSummaryCard(
                                 enabled = !isBusy,
                                 onClick = onLeaveClick
                             )
-                        } else if (!isMineTab) {
+                        } else if (!isMineTab && !isAccepted) {
                             PrimaryPillButton(
                                 text = "Unirse y ajustar ruta",
                                 icon = Icons.Rounded.PersonAdd,
@@ -618,29 +641,17 @@ private fun QueuePassengerRow(passenger: RouteRequestPassengerDto) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateRouteRequestDialog(
+    initialOrigin: RouteStop?,
+    initialDestination: RouteStop?,
     onDismiss: () -> Unit,
     onSubmit: (CreatePassengerRouteRequestDto) -> Unit
 ) {
-    var originPlace by remember { mutableStateOf<PublishPlace?>(suggestedPickupPlaces.first()) }
-    var customOrigin by remember { mutableStateOf(false) }
-    var originName by remember { mutableStateOf(suggestedPickupPlaces.first().name) }
-    var originLatText by remember { mutableStateOf(suggestedPickupPlaces.first().lat.toString()) }
-    var originLngText by remember { mutableStateOf(suggestedPickupPlaces.first().lng.toString()) }
-
-    var destPlace by remember { mutableStateOf<PublishPlace?>(frequentDestinations.first()) }
-    var customDest by remember { mutableStateOf(false) }
-    var destName by remember { mutableStateOf(frequentDestinations.first().name) }
-    var destLatText by remember { mutableStateOf(frequentDestinations.first().lat.toString()) }
-    var destLngText by remember { mutableStateOf(frequentDestinations.first().lng.toString()) }
-
+    var origin by remember { mutableStateOf(initialOrigin ?: suggestedPickupPlaces.first().asStop()) }
+    var destination by remember { mutableStateOf(initialDestination ?: frequentDestinations.first().asStop()) }
+    var road by remember { mutableStateOf(emptyList<MapLatLng>()) }
+    var modPoint by remember { mutableStateOf<RouteStop?>(null) }
     var seats by remember { mutableIntStateOf(1) }
     var maxDetourText by remember { mutableStateOf("1.5") }
-    var useModPoint by remember { mutableStateOf(false) }
-    var modPlace by remember { mutableStateOf<PublishPlace?>(allCatalogPlaces.getOrNull(1)) }
-    var customMod by remember { mutableStateOf(false) }
-    var modName by remember { mutableStateOf(allCatalogPlaces.getOrNull(1)?.name.orEmpty()) }
-    var modLatText by remember { mutableStateOf(allCatalogPlaces.getOrNull(1)?.lat?.toString().orEmpty()) }
-    var modLngText by remember { mutableStateOf(allCatalogPlaces.getOrNull(1)?.lng?.toString().orEmpty()) }
     var notes by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -652,94 +663,10 @@ private fun CreateRouteRequestDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Origen", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    allCatalogPlaces.forEach { place ->
-                        SelectChip(
-                            text = place.name,
-                            selected = !customOrigin && originPlace == place,
-                            onClick = {
-                                customOrigin = false
-                                originPlace = place
-                                originName = place.name
-                                originLatText = place.lat.toString()
-                                originLngText = place.lng.toString()
-                            }
-                        )
-                    }
-                    SelectChip(
-                        text = "Personalizado",
-                        selected = customOrigin,
-                        onClick = {
-                            customOrigin = true
-                            originPlace = null
-                        }
-                    )
-                }
-                if (customOrigin) {
-                    AppTextField(value = originName, onValueChange = { originName = it }, label = "Nombre de origen")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppTextField(
-                            value = originLatText,
-                            onValueChange = { originLatText = it },
-                            label = "Latitud",
-                            keyboardType = KeyboardType.Decimal,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AppTextField(
-                            value = originLngText,
-                            onValueChange = { originLngText = it },
-                            label = "Longitud",
-                            keyboardType = KeyboardType.Decimal,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Text("Destino", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (frequentDestinations + suggestedPickupPlaces).forEach { place ->
-                        SelectChip(
-                            text = place.name,
-                            selected = !customDest && destPlace == place,
-                            onClick = {
-                                customDest = false
-                                destPlace = place
-                                destName = place.name
-                                destLatText = place.lat.toString()
-                                destLngText = place.lng.toString()
-                            }
-                        )
-                    }
-                    SelectChip(
-                        text = "Personalizado",
-                        selected = customDest,
-                        onClick = {
-                            customDest = true
-                            destPlace = null
-                        }
-                    )
-                }
-                if (customDest) {
-                    AppTextField(value = destName, onValueChange = { destName = it }, label = "Nombre de destino")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AppTextField(
-                            value = destLatText,
-                            onValueChange = { destLatText = it },
-                            label = "Latitud",
-                            keyboardType = KeyboardType.Decimal,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AppTextField(
-                            value = destLngText,
-                            onValueChange = { destLngText = it },
-                            label = "Longitud",
-                            keyboardType = KeyboardType.Decimal,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
+                RoadPreview(origin, destination, listOfNotNull(modPoint)) { road = it?.points.orEmpty() }
+                PointField("Origen", origin, road) { origin = it }
+                PointField("Destino", destination, road) { destination = it }
+                OptionalStop(modPoint, road, origin) { modPoint = it }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -757,38 +684,6 @@ private fun CreateRouteRequestDialog(
                     keyboardType = KeyboardType.Decimal
                 )
 
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Punto de modificación opcional", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                    Switch(checked = useModPoint, onCheckedChange = { useModPoint = it })
-                }
-                if (useModPoint) {
-                    PointPickerSection(
-                        selectedPlace = modPlace,
-                        isCustom = customMod,
-                        name = modName,
-                        latText = modLatText,
-                        lngText = modLngText,
-                        onSelectPlace = { place ->
-                            customMod = false
-                            modPlace = place
-                            modName = place.name
-                            modLatText = place.lat.toString()
-                            modLngText = place.lng.toString()
-                        },
-                        onSelectCustom = {
-                            customMod = true
-                            modPlace = null
-                        },
-                        onNameChange = { modName = it },
-                        onLatChange = { modLatText = it },
-                        onLngChange = { modLngText = it }
-                    )
-                }
-
                 AppTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -804,42 +699,23 @@ private fun CreateRouteRequestDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val oLat = originLatText.trim().toDoubleOrNull()
-                val oLng = originLngText.trim().toDoubleOrNull()
-                val dLat = destLatText.trim().toDoubleOrNull()
-                val dLng = destLngText.trim().toDoubleOrNull()
-                val maxDetour = maxDetourText.trim().toDoubleOrNull()
-
-                val modPoint = if (useModPoint) {
-                    val mLat = modLatText.trim().toDoubleOrNull()
-                    val mLng = modLngText.trim().toDoubleOrNull()
-                    if (mLat == null || mLng == null) {
-                        validationError = "Ingresa coordenadas válidas para el punto de modificación."
-                        return@TextButton
-                    }
-                    PointDto(lat = mLat, lng = mLng, nombre = modName.trim().ifBlank { null })
-                } else null
-
-                if (oLat == null || oLng == null || dLat == null || dLng == null) {
-                    validationError = "Ingresa coordenadas válidas para origen y destino."
-                    return@TextButton
-                }
-                if (oLat == dLat && oLng == dLng) {
+                val maxDetour = maxDetourText.trim().replace(',', '.').toDoubleOrNull()
+                if (origin.point == destination.point) {
                     validationError = "El destino debe ser distinto del origen."
                     return@TextButton
                 }
-                if (maxDetour != null && (maxDetour < 0.0 || maxDetour > 10.0)) {
+                if (maxDetour == null || maxDetour !in 0.0..10.0) {
                     validationError = "El desvío máximo debe estar entre 0 y 10 km."
                     return@TextButton
                 }
 
                 onSubmit(
                     CreatePassengerRouteRequestDto(
-                        origen = PointDto(lat = oLat, lng = oLng, nombre = originName.trim().ifBlank { null }),
-                        destino = PointDto(lat = dLat, lng = dLng, nombre = destName.trim().ifBlank { null }),
+                        origen = origin.dto(),
+                        destino = destination.dto(),
                         asientos = seats,
-                        desvioMaximoKm = maxDetour ?: 1.5,
-                        puntoModificacion = modPoint,
+                        desvioMaximoKm = maxDetour,
+                        puntoModificacion = modPoint?.dto(),
                         observaciones = notes.trim().ifBlank { null }
                     )
                 )
@@ -860,12 +736,10 @@ private fun JoinRouteRequestDialog(
     onSubmit: (JoinRouteRequestDto) -> Unit
 ) {
     var seats by remember { mutableIntStateOf(1) }
-    var useModPoint by remember { mutableStateOf(true) }
-    var modPlace by remember { mutableStateOf<PublishPlace?>(allCatalogPlaces.firstOrNull()) }
-    var customMod by remember { mutableStateOf(false) }
-    var modName by remember { mutableStateOf(allCatalogPlaces.firstOrNull()?.name.orEmpty()) }
-    var modLatText by remember { mutableStateOf(allCatalogPlaces.firstOrNull()?.lat?.toString().orEmpty()) }
-    var modLngText by remember { mutableStateOf(allCatalogPlaces.firstOrNull()?.lng?.toString().orEmpty()) }
+    var pickup by remember { mutableStateOf(target.origen.stop()) }
+    var dropoff by remember { mutableStateOf(target.destino.stop()) }
+    var modPoint by remember { mutableStateOf<RouteStop?>(null) }
+    val road = remember(target.geojsonActual) { target.geojsonActual.routePoints() }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -889,37 +763,12 @@ private fun JoinRouteRequestDialog(
                     Text("Asientos", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                     CounterStepper(value = seats, onChange = { seats = it }, range = 1..6)
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Ajustar o extender ruta en parada", style = MaterialTheme.typography.labelLarge, color = TextPrimary, modifier = Modifier.weight(1f))
-                    Switch(checked = useModPoint, onCheckedChange = { useModPoint = it })
-                }
-                if (useModPoint) {
-                    PointPickerSection(
-                        selectedPlace = modPlace,
-                        isCustom = customMod,
-                        name = modName,
-                        latText = modLatText,
-                        lngText = modLngText,
-                        onSelectPlace = { place ->
-                            customMod = false
-                            modPlace = place
-                            modName = place.name
-                            modLatText = place.lat.toString()
-                            modLngText = place.lng.toString()
-                        },
-                        onSelectCustom = {
-                            customMod = true
-                            modPlace = null
-                        },
-                        onNameChange = { modName = it },
-                        onLatChange = { modLatText = it },
-                        onLngChange = { modLngText = it }
-                    )
-                }
+                Text("Tu tramo · Desvío máximo de ${formatKm(target.desvioMaximoKm)} km por punto",
+                    style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                RoadPreview(pickup, dropoff, listOfNotNull(modPoint))
+                PointField("Recogida", pickup, road) { pickup = it }
+                PointField("Descenso", dropoff, road) { dropoff = it }
+                OptionalStop(modPoint, road, pickup) { modPoint = it }
                 validationError?.let { msg ->
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = DangerRed)
                 }
@@ -927,20 +776,16 @@ private fun JoinRouteRequestDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val modPoint = if (useModPoint) {
-                    val mLat = modLatText.trim().toDoubleOrNull()
-                    val mLng = modLngText.trim().toDoubleOrNull()
-                    if (mLat == null || mLng == null) {
-                        validationError = "Ingresa coordenadas válidas para el punto de parada."
-                        return@TextButton
-                    }
-                    PointDto(lat = mLat, lng = mLng, nombre = modName.trim().ifBlank { null })
-                } else null
-
+                if (pickup.point == dropoff.point) {
+                    validationError = "Elige un descenso diferente de la recogida."
+                    return@TextButton
+                }
                 onSubmit(
                     JoinRouteRequestDto(
                         asientos = seats,
-                        puntoModificacion = modPoint
+                        puntoRecogida = pickup.dto(),
+                        puntoDestino = dropoff.dto(),
+                        puntoModificacion = modPoint?.dto()
                     )
                 )
             }) {
@@ -1041,6 +886,17 @@ private fun AcceptRouteRequestDialog(
                     keyboardType = KeyboardType.Decimal
                 )
 
+                val tolerance = maxDetourText.trim().replace(',', '.').toDoubleOrNull()
+                if (tolerance != null && tolerance in 0.0..10.0) {
+                    val positions = compatibleQueuePositions(target.pasajeros, availableSeats, tolerance)
+                    Text(
+                        if (positions.isEmpty()) "Ningún grupo cabe con estos límites."
+                        else "Turnos previstos: " + positions.joinToString { "#$it" } +
+                            ". Los demás conservan su orden. Se confirma al crear el viaje.",
+                        style = MaterialTheme.typography.bodyMedium, color = PrimaryBlueDark
+                    )
+                }
+
                 AppTextField(
                     value = rateKmText,
                     onValueChange = { rateKmText = it },
@@ -1071,13 +927,13 @@ private fun AcceptRouteRequestDialog(
                         validationError = "Necesitas un vehículo aprobado para aceptar pasajeros."
                         return@TextButton
                     }
-                    val detour = maxDetourText.trim().toDoubleOrNull()
-                    if (detour == null || detour < 0.0 || detour > 10.0) {
+                    val detour = maxDetourText.trim().replace(',', '.').toDoubleOrNull()
+                    if (detour == null || detour !in 0.0..10.0) {
                         validationError = "Ingresa un desvío válido entre 0 y 10 km."
                         return@TextButton
                     }
-                    val rateKm = rateKmText.trim().toDoubleOrNull()
-                    if (rateKm == null || rateKm <= 0.0 || rateKm > 500.0) {
+                    val rateKm = rateKmText.trim().replace(',', '.').toDoubleOrNull()
+                    if (rateKm == null || !rateKm.isFinite() || rateKm <= 0.0 || rateKm > 500.0) {
                         validationError = "Ingresa una tarifa válida mayor a S/ 0.00 PEN."
                         return@TextButton
                     }
@@ -1123,6 +979,13 @@ private fun AcceptRouteResultDialog(
                     }
                 }
 
+                val route = remember(result.geojsonOperativa) { result.geojsonOperativa.routePoints() }
+                if (route.isNotEmpty()) {
+                    OneRouteMapView(
+                        Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)),
+                        origin = route.first(), destination = route.last(), geometry = route, interactive = true
+                    )
+                }
                 Text("Pasajeros aceptados (${result.pasajerosAceptados.size})", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 if (result.pasajerosAceptados.isEmpty()) {
                     Text("Ningún pasajero aceptado.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -1167,53 +1030,22 @@ private fun AcceptRouteResultDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private fun PublishPlace.asStop() = RouteStop(name, MapLatLng(lat, lng))
+
 @Composable
-private fun PointPickerSection(
-    selectedPlace: PublishPlace?,
-    isCustom: Boolean,
-    name: String,
-    latText: String,
-    lngText: String,
-    onSelectPlace: (PublishPlace) -> Unit,
-    onSelectCustom: () -> Unit,
-    onNameChange: (String) -> Unit,
-    onLatChange: (String) -> Unit,
-    onLngChange: (String) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            allCatalogPlaces.forEach { place ->
-                SelectChip(
-                    text = place.name,
-                    selected = !isCustom && selectedPlace == place,
-                    onClick = { onSelectPlace(place) }
-                )
-            }
-            SelectChip(
-                text = "Personalizado",
-                selected = isCustom,
-                onClick = onSelectCustom
-            )
-        }
-        if (isCustom) {
-            AppTextField(value = name, onValueChange = onNameChange, label = "Nombre de parada")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppTextField(
-                    value = latText,
-                    onValueChange = onLatChange,
-                    label = "Latitud",
-                    keyboardType = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f)
-                )
-                AppTextField(
-                    value = lngText,
-                    onValueChange = onLngChange,
-                    label = "Longitud",
-                    keyboardType = KeyboardType.Decimal,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+private fun OptionalStop(stop: RouteStop?, road: List<MapLatLng>, origin: RouteStop, change: (RouteStop?) -> Unit) {
+    val middle = road.getOrNull(road.size / 2) ?: origin.point
+    PointField("Parada opcional", stop ?: RouteStop("", middle), road, change)
+    if (stop != null) TextButton(onClick = { change(null) }) { Text("Quitar parada") }
+}
+
+internal fun compatibleQueuePositions(queue: List<RouteRequestPassengerDto>, seats: Int, limit: Double): List<Int> {
+    var free = seats
+    return queue.sortedBy { it.numeroOrden }.mapNotNull {
+        if (it.estado != "esperando" || it.asientosSolicitados !in 1..free || it.desvioBaseKm > limit) null
+        else {
+            free -= it.asientosSolicitados
+            it.numeroOrden
         }
     }
 }

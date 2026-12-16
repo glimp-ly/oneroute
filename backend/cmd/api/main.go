@@ -344,6 +344,9 @@ func checkStorageHealth(ctx context.Context, store storage.StorageProvider) erro
 
 func defaultRoomAuthorizer(pool *pgxpool.Pool) realtime.RoomAuthorizer {
 	return func(ctx context.Context, userID uuid.UUID, room string) error {
+		if room == routestrips.RouteRequestsRoom && userID != uuid.Nil {
+			return nil
+		}
 		prefix, rawID, ok := strings.Cut(room, ":")
 		if !ok {
 			return httpx.BadRequest("invalid room format")

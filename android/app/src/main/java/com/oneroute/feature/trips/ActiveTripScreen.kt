@@ -67,9 +67,9 @@ import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.TripRoadMap
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -332,16 +332,16 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             )
                         }
 
-                        val originPoint = LimaCoordinates.resolve(origin)
-                        val destPoint = LimaCoordinates.resolve(destination, LimaCoordinates.defaultDestination)
-                        StylizedMapCanvas(
+                        TripRoadMap(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(132.dp)
                                 .clip(RoundedCornerShape(18.dp)),
                             progress = progressFraction,
-                            origin = originPoint,
-                            destination = destPoint,
+                            tripId = targetTripId,
+                            authenticated = state.isAuthenticated,
+                            demoOrigin = origin,
+                            demoDestination = destination,
                             interactive = false
                         ) {
                             Box(Modifier.matchParentSize().padding(10.dp)) {

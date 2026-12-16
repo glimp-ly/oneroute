@@ -63,7 +63,11 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.maps.MapLatLng
-import com.oneroute.core.maps.RoutePreviewResult
+import androidx.compose.material3.TextButton
+import com.oneroute.core.maps.PointField
+import com.oneroute.core.maps.PointPicker
+import com.oneroute.core.maps.RoadPreview
+import com.oneroute.data.model.RouteStop
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -96,9 +100,19 @@ private val ruleOptions = listOf(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreateTripScreen(state: AppState, nav: AppNavigator) {
-    val context = LocalContext.current
     val draft = state.tripDraft
-    val valid = draft.origin.isNotBlank() && draft.destination.isNotBlank()
+    val origin = RouteStop(draft.origin, MapLatLng(draft.originLat ?: -6.7714, draft.originLng ?: -79.8409))
+    val destination = RouteStop(draft.destination, MapLatLng(draft.destinationLat ?: -6.837, draft.destinationLng ?: -79.934))
+    var road by remember(origin, destination, draft.stops) { mutableStateOf(emptyList<MapLatLng>()) }
+    var addStop by remember { mutableStateOf(false) }
+    val valid = draft.hasRouteCoordinates && origin.point != destination.point
+    if (addStop) {
+        val middle = road.getOrNull(road.size / 2) ?: origin.point
+        PointPicker("Parada intermedia", RouteStop("", middle), road, { addStop = false }) { stop ->
+            state.updateDraft { it.copy(stops = it.stops + stop) }
+            addStop = false
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -125,42 +139,11 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
         },
         containerColor = CanvasBackground
     ) { padding ->
-        var routeInfo by remember { mutableStateOf<RoutePreviewResult?>(null) }
-        val originPoint = if (draft.hasRouteCoordinates) {
-            MapLatLng(draft.originLat!!, draft.originLng!!)
-        } else {
-            LimaCoordinates.resolve(draft.origin)
-        }
-        val destPoint = if (draft.hasRouteCoordinates) {
-            MapLatLng(draft.destinationLat!!, draft.destinationLng!!)
-        } else {
-            LimaCoordinates.resolve(draft.destination, LimaCoordinates.defaultDestination)
-        }
         ScreenList(padding, modifier = Modifier.imePadding()) {
             item {
-                StylizedMapCanvas(
-                    modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(22.dp)),
-                    progress = 0.2f,
-                    origin = originPoint,
-                    destination = destPoint,
-                    interactive = false,
-                    onRouteResolved = { result ->
-                        routeInfo = result
-                        if (kotlin.math.abs(draft.distanceKm - result.distanceKm) > 0.1) {
-                            state.updateDraft { it.copy(distanceKm = result.distanceKm) }
-                        }
-                    }
-                ) {
-                    Row(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val km = routeInfo?.distanceKm ?: draft.distanceKm
-                        val min = routeInfo?.durationMin ?: 35
-                        MapOverlayPill("${"%.1f".format(km)} km • ~$min min", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                        MapOverlayPill(if (routeInfo?.fromNetwork == true) "Ruta OSRM" else "Tráfico habitual", container = TextPrimary.copy(alpha = 0.78f), content = Color.White)
-                    }
+                RoadPreview(origin, destination, draft.stops) { result ->
+                    road = result?.points.orEmpty()
+                    result?.let { state.applyRoutePreview(it.distanceKm, it.durationMin) }
                 }
             }
 
@@ -175,21 +158,17 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                             }
                         }
 
-                        AppTextField(
-                            value = draft.origin,
-                            onValueChange = { v -> state.updateDraft { it.copy(origin = v) } },
-                            label = "Punto de partida",
-                            leadingIcon = Icons.Rounded.MyLocation
-                        )
-                        AppTextField(
-                            value = draft.destination,
-                            // Un destino escrito a mano no tiene coordenadas: se pide elegirlo de la lista.
-                            onValueChange = { v ->
-                                state.updateDraft { it.copy(destination = v, destinationLat = null, destinationLng = null) }
-                            },
-                            label = "Destino final",
-                            leadingIcon = Icons.Rounded.LocationOn
-                        )
+                        PointField("Punto de partida", origin, road) { selected ->
+                            state.updateDraft { it.copy(
+                                origin = selected.name, originLat = selected.point.lat, originLng = selected.point.lng,
+                                pickupPoint = selected.name, pickupReference = ""
+                            ) }
+                        }
+                        PointField("Destino final", destination, road) { selected ->
+                            state.updateDraft { it.copy(
+                                destination = selected.name, destinationLat = selected.point.lat, destinationLng = selected.point.lng
+                            ) }
+                        }
 
                         Text("Destinos frecuentes", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,17 +188,25 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                                 )
                             }
                         }
-                        if (draft.destinationLat == null) {
-                            Text(
-                                "Elige un destino de la lista para que podamos calcular la ruta.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = WarningAmber
-                            )
+                        draft.stops.forEachIndexed { index, stop ->
+                            PointField("Parada ${index + 1}", stop, road) { selected ->
+                                state.updateDraft { it.copy(stops = it.stops.toMutableList().apply { set(index, selected) }) }
+                            }
+                            TextButton(onClick = {
+                                state.updateDraft { it.copy(stops = it.stops.filterIndexed { i, _ -> i != index }) }
+                            }) { Text("Quitar parada ${index + 1}") }
                         }
+                        Text("Desvío máximo por punto: ${draft.maxDetourKm} km", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Slider(
+                            value = draft.maxDetourKm.toFloat(),
+                            onValueChange = { km -> state.updateDraft { it.copy(maxDetourKm = (km * 2).roundToInt() / 2.0) } },
+                            valueRange = 0f..10f, steps = 19
+                        )
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                onClick = { Toast.makeText(context, "Parada intermedia disponible próximamente", Toast.LENGTH_SHORT).show() },
+                                onClick = { addStop = true },
+                                enabled = draft.stops.size < 8,
                                 color = SoftContainer,
                                 shape = CircleShape
                             ) {
@@ -233,6 +220,9 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                                 onClick = {
                                     state.updateDraft {
                                         it.copy(
+                                            stops = it.stops.reversed(),
+                                            pickupPoint = it.destination,
+                                            pickupReference = "",
                                             origin = it.destination,
                                             destination = it.origin,
                                             originLat = it.destinationLat,

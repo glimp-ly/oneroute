@@ -12,6 +12,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.conflate
+import com.oneroute.core.network.RealtimeWebSocketClient
 
 /** Controlador del Modulo 2 disponible para las pantallas Compose. Null en previews. */
 val LocalRoutesController = staticCompositionLocalOf<RoutesController?> { null }
@@ -25,7 +29,8 @@ val LocalRoutesController = staticCompositionLocalOf<RoutesController?> { null }
 class RoutesController(
     private val state: AppState,
     private val repository: RoutesRepository,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val socket: RealtimeWebSocketClient? = null
 ) {
     var openRouteRequests by mutableStateOf<List<RouteRequestSummaryDto>>(emptyList())
         private set
@@ -39,6 +44,24 @@ class RoutesController(
         private set
     var driverApprovedVehicles by mutableStateOf<List<DriverVehicleDto>>(emptyList())
         private set
+
+    suspend fun previewPoints(body: PreviewRouteRequestDto) = repository.previewPoints(body)
+
+    // La pantalla mantiene la suscripción solo mientras está visible.
+    suspend fun observeRequests() {
+        val room = "route_requests"
+        socket?.subscribe(room)
+        try {
+            refreshRouteRequests()
+            socket?.events?.filter { it.type == "route_request.changed" }?.conflate()?.collect {
+                delay(300)
+                while (routeRequestsBusy) delay(100)
+                if (state.isAuthenticated) reloadRouteRequests()
+            }
+        } finally {
+            socket?.unsubscribe(room)
+        }
+    }
 
     fun clearRouteRequestsError() {
         routeRequestsError = null
@@ -86,6 +109,8 @@ class RoutesController(
         }
     }
 
+    private var refreshVersion = 0L
+
     private suspend fun reloadRouteRequests(
         originLat: Double? = null,
         originLng: Double? = null,
@@ -93,6 +118,7 @@ class RoutesController(
         destLng: Double? = null,
         radiusKm: Double? = null
     ) {
+        val version = ++refreshVersion
         coroutineScope {
             val openDeferred = async {
                 repository.listRouteRequests(
@@ -109,6 +135,7 @@ class RoutesController(
             }
             val openResult = openDeferred.await()
             val mineResult = mineDeferred.await()
+            if (version != refreshVersion || !state.isAuthenticated) return@coroutineScope
             when (openResult) {
                 is ApiResult.Success -> openRouteRequests = openResult.data
                 is ApiResult.Failure -> routeRequestsError = openResult.error.message
@@ -257,18 +284,6 @@ class RoutesController(
     }
     fun clearError() {
         state.updateRoutesError(null)
-    }
-
-    /** Calcula distancia y duracion reales del borrador para la vista previa. */
-    fun previewDraftRoute() {
-        val draft = state.tripDraft
-        if (!draft.hasRouteCoordinates) return
-        scope.launch {
-            when (val result = repository.previewRoute(draft)) {
-                is ApiResult.Success -> state.applyRoutePreview(result.data.distanciaKm, result.data.duracionMin)
-                is ApiResult.Failure -> state.updateRoutesError(result.error.message)
-            }
-        }
     }
 
     /** Publica el borrador: crea la ruta y luego el viaje sobre ella. */

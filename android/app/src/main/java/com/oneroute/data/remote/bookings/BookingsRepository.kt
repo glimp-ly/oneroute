@@ -1,5 +1,7 @@
 package com.oneroute.data.remote.bookings
 
+import com.oneroute.core.maps.routePoints
+
 import com.google.gson.Gson
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.safeApiCall
@@ -133,6 +135,8 @@ internal fun SearchTripItemDto.toAvailableTrip(): AvailableTrip {
 
     return AvailableTrip(
         id = viajeId,
+        road = rutaOperativaGeoJson.routePoints(),
+        maxDetourKm = desvioMaximoKm,
         driver = Driver(
             id = conductor.id.ifBlank { viajeId },
             name = conductor.nombre.ifBlank { "Conductor OneRoute" },
@@ -168,6 +172,8 @@ internal fun TripDetailDto.toAvailableTrip(): AvailableTrip {
     val basePrice = if (precioAsientoCompleto > 0) precioAsientoCompleto else (tarifaKm * distanciaOperativaKm)
     return AvailableTrip(
         id = viajeId,
+        road = rutaOperativaGeoJson.routePoints(),
+        maxDetourKm = desvioMaximoKm,
         driver = Driver(
             id = conductor.id.ifBlank { viajeId },
             name = conductor.nombre.ifBlank { "Conductor OneRoute" },
@@ -183,9 +189,9 @@ internal fun TripDetailDto.toAvailableTrip(): AvailableTrip {
         departure = timeInfo.hourMin,
         arrival = addMinutes(timeInfo.hourMin, duration),
         origin = origenNombre,
-        originDetail = paradas.firstOrNull()?.nombre?.takeIf { it.isNotBlank() } ?: origenNombre,
+        originDetail = paradas.firstOrNull { it.tipo == "origen" }?.nombre?.takeIf { it.isNotBlank() } ?: origenNombre,
         destination = destinoNombre,
-        destinationDetail = paradas.lastOrNull()?.nombre?.takeIf { it.isNotBlank() } ?: destinoNombre,
+        destinationDetail = paradas.firstOrNull { it.tipo == "destino" }?.nombre?.takeIf { it.isNotBlank() } ?: destinoNombre,
         durationMin = duration,
         price = basePrice.roundToInt().coerceAtLeast(1),
         seatsLeft = asientosDisponibles,
