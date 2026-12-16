@@ -340,6 +340,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 		pickupName     = strings.TrimSpace(req.Recogida.Nombre)
 		dropoffName    = strings.TrimSpace(req.Destino.Nombre)
 	)
+	metodoPago, _ := NormalizeAgreedPaymentMethod(req.MetodoPago)
 	if pickupName == "" {
 		pickupName = "Punto de recogida"
 	}
@@ -442,6 +443,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 				NombreRecogida:     pickupName,
 				NombreDestino:      dropoffName,
 				Asientos:           req.Asientos,
+				MetodoPago:         metodoPago,
 				Estado:             "aceptada",
 				IntentosConsumidos: attemptsUsed,
 				ModoAceptacion:     &mode,
@@ -511,6 +513,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 				DropoffEWKT:          geo.PointToEWKT(req.Destino.ToGeo()),
 				NombreRecogida:       pickupName,
 				NombreDestino:        dropoffName,
+				MetodoPago:           metodoPago,
 			})
 			if err != nil {
 				return err
@@ -539,6 +542,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 				Asientos:           req.Asientos,
 				DistanciaTramoKm:   distTramoKm,
 				PrecioTotal:        totalPrice,
+				MetodoPago:         metodoPago,
 				IntentosConsumidos: attemptsUsed,
 				MaxIntentos:        maxAttemptsPerTrip,
 				ExpiraAt:           expiraAt.Format(time.RFC3339),
@@ -558,6 +562,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 			NombreRecogida:     pickupName,
 			NombreDestino:      dropoffName,
 			Asientos:           req.Asientos,
+			MetodoPago:         metodoPago,
 			Estado:             "pendiente",
 			IntentosConsumidos: attemptsUsed,
 			ModoAceptacion:     nil,
@@ -580,6 +585,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 			Asientos:           req.Asientos,
 			DistanciaTramoKm:   distTramoKm,
 			PrecioTotal:        totalPrice,
+			MetodoPago:         metodoPago,
 			IntentosConsumidos: attemptsUsed,
 			MaxIntentos:        maxAttemptsPerTrip,
 			ExpiraAt:           expiraAt.Format(time.RFC3339),
@@ -617,6 +623,7 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 				"viaje_id":         viajeID.String(),
 				"pasajero_id":      pasajeroID.String(),
 				"asientos":         req.Asientos,
+				"metodo_pago":      metodoPago,
 				"nombre_recogida":  pickupName,
 				"nombre_destino":   dropoffName,
 				"precio_estimado":  totalPrice,
@@ -848,6 +855,7 @@ func (s *Service) ConfirmReservation(ctx context.Context, pasajeroID, reservaID 
 			Estado:              "confirmada",
 			AsientosReservados:  res.AsientosReservados,
 			PrecioTotal:         Round2(res.PrecioTotal),
+			MetodoPago:          res.MetodoPago,
 			PasajeroConfirmoAt:  confirmedAt.Format(time.RFC3339),
 			SolicitudesCerradas: reqClosed,
 			RetencionesCerradas: holdsClosed,
@@ -1035,23 +1043,6 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 			return err
 		}
 
-		refundedImmediate := false
-		if diff < 0 && s.wallet != nil {
-			paid, pErr := s.repo.FindCompletedDigitalPayment(ctx, tx, res.ID)
-			if pErr != nil {
-				return pErr
-			}
-			if paid != nil {
-				refund := math.Min(Round2(-diff), paid.DigitalPlusWal)
-				if refund > 0 {
-					if cErr := s.wallet.CreditPassengerRefund(ctx, tx, pasajeroID, "reserva", res.ID, refund, "Ajuste por modificacion de recogida "+res.Codigo); cErr != nil {
-						return cErr
-					}
-					refundedImmediate = true
-				}
-			}
-		}
-
 		if err := s.repo.InsertReservaEvento(ctx, tx, res.ID, &pasajeroID, "recogida_modificada", res.Estado, res.Estado, "Pasajero actualizo punto de recogida", nil); err != nil {
 			return err
 		}
@@ -1066,7 +1057,7 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 			PrecioAnterior:       Round2(res.PrecioTotal),
 			PrecioNuevo:          newTotal,
 			DiferenciaPrecio:     diff,
-			ReembolsoInmediato:   refundedImmediate,
+			ReembolsoInmediato:   false,
 		}
 		return nil
 	})
@@ -1223,23 +1214,6 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 			return err
 		}
 
-		refundedImmediate := false
-		if diff < 0 && s.wallet != nil {
-			paid, pErr := s.repo.FindCompletedDigitalPayment(ctx, tx, res.ID)
-			if pErr != nil {
-				return pErr
-			}
-			if paid != nil {
-				refund := math.Min(Round2(-diff), paid.DigitalPlusWal)
-				if refund > 0 {
-					if cErr := s.wallet.CreditPassengerRefund(ctx, tx, pasajeroID, "reserva", res.ID, refund, "Ajuste por modificacion de destino "+res.Codigo); cErr != nil {
-						return cErr
-					}
-					refundedImmediate = true
-				}
-			}
-		}
-
 		if err := s.repo.InsertReservaEvento(ctx, tx, res.ID, &pasajeroID, "destino_modificado", res.Estado, res.Estado, "Pasajero actualizo punto de destino", nil); err != nil {
 			return err
 		}
@@ -1254,7 +1228,7 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 			PrecioAnterior:       Round2(res.PrecioTotal),
 			PrecioNuevo:          newTotal,
 			DiferenciaPrecio:     diff,
-			ReembolsoInmediato:   refundedImmediate,
+			ReembolsoInmediato:   false,
 		}
 		return nil
 	})
@@ -1337,13 +1311,12 @@ func (s *Service) ModifySeats(ctx context.Context, pasajeroID, reservaID uuid.UU
 		}
 		diff := Round2(newTotal - res.PrecioTotal)
 
-		modID, err := s.repo.InsertReservaModificacion(
+		if _, err := s.repo.InsertReservaModificacion(
 			ctx, tx, res.ID, pasajeroID, "asientos",
 			map[string]any{"asientos": res.AsientosReservados, "precio": res.PrecioTotal},
 			map[string]any{"asientos": req.Asientos, "precio": newTotal},
 			req.Motivo, diff,
-		)
-		if err != nil {
+		); err != nil {
 			return err
 		}
 
@@ -1353,27 +1326,6 @@ func (s *Service) ModifySeats(ctx context.Context, pasajeroID, reservaID uuid.UU
 		}
 		if err := s.repo.SyncReservaSegmentos(ctx, tx, res.ID, viaje.ViajeID, res.FraccionRecogida, res.FraccionDestino, req.Asientos, unitPrice); err != nil {
 			return err
-		}
-
-		delayedCredit := false
-		if req.Asientos < res.AsientosReservados && diff < 0 && s.wallet != nil {
-			paid, pErr := s.repo.FindCompletedDigitalPayment(ctx, tx, res.ID)
-			if pErr != nil {
-				return pErr
-			}
-			if paid != nil {
-				credit := math.Min(Round2(-diff), paid.DigitalPlusWal)
-				if credit > 0 {
-					availableAt := time.Now().UTC().Add(delayedCreditHours * time.Hour)
-					if cErr := s.wallet.ScheduleDelayedCredit(
-						ctx, tx, res.ID, modID, paid.PagoID, pasajeroID, credit, availableAt,
-						"Reduccion de asientos en reserva "+res.Codigo,
-					); cErr != nil {
-						return cErr
-					}
-					delayedCredit = true
-				}
-			}
 		}
 
 		if err := s.repo.InsertReservaEvento(ctx, tx, res.ID, &pasajeroID, "asientos_modificados", res.Estado, res.Estado, fmt.Sprintf("Asientos actualizados de %d a %d", res.AsientosReservados, req.Asientos), nil); err != nil {
@@ -1390,7 +1342,7 @@ func (s *Service) ModifySeats(ctx context.Context, pasajeroID, reservaID uuid.UU
 			PrecioAnterior:       Round2(res.PrecioTotal),
 			PrecioNuevo:          newTotal,
 			DiferenciaPrecio:     diff,
-			CreditoDiferido24h:   delayedCredit,
+			CreditoDiferido24h:   false,
 		}
 		return nil
 	})

@@ -245,11 +245,12 @@ class RoutesRepositoryTest {
         assertEquals("/api/v1/route-requests", req.path)
         val json = JsonParser.parseString(req.body.readUtf8()).asJsonObject
         val allowed = setOf(
-            "origen", "destino", "asientos", "desvio_maximo_km",
+            "origen", "destino", "asientos", "metodo_pago", "desvio_maximo_km",
             "punto_modificacion", "salida_deseada_at", "observaciones"
         )
         assertTrue("campos desconocidos: ${json.keySet() - allowed}", allowed.containsAll(json.keySet()))
         assertEquals(2, json.get("asientos").asInt)
+        assertEquals("efectivo", json.get("metodo_pago").asString)
         assertEquals(1.5, json.get("desvio_maximo_km").asDouble, 0.001)
         assertEquals("Salida temprano", json.get("observaciones").asString)
     }
@@ -294,9 +295,10 @@ class RoutesRepositoryTest {
         assertEquals("POST", req.method)
         assertEquals("/api/v1/route-requests/sr-1/join", req.path)
         val json = JsonParser.parseString(req.body.readUtf8()).asJsonObject
-        val allowed = setOf("asientos", "punto_recogida", "punto_destino", "punto_modificacion")
+        val allowed = setOf("asientos", "metodo_pago", "punto_recogida", "punto_destino", "punto_modificacion")
         assertTrue("campos desconocidos: ${json.keySet() - allowed}", allowed.containsAll(json.keySet()))
         assertEquals(1, json.get("asientos").asInt)
+        assertEquals("efectivo", json.get("metodo_pago").asString)
         assertEquals("Ovalo Pinzon", json.getAsJsonObject("punto_modificacion").get("nombre").asString)
     }
 

@@ -165,6 +165,7 @@ data class PendingRequestDto(
     @SerializedName("pasajero_id") val pasajeroId: String = "",
     @SerializedName("pasajero_nombre") val pasajeroNombre: String = "",
     @SerializedName("asientos_solicitados") val asientosSolicitados: Int = 1,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("nombre_recogida") val nombreRecogida: String? = null,
     @SerializedName("nombre_destino") val nombreDestino: String? = null,
     @SerializedName("intentos_consumidos") val intentosConsumidos: Int = 0,
@@ -225,6 +226,7 @@ data class CreatePassengerRouteRequestDto(
     @SerializedName("origen") val origen: PointDto,
     @SerializedName("destino") val destino: PointDto,
     @SerializedName("asientos") val asientos: Int = 1,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("desvio_maximo_km") val desvioMaximoKm: Double? = null,
     @SerializedName("punto_modificacion") val puntoModificacion: PointDto? = null,
     @SerializedName("salida_deseada_at") val salidaDeseadaAt: String? = null,
@@ -233,6 +235,7 @@ data class CreatePassengerRouteRequestDto(
 
 data class JoinRouteRequestDto(
     @SerializedName("asientos") val asientos: Int = 1,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("punto_recogida") val puntoRecogida: PointDto? = null,
     @SerializedName("punto_destino") val puntoDestino: PointDto? = null,
     @SerializedName("punto_modificacion") val puntoModificacion: PointDto? = null
@@ -255,6 +258,7 @@ data class RouteRequestPassengerDto(
     @SerializedName("numero_orden") val numeroOrden: Int = 0,
     @SerializedName("es_creador") val esCreador: Boolean = false,
     @SerializedName("asientos_solicitados") val asientosSolicitados: Int = 1,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("nombre_recogida") val nombreRecogida: String = "",
     @SerializedName("punto_recogida") val puntoRecogida: PointDto? = null,
     @SerializedName("nombre_destino") val nombreDestino: String = "",

@@ -299,11 +299,27 @@ type QuoteResponse struct {
 	AceptacionAuto      bool    `json:"aceptacion_automatica"`
 }
 
+// NormalizeAgreedPaymentMethod validates and normalizes the passenger's chosen P2P payment method.
+// Empty input defaults to "efectivo".
+func NormalizeAgreedPaymentMethod(raw string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if norm == "" {
+		return "efectivo", true
+	}
+	switch norm {
+	case "efectivo", "yape", "plin", "bim", "otros":
+		return norm, true
+	default:
+		return "", false
+	}
+}
+
 // CreateRequestInput es el payload de POST /trips/{id}/requests.
 type CreateRequestInput struct {
-	Recogida PointInput `json:"recogida"`
-	Destino  PointInput `json:"destino"`
-	Asientos int        `json:"asientos"`
+	Recogida   PointInput `json:"recogida"`
+	Destino    PointInput `json:"destino"`
+	Asientos   int        `json:"asientos"`
+	MetodoPago string     `json:"metodo_pago,omitempty"`
 }
 
 func (r CreateRequestInput) Validate() error {
@@ -316,6 +332,9 @@ func (r CreateRequestInput) Validate() error {
 	}
 	if r.Asientos <= 0 || r.Asientos > 10 {
 		errs["asientos"] = "La cantidad de asientos debe estar entre 1 y 10."
+	}
+	if _, ok := NormalizeAgreedPaymentMethod(r.MetodoPago); !ok {
+		errs["metodo_pago"] = "Metodo de pago invalido. Usa efectivo, yape, plin, bim u otros."
 	}
 	if len(errs) > 0 {
 		return httpx.Validation("Datos de solicitud invalidos.", errs)
@@ -336,6 +355,7 @@ type CreateRequestResponse struct {
 	Asientos           int     `json:"asientos"`
 	DistanciaTramoKm   float64 `json:"distancia_tramo_km"`
 	PrecioTotal        float64 `json:"precio_total"`
+	MetodoPago         string  `json:"metodo_pago"`
 	IntentosConsumidos int     `json:"intentos_consumidos"`
 	MaxIntentos        int     `json:"max_intentos"`
 	ExpiraAt           string  `json:"expira_at"`
@@ -358,6 +378,7 @@ type ConfirmReservationResponse struct {
 	Estado              string  `json:"estado"`
 	AsientosReservados  int     `json:"asientos_reservados"`
 	PrecioTotal         float64 `json:"precio_total"`
+	MetodoPago          string  `json:"metodo_pago"`
 	PasajeroConfirmoAt  string  `json:"pasajero_confirmo_at"`
 	SolicitudesCerradas int     `json:"solicitudes_cerradas"`
 	RetencionesCerradas int     `json:"retenciones_cerradas"`
@@ -378,6 +399,7 @@ type ReservationItemDTO struct {
 	DistanciaKm         float64       `json:"distancia_reservada_km"`
 	AsientosReservados  int           `json:"asientos_reservados"`
 	PrecioTotal         float64       `json:"precio_total"`
+	MetodoPago          string        `json:"metodo_pago"`
 	HoldExpiraAt        *string       `json:"hold_expira_at,omitempty"`
 	SegundosRestantes   int           `json:"segundos_restantes"`
 	CambiosRecogida     int           `json:"cambios_recogida_usados"`
@@ -397,6 +419,7 @@ type PendingRequestItemDTO struct {
 	NombreRecogida     string  `json:"nombre_recogida"`
 	NombreDestino      string  `json:"nombre_destino"`
 	Asientos           int     `json:"asientos_solicitados"`
+	MetodoPago         string  `json:"metodo_pago"`
 	Estado             string  `json:"estado"`
 	IntentosConsumidos int     `json:"intentos_consumidos"`
 	MaxIntentos        int     `json:"max_intentos"`

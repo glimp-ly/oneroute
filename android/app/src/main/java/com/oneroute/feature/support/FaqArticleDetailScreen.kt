@@ -21,11 +21,11 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.ThumbDown
@@ -111,13 +111,13 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
         ScreenList(padding) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill("Pagos y Reembolsos", container = SoftContainer, content = PrimaryBlueDark, icon = Icons.Rounded.AccountBalanceWallet)
+                    StatusPill("Pagos Directos y Comisiones", container = SoftContainer, content = PrimaryBlueDark, icon = Icons.Rounded.AccountBalanceWallet)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
                         Text("Actualizado hace 2 días • Lectura de 3 min", style = MaterialTheme.typography.bodySmall, color = TextMuted)
                     }
                     Text(
-                        article?.question ?: "¿Cómo funciona la política de cancelación y reembolso?",
+                        article?.question ?: "¿Cómo funcionan los pagos directos y la comisión del 5%?",
                         style = MaterialTheme.typography.headlineSmall,
                         color = TextPrimary
                     )
@@ -131,7 +131,7 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Resumen clave", style = MaterialTheme.typography.titleSmall, color = PrimaryBlueDark)
                             Text(
-                                "Si cancelas con más de 1 hora de anticipación a la salida, recibes el 100% de tu dinero de vuelta automáticamente en tu Billetera o método de pago original.",
+                                "El pasajero acuerda y paga su tarifa en soles (PEN) directamente al conductor mediante Efectivo, Yape, Plin, Bim u Otros. OneRoute no cobra con tarjeta ni retiene fondos de pasajeros; solo los conductores usan la Billetera de Comisiones (5%).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = PrimaryBlueDark
                             )
@@ -149,7 +149,7 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
                         drawCircle(Color(0xFF1E293B), radius = 18f, center = Offset(size.width * 0.65f, size.height * 0.78f))
                     }
                     StatusPill(
-                        "Garantía Comunitaria de Carpooling",
+                        "Pago Directo P2P y Comisión Transparente",
                         container = TextPrimary.copy(alpha = 0.75f),
                         content = Color.White,
                         icon = Icons.Rounded.VerifiedUser,
@@ -161,55 +161,55 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
             item {
                 FaqStep(
                     number = 1,
-                    title = "Cancelación con más de 60 minutos de anticipación",
-                    body = "Si cancelas al menos 60 minutos antes de la hora programada de salida, se procesa un reembolso total del 100% sin penalización ni comisión por gestión. El asiento se libera de inmediato para otro compañero."
+                    title = "Acuerdo de pago directo pasajero - conductor",
+                    body = "Al solicitar un viaje o publicar una ruta solicitada, el pasajero selecciona el medio acordado: Efectivo, Yape, Plin, Bim u Otros. El pago total en PEN se entrega directamente al conductor al abordar o finalizar el trayecto."
                 )
             }
             item {
                 FaqStep(
                     number = 2,
-                    title = "Cancelación con menos de 60 minutos",
-                    body = "Para proteger el compromiso y tiempo de nuestros conductores verificados, se genera un reembolso del 50%. El monto restante cubre combustible y disponibilidad de ruta."
+                    title = "Billetera de Comisiones exclusiva para conductores",
+                    body = "Solo los conductores aprobados tienen Billetera de Comisiones en la app. Para publicar rutas o aceptar pasajeros se requiere mantener un saldo positivo mínimo de S/ 1.00 PEN."
                 )
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     FaqStep(
                         number = 3,
-                        title = "Si el conductor cancela el viaje",
-                        body = "Tu tranquilidad es prioridad. En este escenario imprevisto la plataforma aplica automáticamente:"
+                        title = "Comisión del 5% por reserva confirmada",
+                        body = "Al confirmarse cada reserva, el sistema aplica automáticamente estas reglas:"
                     )
                     AppCard(container = SoftContainer, corner = 18) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BenefitBullet(Icons.Rounded.CheckCircle, "100% de reembolso íntegro sin demoras.")
-                            BenefitBullet(Icons.Rounded.AccountBalanceWallet, "+S/ 10 PEN de bono de cortesía acreditados en tu billetera.")
-                            BenefitBullet(Icons.Rounded.Bolt, "Prioridad inteligente en reservas de rutas similares.")
+                            BenefitBullet(Icons.Rounded.CheckCircle, "Sin cobros digitales, tarjetas ni retenciones para pasajeros.")
+                            BenefitBullet(Icons.Rounded.AccountBalanceWallet, "Descuento único del 5% en la Billetera de Comisiones del conductor.")
+                            BenefitBullet(Icons.Rounded.Bolt, "Recargas rápidas para conductores desde la sección Billetera de Comisiones.")
                         }
                     }
                 }
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FaqStep(number = 4, title = "Tiempo de acreditación bancaria", body = "")
+                    FaqStep(number = 4, title = "Responsabilidad por rol", body = "")
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         AppCard(container = SoftContainer, corner = 18, modifier = Modifier.weight(1f)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
-                                    Text("Billetera In-App", style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
+                                    Icon(Icons.Rounded.Payments, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
+                                    Text("Pasajero", style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
                                 }
-                                Text("Inmediato", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Disponible al instante para nuevos viajes.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("Pago directo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text("Efectivo, Yape, Plin, Bim u Otros sin cargos en app.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
                         AppCard(container = SoftContainer, corner = 18, modifier = Modifier.weight(1f)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
-                                    Text("Tarjeta Bancaria", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                    Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                    Text("Conductor", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                                 }
-                                Text("1 a 2 días hábiles", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("BCP, Interbank, BBVA, Scotiabank.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("Comisión 5%", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text("Debitada de su Billetera de Comisiones.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
                     }
@@ -217,12 +217,12 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
             }
 
             item {
-                Text("Tabla comparativa de escenarios", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text("Tabla comparativa de reglas", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScenarioRow(Icons.Rounded.Schedule, "> 60 min previos", "Cancelación voluntaria", "100%")
-                    ScenarioRow(Icons.Rounded.Schedule, "< 60 min previos", "Cancelación tardía", "50%")
-                    ScenarioRow(Icons.Rounded.DirectionsCar, "Conductor cancela", "Incidencia de servicio", "100% + S/ 10", highlight = true)
+                    ScenarioRow(Icons.Rounded.Payments, "Efectivo, Yape, Plin, Bim, Otros", "Acuerdo directo entre usuarios", "0% cargo en app")
+                    ScenarioRow(Icons.Rounded.AccountBalanceWallet, "Comisión de plataforma", "Aplicada solo al conductor aprobado", "5% por reserva")
+                    ScenarioRow(Icons.Rounded.DirectionsCar, "Cancelación o No-Show", "Libera capacidad del tramo", "Sin cobro digital", highlight = true)
                 }
             }
 
@@ -262,7 +262,7 @@ fun FaqArticleDetailScreen(articleId: String, state: AppState, nav: AppNavigator
                 Text("Artículos relacionados", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RelatedRow(Icons.Rounded.Description, "¿Cómo solicitar el comprobante electrónico de ...") { nav.navigate(Route.HelpCenter) }
+                    RelatedRow(Icons.Rounded.Description, "¿Cómo gestionar tu Billetera de Comisiones?") { nav.navigate(Route.HelpCenter) }
                     RelatedRow(Icons.Rounded.LocationOn, "¿Qué pasa si el pasajero no llega al...") { nav.navigate(Route.FaqArticleDetail("faq2")) }
                 }
             }

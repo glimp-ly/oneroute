@@ -7,6 +7,7 @@ import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.maps.routePoints
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.RealtimeWebSocketClient
+import com.oneroute.data.model.PaymentKind
 import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.RideRequestStatus
 import com.oneroute.data.model.TripRole
@@ -198,7 +199,8 @@ class BookingsController(
                 badge = "Solicitud de viaje"
             )
             try {
-                when (val res = repository.createRequest(tripId, pickup, destination, seats)) {
+                val wireMethod = PaymentKind.fromWire(paymentMethodName).wireCode
+                when (val res = repository.createRequest(tripId, pickup, destination, seats, wireMethod)) {
                     is ApiResult.Success -> {
                         val dto = res.data
                         val trip = state.availableTrip(tripId)
@@ -215,7 +217,7 @@ class BookingsController(
                             destinationPoint = destination.nombre,
                             seatsRequested = dto.asientos,
                             estimatedPrice = dto.precioTotal.roundToInt(),
-                            paymentMethod = paymentMethodName,
+                            paymentMethod = PaymentKind.labelForWire(dto.metodoPago.ifBlank { wireMethod }),
                             status = status,
                             attemptsUsed = dto.intentosConsumidos,
                             maxAttempts = dto.maxIntentos.coerceAtLeast(3),
@@ -369,14 +371,9 @@ class BookingsController(
                 when (val res = repository.modifyDestination(reservationId, point, reason)) {
                     is ApiResult.Success -> {
                         syncMyBookingsInternal()
-                        val msg = if (res.data.reembolsoInmediato) {
-                            "Destino actualizado y diferencia reembolsada a tu billetera"
-                        } else {
-                            "Destino actualizado"
-                        }
                         state.endBlockingOperation()
                         state.updateBookingsBusy(false)
-                        onResult(true, msg)
+                        onResult(true, "Destino y tarifa acordada actualizados")
                     }
                     is ApiResult.Failure -> {
                         state.endBlockingOperation()
@@ -402,21 +399,16 @@ class BookingsController(
             state.updateBookingsBusy(true)
             state.beginBlockingOperation(
                 title = "Actualizando asientos...",
-                subtitle = "Ajustando tu reserva y saldo",
+                subtitle = "Recalculando tu reserva y tarifa acordada",
                 badge = "Modificacion"
             )
             try {
                 when (val res = repository.modifySeats(reservationId, newSeats, reason)) {
                     is ApiResult.Success -> {
                         syncMyBookingsInternal()
-                        val msg = if (res.data.creditoDiferido24h) {
-                            "Asientos reducidos. Credito diferido 24 h programado en tu billetera."
-                        } else {
-                            "Cantidad de asientos actualizada"
-                        }
                         state.endBlockingOperation()
                         state.updateBookingsBusy(false)
-                        onResult(true, msg)
+                        onResult(true, "Cantidad de asientos y tarifa actualizadas")
                     }
                     is ApiResult.Failure -> {
                         state.endBlockingOperation()

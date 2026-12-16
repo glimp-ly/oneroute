@@ -146,7 +146,7 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                             Icon(Icons.Rounded.DoneAll, contentDescription = "Marcar todas leídas", tint = PrimaryBlue)
                         }
                     }
-                    Text("Mantente al tanto de tus rutas, ganancias compartidas y actualizaciones de seguridad.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    Text("Mantente al tanto de tus rutas, reservas y actualizaciones de seguridad.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
             }
 
@@ -171,6 +171,7 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                 items(list, key = { it.id }) { item ->
                     NotificationCard(
                         item = item,
+                        canOpenWallet = state.canUseDriverMode,
                         onTap = {
                             state.markNotificationRead(item.id)
                             if (item.id == PROFILE_UPDATE_NOTICE_ID) authController?.openProfileEditor()
@@ -185,7 +186,11 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
                                 }
                                 "Ver reserva" -> nav.selectTab(MainTab.MIS_VIAJES)
                                 "Mensaje" -> nav.navigate(Route.RideChat("c1"))
-                                "Ver Billetera" -> nav.navigate(Route.WalletPayments)
+                                "Ver Billetera" -> if (state.canUseDriverMode) {
+                                    nav.navigate(Route.WalletPayments)
+                                } else {
+                                    Toast.makeText(context, "Disponible solo para conductores aprobados", Toast.LENGTH_SHORT).show()
+                                }
                                 else -> Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
                             }
                         }
@@ -199,6 +204,7 @@ fun NotificationsScreen(state: AppState, nav: AppNavigator) {
 @Composable
 private fun NotificationCard(
     item: NotificationItem,
+    canOpenWallet: Boolean,
     onTap: () -> Unit,
     onAction: (String) -> Unit
 ) {
@@ -231,21 +237,23 @@ private fun NotificationCard(
                     Text(item.time, style = MaterialTheme.typography.labelSmall, color = if (item.read) TextMuted else PrimaryBlue)
                 }
                 Text(item.body, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                if (item.actionLabel != null) {
+                val primaryAction = item.actionLabel?.takeUnless { it == "Ver Billetera" && !canOpenWallet }
+                val secondaryAction = item.secondaryActionLabel?.takeUnless { it == "Ver Billetera" && !canOpenWallet }
+                if (primaryAction != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!item.read && item.secondaryActionLabel != null) {
-                            Button(onClick = { onAction(item.actionLabel) }, shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)) {
+                        if (!item.read && secondaryAction != null) {
+                            Button(onClick = { onAction(primaryAction) }, shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue)) {
                                 Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Text(" ${item.actionLabel}", style = MaterialTheme.typography.labelMedium)
+                                Text(" $primaryAction", style = MaterialTheme.typography.labelMedium)
                             }
-                            Surface(onClick = { onAction(item.secondaryActionLabel) }, color = SoftContainer, shape = CircleShape) {
+                            Surface(onClick = { onAction(secondaryAction) }, color = SoftContainer, shape = CircleShape) {
                                 Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(14.dp))
-                                    Text(item.secondaryActionLabel, style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
+                                    Text(secondaryAction, style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
                                 }
                             }
                         } else {
-                            Surface(onClick = { onAction(item.actionLabel) }, color = if (item.read) CardSurface else PrimaryContainer, shape = CircleShape) {
+                            Surface(onClick = { onAction(primaryAction) }, color = if (item.read) CardSurface else PrimaryContainer, shape = CircleShape) {
                                 Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     val actionIcon = when (item.kind) {
                                         NotificationKind.ALERT -> Icons.AutoMirrored.Rounded.AltRoute
@@ -253,7 +261,7 @@ private fun NotificationCard(
                                         else -> Icons.Rounded.AccountBalanceWallet
                                     }
                                     Icon(actionIcon, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(14.dp))
-                                    Text(item.actionLabel, style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
+                                    Text(primaryAction, style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
                                 }
                             }
                         }

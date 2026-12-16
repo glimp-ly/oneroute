@@ -185,7 +185,7 @@ func readActiveCommissionRate(ctx context.Context, q db.DBTX) (float64, error) {
 	`).Scan(&rate)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 10.0, nil
+			return 5.0, nil
 		}
 		return 0, db.MapPgError(err)
 	}
@@ -205,9 +205,21 @@ func normalizePaymentMethod(method string) string {
 	return strings.ToLower(strings.TrimSpace(method))
 }
 
-func validPaymentMethod(method string) bool {
+func isDirectP2PMethod(method string) bool {
 	switch method {
-	case PaymentMethodDigital, PaymentMethodCash, PaymentMethodWallet, PaymentMethodMixed:
+	case PaymentMethodCash, PaymentMethodYape, PaymentMethodPlin, PaymentMethodBim, PaymentMethodOther:
+		return true
+	default:
+		return false
+	}
+}
+
+func validPaymentMethod(method string) bool {
+	if isDirectP2PMethod(method) {
+		return true
+	}
+	switch method {
+	case PaymentMethodDigital, PaymentMethodWallet, PaymentMethodMixed:
 		return true
 	default:
 		return false

@@ -410,6 +410,7 @@ type pendingRequestRow struct {
 	PasajeroID          uuid.UUID
 	PasajeroNombre      string
 	AsientosSolicitados int
+	MetodoPago          string
 	NombreRecogida      *string
 	NombreDestino       *string
 	IntentosConsumidos  int
@@ -424,7 +425,8 @@ type pendingRequestRow struct {
 // 60 segundos de la app no dependa del reloj del telefono.
 const listPendingRequestsSQL = `
 SELECT s.id, s.pasajero_id, (u.nombres || ' ' || u.apellidos),
-       s.asientos_solicitados, s.nombre_recogida, s.nombre_destino,
+       s.asientos_solicitados, COALESCE(s.metodo_pago, 'efectivo'),
+       s.nombre_recogida, s.nombre_destino,
        s.intentos_consumidos, s.expira_at,
        GREATEST(COALESCE(EXTRACT(EPOCH FROM (s.expira_at - NOW()))::int, 0), 0),
        s.created_at
@@ -448,7 +450,7 @@ func (r *Repository) ListPendingRequests(ctx context.Context, viajeID, conductor
 	for rows.Next() {
 		var row pendingRequestRow
 		if err := rows.Scan(
-			&row.ID, &row.PasajeroID, &row.PasajeroNombre, &row.AsientosSolicitados,
+			&row.ID, &row.PasajeroID, &row.PasajeroNombre, &row.AsientosSolicitados, &row.MetodoPago,
 			&row.NombreRecogida, &row.NombreDestino, &row.IntentosConsumidos,
 			&row.ExpiraAt, &row.SegundosRestantes, &row.CreatedAt,
 		); err != nil {

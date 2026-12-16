@@ -60,7 +60,7 @@ data class ScheduledTrip(
     // UUID de reserva del backend (reserva.id). Se usa en los endpoints del Modulo 4;
     // vacio en viajes creados localmente o por el conductor.
     val reservationId: String = "",
-    val paymentCard: String? = null,
+    val paymentMethod: String? = null,
     val passengersSummary: String? = null,
     val seatsCount: Int = 1,
     val pickupChangesUsed: Int = 0,

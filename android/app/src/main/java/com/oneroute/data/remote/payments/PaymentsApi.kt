@@ -14,7 +14,7 @@ interface PaymentsApi {
 
     @GET("wallets/{tipo}/movements")
     suspend fun getWalletMovements(
-        @Path("tipo") tipo: String,
+        @Path("tipo") tipo: String = "comisiones",
         @Query("page") page: Int = 1,
         @Query("limit") limit: Int = 50
     ): Response<ApiResponse<List<WalletMovementDto>>>
@@ -23,31 +23,4 @@ interface PaymentsApi {
     suspend fun rechargeWallet(
         @Body body: RechargeRequestDto
     ): Response<ApiResponse<RechargeDto>>
-
-    @POST("wallets/withdrawals")
-    suspend fun withdrawEarnings(
-        @Body body: WithdrawalRequestDto
-    ): Response<ApiResponse<WithdrawalDto>>
-
-    @POST("payments/{id}/retry")
-    suspend fun retryPayment(
-        @Path("id") pagoId: String,
-        @Body body: RetryPaymentRequestDto = RetryPaymentRequestDto()
-    ): Response<ApiResponse<PaymentResultDto>>
-
-    @POST("payments/{id}/switch-cash")
-    suspend fun switchPaymentToCash(
-        @Path("id") pagoId: String,
-        @Body body: SwitchCashRequestDto = SwitchCashRequestDto()
-    ): Response<ApiResponse<PaymentResultDto>>
-
-    @POST("payments/{id}/confirm-cash")
-    suspend fun confirmCashPayment(
-        @Path("id") pagoId: String
-    ): Response<ApiResponse<PaymentResultDto>>
-
-    @POST("promotions/validate")
-    suspend fun validatePromotion(
-        @Body body: ValidatePromotionRequestDto
-    ): Response<ApiResponse<PromotionValidationDto>>
 }

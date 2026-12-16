@@ -1,19 +1,35 @@
 package com.oneroute.data.model
 
 enum class WalletType(val label: String) {
-    PASAJERO("Saldo Pasajero"),
-    GANANCIAS("Ganancias"),
     COMISIONES("Comisiones")
 }
 
-enum class PaymentKind { MASTERCARD, VISA, GOOGLE_PAY, CASH, WALLET, MIXED }
+enum class PaymentKind(val wireCode: String, val displayLabel: String) {
+    EFECTIVO("efectivo", "Efectivo"),
+    YAPE("yape", "Yape"),
+    PLIN("plin", "Plin"),
+    BIM("bim", "Bim"),
+    OTROS("otros", "Otros");
+
+    companion object {
+        fun fromWire(raw: String?): PaymentKind {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.wireCode == clean || it.displayLabel.lowercase() == clean }
+                ?: EFECTIVO
+        }
+
+        fun labelForWire(raw: String?): String = fromWire(raw).displayLabel
+    }
+}
 
 data class PaymentMethod(
     val id: String,
     val name: String,
     val detail: String,
     val kind: PaymentKind
-)
+) {
+    val wireCode: String get() = kind.wireCode
+}
 
 data class WalletTransaction(
     val id: String,
@@ -21,15 +37,7 @@ data class WalletTransaction(
     val subtitle: String,
     val amount: Double,
     val statusLabel: String,
-    val walletType: WalletType = WalletType.GANANCIAS
-)
-
-data class PendingWalletCredit(
-    val id: String,
-    val tripId: String,
-    val description: String,
-    val amount: Double,
-    val availableInHours: Int = 24
+    val walletType: WalletType = WalletType.COMISIONES
 )
 
 data class EmergencyContact(

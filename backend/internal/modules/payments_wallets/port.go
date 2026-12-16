@@ -134,12 +134,12 @@ func readMinCommissionBalance(ctx context.Context, q dbQuerier) (float64, error)
 		LIMIT 1
 	`, cfgKeyMinCommissionPublish, cfgKeyMinCommissionFallback).Scan(&rawCfg)
 	if cfgErr == nil {
-		return parseConfigFloat(rawCfg, 0.0), nil
+		return parseConfigFloat(rawCfg, 1.0), nil
 	}
 	if errors.Is(cfgErr, pgx.ErrNoRows) {
-		return 0.0, nil
+		return 1.0, nil
 	}
-	return 0.0, db.MapPgError(cfgErr)
+	return 1.0, db.MapPgError(cfgErr)
 }
 
 func (p *Port) HasSufficientCommissionBalance(ctx context.Context, userID uuid.UUID) (bool, error) {
@@ -165,6 +165,9 @@ func (p *Port) HasSufficientCommissionBalance(ctx context.Context, userID uuid.U
 	}
 	if err != nil {
 		return false, db.MapPgError(err)
+	}
+	if minRequired <= 0 {
+		return saldo > 0, nil
 	}
 	return saldo >= minRequired, nil
 }

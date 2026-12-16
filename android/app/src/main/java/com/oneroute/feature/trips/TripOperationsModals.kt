@@ -319,7 +319,6 @@ fun ModifyReservationDialog(
     var newDest by remember(trip.id) { mutableStateOf(trip.destinationDetail) }
     var priceDelta by remember { mutableIntStateOf(-4) }
     var newSeats by remember(trip.id) { mutableIntStateOf(trip.seatsCount) }
-    var paidAlready by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -345,7 +344,7 @@ fun ModifyReservationDialog(
                         if (trip.destinationChangesUsed >= 1) {
                             StatusPill("Ya utilizaste el único cambio de destino permitido", container = DangerContainer, content = DangerRed)
                         } else {
-                            Text("Solo se permite 1 cambio de destino sobre la ruta operativa. Si reduce tarifa, se acredita a tu Saldo Pasajero.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Solo se permite 1 cambio de destino sobre la ruta operativa. La tarifa se recalcula para pago directo con el conductor.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             AppTextField(value = newDest, onValueChange = { newDest = it }, label = "Nuevo destino en ruta", leadingIcon = Icons.Rounded.LocationOn)
                             if (!state.isAuthenticated) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -356,17 +355,10 @@ fun ModifyReservationDialog(
                         }
                     }
                     else -> {
-                        Text("Asientos actuales: ${trip.seatsCount}. Si reduces después de pagar, requiere aprobación del conductor y el saldo queda retenido 24 h.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text("Asientos actuales: ${trip.seatsCount}. Si reduces asientos tras confirmar, requiere aprobación del conductor y la tarifa se recalcula para pago directo.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Nueva cantidad:", style = MaterialTheme.typography.titleSmall)
                             CounterStepper(value = newSeats, onChange = { newSeats = it }, range = 1..4)
-                        }
-                        if (newSeats < trip.seatsCount && !state.isAuthenticated) {
-                            SelectChip(
-                                text = if (paidAlready) "Ya pagado (retención 24 h)" else "Antes de pagar",
-                                selected = paidAlready,
-                                onClick = { paidAlready = !paidAlready }
-                            )
                         }
                     }
                 }
@@ -393,7 +385,7 @@ fun ModifyReservationDialog(
                         val ok = when (mode) {
                             0 -> state.modifyTripPickup(trip.id, newPickup)
                             1 -> state.modifyTripDestination(trip.id, newDest, priceDelta)
-                            else -> state.modifyTripSeats(trip.id, newSeats, paidAlready)
+                            else -> state.modifyTripSeats(trip.id, newSeats, false)
                         }
                         Toast.makeText(context, if (ok) "Modificación aplicada" else "No se pudo aplicar la modificación", Toast.LENGTH_SHORT).show()
                         if (ok) onDismiss()
@@ -416,7 +408,6 @@ fun EarlyFinishDialog(
     val trackingController = LocalTrackingController.current
     var dropoffPoint by remember { mutableStateOf("Av. Javier Prado Este cdra. 24 (GPS actual)") }
     val recalculated = (trip.price * 0.7).toInt().coerceAtLeast(5)
-    val refund = (trip.price - recalculated).coerceAtLeast(0)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -429,9 +420,7 @@ fun EarlyFinishDialog(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Tarifa original: S/ ${trip.price}.00 PEN", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Text("Tarifa recalculada: S/ $recalculated.00 PEN", style = MaterialTheme.typography.titleSmall, color = PrimaryBlue)
-                        if (refund > 0) {
-                            Text("Diferencia acreditada a Saldo Pasajero: +S/ $refund.00 PEN", style = MaterialTheme.typography.labelMedium, color = SuccessGreen)
-                        }
+                        Text("Monto actualizado para pago directo entre pasajero y conductor.", style = MaterialTheme.typography.labelMedium, color = SuccessGreen)
                     }
                 }
             }
@@ -529,7 +518,7 @@ fun NoShowWaitDialog(
                 }
                 AppTextField(value = observations, onValueChange = { observations = it }, label = "Observaciones (opcional)")
                 if (waitExpired) {
-                    StatusPill("Espera vencida: ya puedes declarar No-Show sin cobro digital", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Warning)
+                    StatusPill("Espera vencida: ya puedes declarar No-Show y liberar el asiento", container = WarningContainer, content = WarningAmber, icon = Icons.Rounded.Warning)
                 }
             }
         },

@@ -168,7 +168,7 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         Text("Asientos:", style = MaterialTheme.typography.titleSmall)
                         CounterStepper(value = seatsInput, onChange = { seatsInput = it }, range = 1..trip.seatsLeft.coerceAtLeast(1))
                     }
-                    Text("Método de pago (se cobra al abordar):", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Text("Medio de pago acordado (pago directo al conductor):", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         state.paymentMethods.forEach { pm ->
                             SelectChip(text = pm.name, selected = selectedPayId == pm.id, onClick = { selectedPayId = pm.id })
@@ -185,7 +185,8 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     text = if (state.bookingsBusy) "Enviando..." else "Enviar solicitud",
                     enabled = !state.bookingsBusy && (liveQuote != null || !state.isAuthenticated || bookingsController == null),
                     onClick = {
-                        val methodName = state.paymentMethods.firstOrNull { it.id == selectedPayId }?.name ?: "Pago digital"
+                        val selectedPay = state.paymentMethods.firstOrNull { it.id == selectedPayId }
+                        val methodName = selectedPay?.name ?: "Efectivo"
                         if (bookingsController != null && state.isAuthenticated) {
                             if (pickupDto == null || dropoffDto == null || liveQuote == null) return@PrimaryPillButton
                             bookingsController.createRequest(
@@ -445,7 +446,7 @@ fun TripDetailScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Rounded.Traffic, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(18.dp))
-                                Text("${trip.durationMin} min de trayecto aproximado • Cobro al abordar", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text("${trip.durationMin} min de trayecto aproximado • Pago directo con el conductor", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
                     }

@@ -51,7 +51,7 @@ object MockRepository {
             id = "st1", role = TripRole.PASSENGER, dateTag = "HOY", seatInfo = "Asiento 2A", status = "Confirmado",
             departure = "18:30", arrival = "19:15", origin = "Miraflores", originDetail = "Óvalo de Miraflores",
             destination = "San Isidro", destinationDetail = "Centro Empresarial", durationMin = 45, price = 24,
-            driver = carlos, boardingCode = "#4192", paymentCard = "Tarjeta Débito •• 8912"
+            driver = carlos, boardingCode = "#4192", paymentMethod = "Yape"
         ),
         ScheduledTrip(
             id = "st2", role = TripRole.DRIVER, dateTag = "MAÑANA", seatInfo = "2 de 3 asientos ocupados", status = "Publicado por ti",
@@ -64,7 +64,7 @@ object MockRepository {
     val historyTrips = listOf(
         HistoryTrip("ht1", "Noviembre 2026", "22 Nov", HistoryStatus.COMPLETED, "Completado", 22, "Barranco", "08:15 AM • Parque Municipal", "San Isidro", "09:05 AM • Av. Camino Real", "Valeria P.", "Honda Civic Plateado • 3 acompañantes", 5.0),
         HistoryTrip("ht2", "Noviembre 2026", "19 Nov", HistoryStatus.COMPLETED, "Completado", 20, "Magdalena", "07:50 AM • Plaza Túpac Amaru", "Miraflores", "08:40 AM • Parque Kennedy", "Roberto G.", "Toyota Corolla Blanco • Compartido", null, canRate = true),
-        HistoryTrip("ht3", "Octubre 2026", "28 Oct", HistoryStatus.CANCELLED, "Cancelado por conductor", 18, "Miraflores", "Parque Kennedy", "Surco", "Óvalo Higuereta", "Sistema", "Viaje reembolsado", null, refundNote = "Reembolso del 100% • S/ 18.00 PEN acreditados a Saldo Pasajero"),
+        HistoryTrip("ht3", "Octubre 2026", "28 Oct", HistoryStatus.CANCELLED, "Cancelado por conductor", 18, "Miraflores", "Parque Kennedy", "Surco", "Óvalo Higuereta", "Sistema", "Viaje cancelado sin cobro en app", null, refundNote = null),
         HistoryTrip("ht4", "Octubre 2026", "15 Oct", HistoryStatus.AS_DRIVER, "Como Conductor", 72, "San Miguel", "07:30 AM • Plaza San Miguel", "San Isidro", "08:25 AM • Centro Financiero", "3 pasajeros confirmados", "Cupo completo • Transferido", null)
     )
 
@@ -79,7 +79,7 @@ object MockRepository {
             destinationPoint = "Av. Rivera Navarrete 450",
             seatsRequested = 1,
             estimatedPrice = 24,
-            paymentMethod = "Efectivo al abordar",
+            paymentMethod = "Efectivo",
             status = RideRequestStatus.PENDIENTE,
             attemptsUsed = 0,
             isIncomingForDriver = true,
@@ -113,42 +113,35 @@ object MockRepository {
     )
 
     val supportMessages = listOf(
-        ChatMessage("s1", true, "Hola, ayer completé un viaje como conductor hacia San Isidro pero veo pendiente el abono en mi billetera de ganancias.", "11:22 hrs"),
-        ChatMessage("s2", false, "¡Hola! Con gusto reviso tu cuenta en este momento mientras consulto la liquidación.", "11:23 hrs"),
-        ChatMessage("s3", false, "Validado para abono hoy a las 15:00 hrs", "11:24 hrs", ChatMessageType.TRIP_SUMMARY, "VIAJE ID #VF-8821|23 Noviembre • 08:15 hrs|Miraflores|San Isidro|S/ 72.00"),
-        ChatMessage("s4", false, "He verificado que tu depósito de S/ 72.00 PEN ya está programado a tu cuenta CCI sin comisión adicional.", "11:25 hrs")
+        ChatMessage("s1", true, "Hola, ayer completé un viaje como conductor hacia San Isidro y quiero confirmar el descuento de mi comisión.", "11:22 hrs"),
+        ChatMessage("s2", false, "¡Hola! Con gusto reviso tu billetera de comisiones en este momento.", "11:23 hrs"),
+        ChatMessage("s3", false, "Comisión del 5% validada correctamente", "11:24 hrs", ChatMessageType.TRIP_SUMMARY, "VIAJE ID #VF-8821|23 Noviembre • 08:15 hrs|Miraflores|San Isidro|S/ 72.00"),
+        ChatMessage("s4", false, "Se descontó S/ 3.60 PEN (5%) de tu billetera de comisiones. El pasajero te pagó directamente el monto completo.", "11:25 hrs")
     )
 
     val notifications = listOf(
         NotificationItem("n1", "¡Nueva solicitud entrante!", "Lucía Paredes solicita 1 asiento en tu ruta Surco → San Isidro (60 s para responder).", "Hace 1 min", "Hoy", NotificationCategory.TRIPS, NotificationKind.TRIP, false, "Responder", "Ver viaje"),
-        NotificationItem("n2", "Abono a Ganancias", "Se acreditaron +S/ 72.00 PEN netos en tu billetera de ganancias por tus viajes compartidos.", "Hace 2 h", "Hoy", NotificationCategory.PAYMENTS, NotificationKind.PAYMENT, false, "Ver Billetera"),
+        NotificationItem("n2", "Recarga de comisiones", "Se acreditaron +S/ 50.00 PEN en tu billetera de comisiones de conductor.", "Hace 2 h", "Hoy", NotificationCategory.PAYMENTS, NotificationKind.PAYMENT, false, "Ver Billetera"),
         NotificationItem("n3", "Calificación de 5 estrellas", "\"Excelente conductor, muy puntual y auto impecable.\" — Sofía Morales", "Hace 4 h", "Hoy", NotificationCategory.TRIPS, NotificationKind.RATING, false),
         NotificationItem("n4", "Documentación aprobada", "Tu SOAT y Licencia han sido validados correctamente.", "Ayer, 16:40", "Ayer", NotificationCategory.SYSTEM, NotificationKind.DOCUMENT, true)
     )
 
     val paymentMethods = listOf(
-        PaymentMethod("pm1", "Mastercard Débito", "Terminada en ••8912", PaymentKind.MASTERCARD),
-        PaymentMethod("pm2", "Visa Digital", "Terminada en ••3401", PaymentKind.VISA),
-        PaymentMethod("pm3", "Google Pay", "1 toque con autenticación biométrica", PaymentKind.GOOGLE_PAY),
-        PaymentMethod("pm4", "Efectivo al abordar", "Pago directo al conductor (requiere confirmación)", PaymentKind.CASH),
-        PaymentMethod("pm5", "Saldo Billetera Pasajero", "Usa tu crédito interno de viajes futuros", PaymentKind.WALLET),
-        PaymentMethod("pm6", "Pago Mixto (Saldo + Digital/Efectivo)", "Combina saldo interno con tarjeta o efectivo", PaymentKind.MIXED)
+        PaymentMethod("pm_efectivo", "Efectivo", "Pago directo al abordar en S/", PaymentKind.EFECTIVO),
+        PaymentMethod("pm_yape", "Yape", "Transferencia directa al conductor", PaymentKind.YAPE),
+        PaymentMethod("pm_plin", "Plin", "Transferencia directa al conductor", PaymentKind.PLIN),
+        PaymentMethod("pm_bim", "Bim", "Billetera móvil directa al conductor", PaymentKind.BIM),
+        PaymentMethod("pm_otros", "Otros", "Acordado directamente con el conductor", PaymentKind.OTROS)
     )
 
     val walletTransactions = listOf(
-        WalletTransaction("w1", "Viaje Miraflores → San Isidro", "Ganancia neta digital • Hace 2 h", 48.0, "Exitoso", WalletType.GANANCIAS),
-        WalletTransaction("w2", "Viaje Surco → San Isidro", "2 pasajeros • Ayer", 72.0, "Exitoso", WalletType.GANANCIAS),
-        WalletTransaction("w3", "Retiro CCI a BCP ••4109", "Transferencia • 19 Nov", -200.0, "Exitoso", WalletType.GANANCIAS),
-        WalletTransaction("w4", "Reembolso por reducción de ruta", "Crédito interno • Ayer", 15.0, "Disponible", WalletType.PASAJERO),
-        WalletTransaction("w5", "Uso de saldo en reserva", "Miraflores → San Isidro • Hoy", -10.0, "Aplicado", WalletType.PASAJERO),
-        WalletTransaction("w6", "Recarga Yape / Plin", "Billetera de comisiones • Ayer", 50.0, "Exitoso", WalletType.COMISIONES),
-        WalletTransaction("w7", "Comisión viaje en efectivo (10%)", "Reserva #4102 • Hoy", -15.0, "Descontado", WalletType.COMISIONES)
+        WalletTransaction("w1", "Recarga Yape", "Billetera de comisiones • Ayer", 50.0, "Disponible", WalletType.COMISIONES),
+        WalletTransaction("w2", "Comisión viaje (5%) - Yape", "Miraflores → San Isidro • Hace 2 h", -3.6, "Debitado", WalletType.COMISIONES),
+        WalletTransaction("w3", "Comisión viaje (5%) - Efectivo", "Reserva #4102 • Hoy", -1.2, "Debitado", WalletType.COMISIONES)
     )
 
-    const val INITIAL_PASSENGER_BALANCE = 45.0
-    const val INITIAL_EARNINGS_BALANCE = 845.0
     const val INITIAL_COMMISSION_BALANCE = 35.0
-    const val INITIAL_BALANCE = INITIAL_EARNINGS_BALANCE
+    const val INITIAL_BALANCE = INITIAL_COMMISSION_BALANCE
 
     val emergencyContacts = listOf(
         EmergencyContact("ec1", "Elena Mendoza", "Madre", "+51 987 111 222", isPrimary = true),
@@ -185,7 +178,7 @@ object MockRepository {
     )
 
     val faqTopics = listOf(
-        FaqTopic("Pagos, Billetera y Reembolsos", "3 billeteras, recargas y retiros", 8),
+        FaqTopic("Pagos directos y Comisiones", "Pago acordado con el conductor y comisión 5%", 8),
         FaqTopic("Reservas, Cancelaciones y Rutas", "Hold de 60 s, cambios y no-show", 12),
         FaqTopic("Seguridad, Verificación y Confianza", "SOS, DNI y reportes inmutables", 6),
         FaqTopic("Cuenta, Vehículo y Documentos", "SOAT, licencias y tarjeta de propiedad", 5),
@@ -193,7 +186,7 @@ object MockRepository {
     )
 
     val faqArticles = listOf(
-        FaqArticle("faq1", "Reembolsos", "¿Cómo funciona el reembolso si el conductor cancela?", popular = true),
+        FaqArticle("faq1", "Pagos y Comisiones", "¿Cómo funcionan los pagos directos y la comisión del 5%?", popular = true),
         FaqArticle("faq2", "Encuentros", "¿Qué hacer si un pasajero no se presenta en el punto de encuentro?"),
         FaqArticle("faq3", "Validación", "¿Cómo puedo verificar los documentos de mi vehículo?"),
         FaqArticle("faq4", "Equipaje", "¿Puedo llevar equipaje grande o bicicleta plegable?")

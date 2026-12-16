@@ -73,6 +73,7 @@ import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.core.theme.DangerRed
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.LaunchedEffect
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -172,17 +173,22 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             IconBubble(Icons.Rounded.Payments, size = 48, container = PrimaryBlue, tint = Color.White)
                         }
 
+                        val rateLabel = if (state.commissionRatePercent % 1.0 == 0.0) {
+                            state.commissionRatePercent.toInt().toString()
+                        } else {
+                            String.format(Locale.US, "%.2f", state.commissionRatePercent)
+                        }
                         Surface(color = CardSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 BreakdownRow(Icons.Rounded.Payments, "Tarifa definida por ti", "${draft.seats} × S/ ${draft.pricePerSeat}.00 PEN")
-                                BreakdownRow(Icons.Rounded.Verified, "Comisión de plataforma", "10% (según método de cobro)")
+                                BreakdownRow(Icons.Rounded.Verified, "Comisión de plataforma", "${rateLabel}% (descontado de tu Billetera de Comisiones)")
                                 BreakdownRow(Icons.Rounded.LocalGasStation, "Modo de aceptación", if (draft.autoAccept) "Automática (GPS confiable)" else "Manual (60 s)")
                                 BreakdownRow(Icons.Rounded.Eco, "Impacto ambiental", "~8.6 kg CO₂ evitados")
                             }
                         }
 
                         Text(
-                            "Tus cobros digitales se acreditan en tu Billetera de Ganancias en PEN.",
+                            "Los pasajeros te pagan directamente (Efectivo, Yape, Plin, Bim u Otros). La plataforma descuenta ${rateLabel}% de tu Billetera de Comisiones.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

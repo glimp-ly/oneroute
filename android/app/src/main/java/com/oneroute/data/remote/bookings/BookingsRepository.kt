@@ -9,6 +9,7 @@ import com.oneroute.data.model.AvailableTrip
 import com.oneroute.data.model.Driver
 import com.oneroute.data.model.HistoryStatus
 import com.oneroute.data.model.HistoryTrip
+import com.oneroute.data.model.PaymentKind
 import com.oneroute.data.model.RideRequest
 import com.oneroute.data.model.RideRequestStatus
 import com.oneroute.data.model.ScheduledTrip
@@ -66,12 +67,18 @@ class BookingsRepository(
         tripId: String,
         pickup: PointRequestDto,
         destination: PointRequestDto,
-        seats: Int
+        seats: Int,
+        metodoPago: String = "efectivo"
     ): ApiResult<BookingRequestResultDto> =
         safeApiCall(gson) {
             api.createRequest(
                 tripId,
-                CreateBookingRequestDto(recogida = pickup, destino = destination, asientos = seats)
+                CreateBookingRequestDto(
+                    recogida = pickup,
+                    destino = destination,
+                    asientos = seats,
+                    metodoPago = PaymentKind.fromWire(metodoPago).wireCode
+                )
             )
         }
 
@@ -236,7 +243,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                     verified = r.conductor.verificado
                 ),
                 boardingCode = r.codigo,
-                paymentCard = "Pago al abordar (PEN)",
+                paymentMethod = PaymentKind.labelForWire(r.metodoPago),
                 seatsCount = r.asientosReservados,
                 pickupChangesUsed = r.cambiosRecogidaUsados,
                 destinationChangesUsed = r.cambiosDestinoUsados,
@@ -257,7 +264,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                 destinationPoint = r.nombreDestino,
                 seatsRequested = r.asientosReservados,
                 estimatedPrice = r.precioTotal.roundToInt(),
-                paymentMethod = "Pago al abordar",
+                paymentMethod = PaymentKind.labelForWire(r.metodoPago),
                 status = RideRequestStatus.ACEPTADA_HOLD,
                 attemptsUsed = 0,
                 maxAttempts = 3,
@@ -285,7 +292,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                 destinationPoint = s.nombreDestino,
                 seatsRequested = s.asientosSolicitados,
                 estimatedPrice = 0,
-                paymentMethod = "Pago al abordar",
+                paymentMethod = PaymentKind.labelForWire(s.metodoPago),
                 status = mappedStatus,
                 attemptsUsed = s.intentosConsumidos,
                 maxAttempts = s.maxIntentos.coerceAtLeast(3),

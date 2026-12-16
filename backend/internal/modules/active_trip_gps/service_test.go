@@ -749,7 +749,7 @@ func TestHandleWSMessageGPSPing(t *testing.T) {
 
 // Dada una reserva confirmada sin fila previa en pago, Cuando se confirma el
 // abordaje, Entonces BoardPassenger invoca SettleRidePayment con el monto de la
-// reserva y metodo digital por defecto.
+// reserva y metodo efectivo por defecto.
 func TestBoardPassengerSinPagoPrevio(t *testing.T) {
 	reserva := reservaDePrueba("confirmada")
 	reserva.PrecioTotal = 45.50
@@ -769,11 +769,29 @@ func TestBoardPassengerSinPagoPrevio(t *testing.T) {
 	if wallet.settleCmd == nil {
 		t.Fatal("SettleRidePayment no fue invocado")
 	}
-	if wallet.settleCmd.Amount != 45.50 || wallet.settleCmd.MetodoOriginal != "digital" || wallet.settleCmd.Currency != monedaPEN {
+	if wallet.settleCmd.Amount != 45.50 || wallet.settleCmd.MetodoOriginal != "efectivo" || wallet.settleCmd.Currency != monedaPEN {
 		t.Fatalf("comando de liquidacion inesperado: %+v", wallet.settleCmd)
 	}
-	if respuesta.MontoTotal != 45.50 || respuesta.Estado != "en_curso" || respuesta.EstadoPago != "pagado" {
+	if respuesta.MontoTotal != 45.50 || respuesta.Estado != "en_curso" || respuesta.EstadoPago != "pagado" || respuesta.MetodoPago != "efectivo" {
 		t.Fatalf("respuesta de abordaje inesperada: %+v", respuesta)
+	}
+}
+
+func TestRateReservationRechazaPropinaEnApp(t *testing.T) {
+	repo := &fakeRepo{reserva: reservaDePrueba("completada")}
+	svc, _, _, _, _, _, _ := servicioDePrueba(repo)
+
+	_, err := svc.RateReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, RateRequest{
+		Puntuacion:    5,
+		PropinaMonto:  10,
+		PropinaMetodo: "billetera",
+		ClientEventID: uuid.New().String(),
+	})
+	if err == nil {
+		t.Fatal("se esperaba rechazo cuando se intenta enviar propina in-app")
+	}
+	if repo.calificacion != nil {
+		t.Fatal("no se debia guardar calificacion cuando se rechaza la propina in-app")
 	}
 }
 
@@ -984,27 +1002,29 @@ func TestEarlyFinishMultiAsientoYGuardiaDePago(t *testing.T) {
 	})
 }
 
-// Dada una reserva aun en_curso, Cuando el pasajero envia una propina al
-// calificar, Entonces se rechaza con 409 TIP_NOT_ALLOWED antes de cobrar.
+// Dada una reserva con intento de propina in-app, Cuando se envia calificacion,
+// Entonces se rechaza porque las propinas son directas al conductor fuera de la app.
 func TestRateReservationPropinaRequiereCompletada(t *testing.T) {
-	repo := &fakeRepo{reserva: reservaDePrueba("en_curso")}
-	svc, _, _, wallet, _, _, _ := servicioDePrueba(repo)
+	for _, estado := range []string{"en_curso", "completada"} {
+		repo := &fakeRepo{reserva: reservaDePrueba(estado)}
+		svc, _, _, wallet, _, _, _ := servicioDePrueba(repo)
 
-	_, err := svc.RateReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, RateRequest{
-		Puntuacion:    5,
-		PropinaMonto:  10,
-		PropinaMetodo: "digital",
-		ClientEventID: uuid.New().String(),
-	})
-	if err == nil {
-		t.Fatal("se esperaba rechazo 409 al enviar propina en reserva en_curso")
-	}
-	var appErr *httpx.AppError
-	if !errors.As(err, &appErr) || appErr.Status != http.StatusConflict || appErr.Code != "TIP_NOT_ALLOWED" {
-		t.Fatalf("error inesperado: %v", err)
-	}
-	if wallet.tipCmd != nil || repo.calificacion != nil {
-		t.Fatal("no debia procesarse propina ni insertar calificacion")
+		_, err := svc.RateReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, RateRequest{
+			Puntuacion:    5,
+			PropinaMonto:  10,
+			PropinaMetodo: "digital",
+			ClientEventID: uuid.New().String(),
+		})
+		if err == nil {
+			t.Fatalf("se esperaba rechazo 422 al enviar propina in-app en estado %s", estado)
+		}
+		var appErr *httpx.AppError
+		if !errors.As(err, &appErr) || appErr.Status != http.StatusUnprocessableEntity || appErr.Code != "VALIDATION_ERROR" {
+			t.Fatalf("error inesperado: %v", err)
+		}
+		if wallet.tipCmd != nil || repo.calificacion != nil {
+			t.Fatal("no debia procesarse propina ni insertar calificacion")
+		}
 	}
 }
 

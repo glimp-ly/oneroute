@@ -4,12 +4,18 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import com.oneroute.core.network.ApiResponse
+import com.oneroute.core.network.ApiResult
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -90,14 +96,12 @@ class TrackingRemoteDtosTest {
     }
 
     @Test
-    fun rateRequest_usesSnakeCaseFieldsAndClientEventId() {
+    fun rateRequest_usesSnakeCaseFieldsAndOmitsTipFields() {
         val request = RateReservationRequestDto(
             puntuacion = 5,
-            etiquetas = listOf("Conducción segura", "Muy puntual"),
+            etiquetas = listOf("Conduccion segura", "Muy puntual"),
             comentario = "Viaje tranquilo",
-            esAnonima = true,
-            propinaMonto = 10.0,
-            propinaMetodo = "billetera"
+            esAnonima = true
         )
 
         UUID.fromString(request.clientEventId)
@@ -105,9 +109,46 @@ class TrackingRemoteDtosTest {
         assertEquals(5, json.get("puntuacion").asInt)
         assertEquals(2, json.getAsJsonArray("etiquetas").size())
         assertTrue(json.get("es_anonima").asBoolean)
-        assertEquals(10.0, json.get("propina_monto").asDouble, 0.0001)
-        assertEquals("billetera", json.get("propina_metodo").asString)
+        assertFalse(json.has("propina_monto"))
+        assertFalse(json.has("propina_metodo"))
         assertEquals(request.clientEventId, json.get("client_event_id").asString)
+    }
+
+    @Test
+    fun trackingRepository_rateReservation_alwaysOmitsTipFieldsInPayload() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"success":true,"data":{"calificacion_id":"cal-1","publicada":true,"estado":"publicada"}}"""
+                )
+            )
+            val retrofit = Retrofit.Builder()
+                .baseUrl(server.url("/api/v1/"))
+                .addConverterFactory(GsonConverterFactory.create(gson))
+                .build()
+            val repo = TrackingRepository(retrofit.create(TrackingApi::class.java), gson)
+
+            val result = repo.rateReservation(
+                reservationId = "res-9",
+                puntuacion = 5,
+                etiquetas = listOf("Puntual"),
+                comentario = "Excelente",
+                esAnonima = false,
+                propinaMonto = 10.0
+            )
+            assertTrue(result is ApiResult.Success)
+
+            val recorded = server.takeRequest()
+            assertEquals("/api/v1/reservations/res-9/rate", recorded.path)
+            val bodyJson = JsonParser.parseString(recorded.body.readUtf8()).asJsonObject
+            assertEquals(5, bodyJson.get("puntuacion").asInt)
+            assertFalse(bodyJson.has("propina_monto"))
+            assertFalse(bodyJson.has("propina_metodo"))
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

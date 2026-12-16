@@ -387,7 +387,7 @@ func (p *Port) SettleRidePayment(ctx context.Context, tx pgx.Tx, cmd contracts.S
 
 	method := normalizePaymentMethod(cmd.MetodoOriginal)
 	if method == "" {
-		method = PaymentMethodDigital
+		method = PaymentMethodCash
 	}
 	if !validPaymentMethod(method) {
 		return nil, httpx.Validation("Metodo de pago invalido.", map[string]string{"metodo_original": cmd.MetodoOriginal})
@@ -515,12 +515,14 @@ func (p *Port) settleRidePaymentInTx(
 	}
 
 	estado := "pagado"
-	if chargeStatus == "failed" {
+	finalMethod := effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
+	if isDirectP2PMethod(method) {
+		finalMethod = method
+	} else if chargeStatus == "failed" {
 		estado = "fallido"
 	} else if cashAmount > 0.005 {
 		estado = "pendiente"
 	}
-	finalMethod := effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
 	if total <= 0 {
 		finalMethod = method
 	}
@@ -610,7 +612,16 @@ func (p *Port) settleRidePaymentInTx(
 		clientEvent = nil
 	}
 
-	if cashAmount > 0.005 {
+	if isDirectP2PMethod(method) {
+		if total > 0.005 {
+			if err := insertPaymentAttempt(
+				ctx, tx, pagoID, attemptNumber, method, "directo", "", clientEvent,
+				cashAmount, "exitoso", "", nil,
+			); err != nil {
+				return nil, err
+			}
+		}
+	} else if cashAmount > 0.005 {
 		var authorizedBy *uuid.UUID
 		if err := insertPaymentAttempt(
 			ctx, tx, pagoID, attemptNumber, PaymentMethodCash, "", "", clientEvent,
@@ -621,7 +632,11 @@ func (p *Port) settleRidePaymentInTx(
 	}
 
 	if estado == "pagado" {
-		if err := p.applyRideAccounting(ctx, tx, pagoID, snap, gross, walletAmount, digitalAmount, cashAmount); err != nil {
+		origenPago := method
+		if !isDirectP2PMethod(method) {
+			origenPago = effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
+		}
+		if err := p.applyRideAccounting(ctx, tx, pagoID, snap, origenPago, gross, walletAmount, digitalAmount, cashAmount); err != nil {
 			return nil, err
 		}
 	}
@@ -1102,7 +1117,7 @@ func (p *Port) retryPayment(ctx context.Context, pdb paymentDB, pagoID, userID u
 
 		if newState == "pagado" {
 			if err := p.applyRideAccounting(
-				ctx, tx, pagoID, snap, payment.MontoBruto,
+				ctx, tx, pagoID, snap, effectivePaymentMethod(payment.MontoBilletera, digitalAmount, payment.MontoEfectivo), payment.MontoBruto,
 				payment.MontoBilletera, digitalAmount, payment.MontoEfectivo,
 			); err != nil {
 				return err
@@ -1236,7 +1251,7 @@ func (p *Port) ConfirmCashPayment(ctx context.Context, pagoID, userID uuid.UUID)
 		switch payment.TipoConcepto {
 		case "reserva_inicial":
 			if err := p.applyRideAccounting(
-				ctx, tx, pagoID, snap, payment.MontoBruto,
+				ctx, tx, pagoID, snap, effectivePaymentMethod(payment.MontoBilletera, payment.MontoDigital, payment.MontoEfectivo), payment.MontoBruto,
 				payment.MontoBilletera, payment.MontoDigital, payment.MontoEfectivo,
 			); err != nil {
 				return err
@@ -1351,9 +1366,11 @@ func splitPayment(ctx context.Context, q db.DBTX, pasajeroID uuid.UUID, method s
 		return 0, 0, 0, nil
 	}
 
-	switch method {
-	case PaymentMethodCash:
+	if isDirectP2PMethod(method) {
 		return 0, 0, total, nil
+	}
+
+	switch method {
 	case PaymentMethodDigital:
 		return 0, total, 0, nil
 	case PaymentMethodWallet:
@@ -1476,8 +1493,12 @@ func (p *Port) applyRideAccounting(
 	q db.DBTX,
 	pagoID uuid.UUID,
 	snap *reservationSnapshot,
+	origenPago string,
 	gross, walletAmount, digitalAmount, cashAmount float64,
 ) error {
+	if strings.TrimSpace(origenPago) == "" {
+		origenPago = effectivePaymentMethod(walletAmount, digitalAmount, cashAmount)
+	}
 	var alreadyExists bool
 	if err := q.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM comision_viaje WHERE pago_id = $1)
@@ -1508,7 +1529,7 @@ func (p *Port) applyRideAccounting(
 			)
 			VALUES ($1, $2, $3, $4, $5, 0, 0, 0, 0, 0, $6, 'pagada')
 		`, uuid.New(), snap.ViajeID, snap.ReservaID, pagoID, snap.ConductorID,
-			effectivePaymentMethod(walletAmount, digitalAmount, cashAmount))
+			origenPago)
 		return db.MapPgError(err)
 	}
 
@@ -1546,10 +1567,11 @@ func (p *Port) applyRideAccounting(
 		if err := ensureWalletRow(ctx, q, snap.ConductorID, snap.MonedaID, WalletTypeCommissions, true); err != nil {
 			return err
 		}
+		movementDesc := fmt.Sprintf("Comision de viaje (%s%%) - pago acordado: %s", formatCommissionPercent(rate), origenPago)
 		movementID, err := applyWalletMovement(
 			ctx, q, snap.ConductorID, WalletTypeCommissions,
 			"comision", "salida", commissionFromCommissionsWallet,
-			"pago", pagoID, "Comision de viaje cobrado en efectivo",
+			"pago", pagoID, movementDesc,
 		)
 		if err != nil {
 			return err
@@ -1583,10 +1605,18 @@ func (p *Port) applyRideAccounting(
 		moneyString(commission),
 		moneyString(commissionFromNonCash),
 		moneyString(commissionFromCommissionsWallet),
-		effectivePaymentMethod(walletAmount, digitalAmount, cashAmount),
+		origenPago,
 		linkedMovement,
 	)
 	return db.MapPgError(err)
+}
+
+func formatCommissionPercent(rate float64) string {
+	rounded := roundMoney(rate)
+	if math.Abs(rounded-math.Round(rounded)) < 0.005 {
+		return fmt.Sprintf("%.0f", rounded)
+	}
+	return fmt.Sprintf("%.2f", rounded)
 }
 
 func paymentResultToContract(dto *PaymentResultDTO) *contracts.SettlePaymentResult {

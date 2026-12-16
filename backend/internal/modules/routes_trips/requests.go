@@ -34,6 +34,16 @@ func (s *Service) AcceptRequest(ctx context.Context, conductorID, solicitudID uu
 	if s.booking == nil {
 		return nil, httpx.Internal(errors.New("routes_trips: BookingPort no configurado"))
 	}
+	if s.wallet != nil {
+		suficiente, err := s.wallet.HasSufficientCommissionBalance(ctx, conductorID)
+		if err != nil {
+			return nil, err
+		}
+		if !suficiente {
+			return nil, httpx.CommissionBalanceLow(
+				"Tu billetera de comisiones no alcanza el saldo minimo para aceptar solicitudes de viaje.")
+		}
+	}
 
 	holdTTL := int(s.repo.ConfigFloat(ctx, claveHoldSegundos, holdSegundosFallback))
 	if holdTTL <= 0 {

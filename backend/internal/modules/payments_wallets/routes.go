@@ -16,7 +16,7 @@ func (h *Handler) RegisterRoutes(r chi.Router, mw *auth.Middleware) {
 
 		api.Get("/wallets", h.handleGetWallets)
 		api.Get("/wallets/{tipo}/movements", h.handleListMovements)
-		api.Post("/wallets/recharges", h.handleRecharge)
+		api.With(mw.RequireApprovedDriver).Post("/wallets/recharges", h.handleRecharge)
 		api.With(mw.RequireApprovedDriver).Post("/wallets/withdrawals", h.handleWithdraw)
 
 		api.Post("/payments/{id}/retry", h.handleRetryPayment)

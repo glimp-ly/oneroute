@@ -20,11 +20,10 @@ class PaymentsRepository(
         safeApiCall(gson) { api.getWallets() }
 
     suspend fun getMovements(
-        tipo: String,
         page: Int = 1,
         limit: Int = 50
     ): ApiResult<List<WalletMovementDto>> {
-        return when (val res = safeApiCall(gson) { api.getWalletMovements(tipo, page, limit) }) {
+        return when (val res = safeApiCall(gson) { api.getWalletMovements("comisiones", page, limit) }) {
             is ApiResult.Success -> res
             is ApiResult.Failure -> {
                 if (res.error.code == "EMPTY_RESPONSE") ApiResult.Success(emptyList()) else res
@@ -33,14 +32,13 @@ class PaymentsRepository(
     }
 
     suspend fun rechargeWallet(
-        tipo: String,
         monto: Double,
-        proveedor: String? = "yape_mock",
+        proveedor: String? = "yape",
         clientEventId: String? = UUID.randomUUID().toString()
     ): ApiResult<RechargeDto> = safeApiCall(gson) {
         api.rechargeWallet(
             RechargeRequestDto(
-                tipo = tipo.trim().lowercase(Locale.ROOT),
+                tipo = "comisiones",
                 monto = monto,
                 proveedor = proveedor?.trim()?.takeIf { it.isNotEmpty() },
                 clientEventId = clientEventId
@@ -48,67 +46,7 @@ class PaymentsRepository(
         )
     }
 
-    suspend fun withdrawEarnings(
-        monto: Double,
-        metodoRetiro: String,
-        entidadFinanciera: String? = null,
-        cuentaEnmascarada: String? = null
-    ): ApiResult<WithdrawalDto> = safeApiCall(gson) {
-        api.withdrawEarnings(
-            WithdrawalRequestDto(
-                monto = monto,
-                metodoRetiro = metodoRetiro.trim().lowercase(Locale.ROOT),
-                entidadFinanciera = entidadFinanciera?.trim()?.takeIf { it.isNotEmpty() },
-                cuentaEnmascarada = cuentaEnmascarada?.trim()?.takeIf { it.isNotEmpty() }
-            )
-        )
-    }
-
-    suspend fun retryPayment(
-        pagoId: String,
-        simulatedOutcome: String? = null,
-        promoCode: String? = null,
-        clientEventId: String? = UUID.randomUUID().toString()
-    ): ApiResult<PaymentResultDto> = safeApiCall(gson) {
-        api.retryPayment(
-            pagoId = pagoId,
-            body = RetryPaymentRequestDto(
-                simulatedOutcome = simulatedOutcome?.trim()?.takeIf { it.isNotEmpty() },
-                promoCode = promoCode?.trim()?.takeIf { it.isNotEmpty() },
-                clientEventId = clientEventId
-            )
-        )
-    }
-
-    suspend fun switchToCash(
-        pagoId: String,
-        motivo: String? = null
-    ): ApiResult<PaymentResultDto> = safeApiCall(gson) {
-        api.switchPaymentToCash(
-            pagoId = pagoId,
-            body = SwitchCashRequestDto(motivo = motivo?.trim()?.takeIf { it.isNotEmpty() })
-        )
-    }
-
-    suspend fun confirmCash(pagoId: String): ApiResult<PaymentResultDto> =
-        safeApiCall(gson) { api.confirmCashPayment(pagoId) }
-
-    suspend fun validatePromotion(
-        codigo: String,
-        monto: Double? = null,
-        reservaId: String? = null
-    ): ApiResult<PromotionValidationDto> = safeApiCall(gson) {
-        api.validatePromotion(
-            ValidatePromotionRequestDto(
-                codigo = codigo.trim().uppercase(Locale.ROOT),
-                reservaId = reservaId?.trim()?.takeIf { it.isNotEmpty() },
-                monto = monto?.takeIf { it > 0.0 }
-            )
-        )
-    }
-
     fun toWalletTransaction(dto: WalletMovementDto): WalletTransaction {
-        val walletType = mapWalletType(dto.tipoBilletera)
         val isDebit = dto.direccion.lowercase(Locale.ROOT) in setOf("salida", "debito", "egreso")
         val signedAmount = if (isDebit) -abs(dto.monto) else abs(dto.monto)
         val title = dto.descripcion?.trim()?.takeIf { it.isNotEmpty() }
@@ -130,7 +68,7 @@ class PaymentsRepository(
             subtitle = subtitle,
             amount = signedAmount,
             statusLabel = statusLabel,
-            walletType = walletType
+            walletType = WalletType.COMISIONES
         )
     }
 }
@@ -138,19 +76,9 @@ class PaymentsRepository(
 private val limaZone = ZoneId.of("America/Lima")
 private val movementDateFmt = DateTimeFormatter.ofPattern("dd/MM HH:mm")
 
-private fun mapWalletType(raw: String): WalletType = when (raw.lowercase(Locale.ROOT)) {
-    "pasajero" -> WalletType.PASAJERO
-    "comisiones" -> WalletType.COMISIONES
-    else -> WalletType.GANANCIAS
-}
-
 private fun formatMovementTypeLabel(raw: String): String = when (raw.lowercase(Locale.ROOT)) {
-    "recarga" -> "Recarga"
-    "retiro" -> "Retiro de ganancias"
-    "pago_viaje", "pago" -> "Pago de viaje"
-    "ganancia_viaje", "ganancia" -> "Ganancia de viaje"
-    "comision", "comision_efectivo", "comision_digital" -> "Comision de servicio"
-    "reembolso", "credito_retenido" -> "Reembolso"
+    "recarga" -> "Recarga de comisiones"
+    "comision", "comision_efectivo", "comision_digital" -> "Comision por viaje"
     "ajuste" -> "Ajuste de saldo"
     else -> raw.replace('_', ' ').replaceFirstChar {
         if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString()

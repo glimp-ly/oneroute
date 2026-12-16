@@ -483,8 +483,14 @@ fun HelpCenterScreen(state: AppState, nav: AppNavigator) {
                             Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = TextSecondary)
                         }
                         if (expanded) {
+                            val previewText = when (faq.id) {
+                                "faq1" -> "Los pasajeros acuerdan pago directo al conductor (Efectivo, Yape, Plin, Bim u Otros). Solo el conductor usa su Billetera de Comisiones (5% por reserva confirmada)."
+                                "faq2" -> "Al llegar al punto de encuentro hay 5 minutos de espera inicial (ampliable). Si el pasajero no llega, puedes declarar No-Show y liberar el asiento."
+                                "faq3" -> "Sube tu DNI, licencia, SOAT y tarjeta de propiedad en Perfil para habilitar el modo conductor."
+                                else -> "Coordina equipaje o mascotas por el chat del viaje segun las preferencias publicadas por el conductor."
+                            }
                             Text(
-                                "Si cancelas con mas de 60 minutos de anticipacion recibes 100% de reembolso automatico. Toca abajo para ver toda la guia.",
+                                previewText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

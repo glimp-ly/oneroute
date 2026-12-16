@@ -124,7 +124,8 @@ fun AppMenuDrawerContent(
                     current == Route.MapPointPicker ||
                     current == Route.PublishPreview ||
                     current is Route.PublishConfirmation ||
-                    current == Route.VehicleRegistration
+                    current == Route.VehicleRegistration ||
+                    current == Route.WalletPayments
             }
             if (invalidForNewRole) {
                 onClose()
@@ -247,12 +248,14 @@ fun AppMenuDrawerContent(
                     selected = current == Route.Profile,
                     onClick = { onClose(); nav.selectTab(MainTab.PERFIL) }
                 )
-                DrawerMenuItem(
-                    label = "Billeteras y pagos",
-                    icon = Icons.Rounded.AccountBalanceWallet,
-                    selected = current == Route.WalletPayments,
-                    onClick = { onClose(); nav.navigate(Route.WalletPayments) }
-                )
+                if (isApprovedDriver) {
+                    DrawerMenuItem(
+                        label = "Billetera de comisiones",
+                        icon = Icons.Rounded.AccountBalanceWallet,
+                        selected = current == Route.WalletPayments,
+                        onClick = { onClose(); nav.navigate(Route.WalletPayments) }
+                    )
+                }
                 DrawerMenuItem(
                     label = "Documentos y DNI",
                     icon = Icons.Rounded.VerifiedUser,

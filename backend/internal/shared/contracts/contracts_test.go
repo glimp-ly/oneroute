@@ -467,7 +467,7 @@ func TestDTOJSONRoundTripAndSnakeCaseKeys(t *testing.T) {
 			expectedKeys: []string{
 				"reserva_id", "codigo", "solicitud_id", "viaje_id",
 				"pasajero_id", "estado", "asientos_reservados",
-				"precio_total", "hold_expira_at",
+				"precio_total", "metodo_pago", "hold_expira_at",
 			},
 		},
 		{

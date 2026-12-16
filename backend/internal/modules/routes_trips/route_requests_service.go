@@ -223,6 +223,7 @@ func (s *Service) CreateRouteRequest(ctx context.Context, creatorID uuid.UUID, r
 			NumeroOrden:        1,
 			EsCreador:          true,
 			Asientos:           req.Asientos,
+			MetodoPago:         req.MetodoPago,
 			Recogida:           originPt,
 			Destino:            destPt,
 			NombreRecogida:     origenNombre,
@@ -380,6 +381,7 @@ func (s *Service) JoinRouteRequest(ctx context.Context, pasajeroID, solicitudRut
 			NumeroOrden:        nuevoOrden,
 			EsCreador:          false,
 			Asientos:           req.Asientos,
+			MetodoPago:         req.MetodoPago,
 			Recogida:           recogida,
 			Destino:            destino,
 			NombreRecogida:     nombreRecogida,
@@ -713,6 +715,7 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 				DistanciaReservadaKm: round2(segDistKm),
 				AsientosReservados:   c.Row.AsientosSolicitados,
 				PrecioTotal:          precioTotal,
+				MetodoPago:           c.Row.MetodoPago,
 			})
 			if err != nil {
 				return err
@@ -1006,6 +1009,7 @@ func mapRouteRequestPassengerDTO(p routeRequestPassengerRow) RouteRequestPasseng
 		NumeroOrden:         p.NumeroOrden,
 		EsCreador:           p.EsCreador,
 		AsientosSolicitados: p.AsientosSolicitados,
+		MetodoPago:          p.MetodoPago,
 		NombreRecogida:      p.NombreRecogida,
 		PuntoRecogida: &PointDTO{
 			Lat:    p.PuntoRecogida.Lat,

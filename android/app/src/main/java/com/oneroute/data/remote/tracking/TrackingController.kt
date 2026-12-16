@@ -199,7 +199,7 @@ class TrackingController(
         scope.launch {
             state.beginBlockingOperation(
                 title = "Finalizando viaje...",
-                subtitle = "Cerrando ruta y liquidando comprobantes",
+                subtitle = "Cerrando ruta y actualizando historial",
                 badge = "Fin de viaje"
             )
             try {
@@ -330,7 +330,7 @@ class TrackingController(
         scope.launch {
             state.beginBlockingOperation(
                 title = "Cancelando reserva...",
-                subtitle = "Aplicando politica de cancelacion y reembolso",
+                subtitle = "Actualizando estado de tu reserva",
                 badge = "Cancelacion"
             )
             try {

@@ -1,5 +1,7 @@
 package com.oneroute.data.remote.bookings
 
+import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.InMemoryTokenStore
 import com.oneroute.core.network.NetworkModule
@@ -539,5 +541,130 @@ class BookingsRepositoryTest {
         val fallbackPoint = LimaPlaceCatalog.resolve("Calle desconocida 999", LimaPlaceCatalog.defaultOrigin)
         assertEquals(LimaPlaceCatalog.defaultOrigin.lat, fallbackPoint.lat, 0.0001)
         assertEquals("Calle desconocida 999", fallbackPoint.nombre)
+    }
+
+    @Test
+    fun createRequest_serializesMetodoPagoSnakeCase_andMyBookingsMapsPaymentLabels() = runTest {
+        val dto = CreateBookingRequestDto(
+            recogida = LimaPlaceCatalog.defaultOrigin,
+            destino = LimaPlaceCatalog.defaultDestination,
+            asientos = 1,
+            metodoPago = "yape"
+        )
+        val dtoJson = JsonParser.parseString(Gson().toJson(dto)).asJsonObject
+        assertEquals("yape", dtoJson.get("metodo_pago").asString)
+
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"success":true,"data":{"solicitud_id":"sol-yape","viaje_id":"v-1","estado_solicitud":"pendiente","asientos":1,"precio_total":18.0,"metodo_pago":"yape"}}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "reservas": [
+                      {
+                        "id": "res-conf",
+                        "codigo": "CONF1",
+                        "viaje_id": "v-1",
+                        "codigo_viaje": "RT1",
+                        "estado": "confirmada",
+                        "estado_viaje": "publicado",
+                        "salida_programada_at": "2026-12-02T19:00:00-05:00",
+                        "nombre_recogida": "Miraflores",
+                        "nombre_destino": "San Isidro",
+                        "distancia_reservada_km": 5.0,
+                        "asientos_reservados": 1,
+                        "precio_total": 18.0,
+                        "metodo_pago": "yape",
+                        "conductor": {"id": "d1", "nombre": "Carlos", "rating": 4.9, "total_viajes": 12, "verificado": true},
+                        "vehiculo_resumen": "Toyota Yaris • ABC-111"
+                      },
+                      {
+                        "id": "res-hold-plin",
+                        "codigo": "HOLD2",
+                        "viaje_id": "v-2",
+                        "codigo_viaje": "RT2",
+                        "estado": "esperando_pasajero",
+                        "estado_viaje": "publicado",
+                        "salida_programada_at": "2026-12-02T19:30:00-05:00",
+                        "nombre_recogida": "Barranco",
+                        "nombre_destino": "San Isidro",
+                        "distancia_reservada_km": 6.0,
+                        "asientos_reservados": 1,
+                        "precio_total": 20.0,
+                        "metodo_pago": "plin",
+                        "segundos_restantes": 40,
+                        "conductor": {"id": "d2", "nombre": "Ana", "rating": 4.8, "total_viajes": 10, "verificado": true},
+                        "vehiculo_resumen": "Kia Rio • XYZ-222"
+                      }
+                    ],
+                    "solicitudes_pendientes": [
+                      {
+                        "id": "sol-bim",
+                        "viaje_id": "v-3",
+                        "codigo_viaje": "RT3",
+                        "conductor_nombre": "Luis",
+                        "origen_nombre": "Surco",
+                        "destino_nombre": "San Isidro",
+                        "nombre_recogida": "Higuereta",
+                        "nombre_destino": "Rivera Navarrete",
+                        "asientos_solicitados": 1,
+                        "metodo_pago": "bim",
+                        "estado": "pendiente",
+                        "intentos_consumidos": 0,
+                        "max_intentos": 3,
+                        "segundos_restantes": 55
+                      },
+                      {
+                        "id": "sol-default",
+                        "viaje_id": "v-4",
+                        "codigo_viaje": "RT4",
+                        "conductor_nombre": "Mario",
+                        "origen_nombre": "Magdalena",
+                        "destino_nombre": "Miraflores",
+                        "nombre_recogida": "Plaza Tupac Amaru",
+                        "nombre_destino": "Parque Kennedy",
+                        "asientos_solicitados": 1,
+                        "estado": "pendiente",
+                        "intentos_consumidos": 0,
+                        "max_intentos": 3,
+                        "segundos_restantes": 50
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val createRes = repo.createRequest(
+            tripId = "v-1",
+            pickup = LimaPlaceCatalog.defaultOrigin,
+            destination = LimaPlaceCatalog.defaultDestination,
+            seats = 1,
+            metodoPago = "Yape"
+        )
+        assertTrue(createRes is ApiResult.Success)
+        assertEquals("yape", (createRes as ApiResult.Success).data.metodoPago)
+
+        val createReq = server.takeRequest()
+        assertEquals("POST", createReq.method)
+        val createBodyJson = JsonParser.parseString(createReq.body.readUtf8()).asJsonObject
+        assertEquals("yape", createBodyJson.get("metodo_pago").asString)
+
+        val myBookingsRes = repo.getMyBookings()
+        assertTrue(myBookingsRes is ApiResult.Success)
+        val bookings = (myBookingsRes as ApiResult.Success).data
+        assertEquals(1, bookings.scheduledTrips.size)
+        assertEquals("Yape", bookings.scheduledTrips[0].paymentMethod)
+
+        assertEquals(3, bookings.passengerRequests.size)
+        assertEquals("Plin", bookings.passengerRequests[0].paymentMethod)
+        assertEquals("Bim", bookings.passengerRequests[1].paymentMethod)
+        assertEquals("Efectivo", bookings.passengerRequests[2].paymentMethod)
     }
 }

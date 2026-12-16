@@ -13,10 +13,14 @@ const (
 	WalletTypeCommissions = "comisiones"
 )
 
-// Payment method constants match the CHECK constraint on pago.metodo_original.
+// Payment method constants match the CHECK constraints on pago, solicitud_reserva, and reserva.
 const (
-	PaymentMethodDigital = "digital"
 	PaymentMethodCash    = "efectivo"
+	PaymentMethodYape    = "yape"
+	PaymentMethodPlin    = "plin"
+	PaymentMethodBim     = "bim"
+	PaymentMethodOther   = "otros"
+	PaymentMethodDigital = "digital"
 	PaymentMethodWallet  = "billetera"
 	PaymentMethodMixed   = "mixto"
 )
@@ -53,8 +57,10 @@ type RetainedCreditDTO struct {
 
 // WalletOverviewDTO is the payload returned by GET /wallets.
 type WalletOverviewDTO struct {
-	Billeteras        []WalletDTO         `json:"billeteras"`
-	CreditosRetenidos []RetainedCreditDTO `json:"creditos_retenidos"`
+	Billeteras            []WalletDTO         `json:"billeteras"`
+	CreditosRetenidos     []RetainedCreditDTO `json:"creditos_retenidos"`
+	PorcentajeComision    float64             `json:"porcentaje_comision"`
+	SaldoMinimoComisiones float64             `json:"saldo_minimo_comisiones"`
 }
 
 // WalletMovementDTO represents one immutable ledger entry.

@@ -160,8 +160,8 @@ class TrackingRepository(
             etiquetas = etiquetas,
             comentario = comentario,
             esAnonima = esAnonima,
-            propinaMonto = propinaMonto?.takeIf { it > 0.0 },
-            propinaMetodo = if (propinaMonto != null && propinaMonto > 0.0) "billetera" else null
+            propinaMonto = null,
+            propinaMetodo = null
         )
         return safeApiCall(gson) { api.rateReservation(reservationId, body.clientEventId, body) }
     }

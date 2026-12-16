@@ -500,6 +500,7 @@ func (s *Service) ListPendingRequests(ctx context.Context, conductorID, viajeID 
 			PasajeroID:          row.PasajeroID.String(),
 			PasajeroNombre:      row.PasajeroNombre,
 			AsientosSolicitados: row.AsientosSolicitados,
+			MetodoPago:          row.MetodoPago,
 			NombreRecogida:      row.NombreRecogida,
 			NombreDestino:       row.NombreDestino,
 			IntentosConsumidos:  row.IntentosConsumidos,

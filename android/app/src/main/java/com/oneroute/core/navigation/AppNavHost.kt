@@ -82,9 +82,11 @@ fun AppNavHost(
     val isAuth = route.isAuthRoute()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(state.isAuthenticated) {
+    LaunchedEffect(state.isAuthenticated, state.canUseDriverMode) {
         if (state.isAuthenticated) {
-            paymentsController?.syncWalletOverviewOnly()
+            if (state.canUseDriverMode) {
+                paymentsController?.syncWalletOverviewOnly()
+            }
             bookingsController?.syncMyBookings()
             messagingController?.syncNotifications()
             messagingController?.syncChats()
@@ -225,8 +227,9 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
         is Route.RideChat -> RideChatScreen(route.conversationId, state, nav)
         Route.Notifications -> NotificationsScreen(state, nav)
 
-        Route.WalletPayments -> WalletPaymentsScreen(state, nav)
-        is Route.RefundMovement -> WalletPaymentsScreen(state, nav, focusedMovementId = route.movementId)
+        Route.WalletPayments -> {
+            if (state.canUseDriverMode) WalletPaymentsScreen(state, nav) else VehicleRegistrationScreen(state, nav)
+        }
         Route.VehicleRegistration -> VehicleRegistrationScreen(state, nav)
         is Route.DriverApplicationUpdate -> VehicleRegistrationScreen(state, nav, focusedApplicationId = route.applicationId)
         Route.DocumentVerification -> DocumentVerificationScreen(state, nav)
@@ -246,7 +249,7 @@ private fun Route.dataSection(): DataSection? = when (this) {
     is Route.TripDetail -> DataSection.TRIP_DETAIL
     is Route.MyTrips, Route.TripHistory -> DataSection.MY_TRIPS
     Route.Profile, is Route.ProfileUpdate -> DataSection.PROFILE
-    Route.WalletPayments, is Route.RefundMovement -> DataSection.WALLET
+    Route.WalletPayments -> DataSection.WALLET
     Route.MessagesInbox -> DataSection.CONVERSATIONS
     is Route.RideChat -> DataSection.CHAT_MESSAGES
     Route.Notifications -> DataSection.NOTIFICATIONS
@@ -270,7 +273,7 @@ private fun Route.skeletonVariant(): SkeletonVariant? = when (this) {
     Route.Profile, is Route.ProfileUpdate -> SkeletonVariant.PROFILE
     is Route.TripDetail, Route.MapPointPicker, Route.PublishPreview, is Route.PublishConfirmation,
     is Route.MeetingPoint, is Route.ActiveTrip, is Route.LiveNavigation, is Route.TripSummary,
-    Route.WalletPayments, is Route.RefundMovement -> SkeletonVariant.DETAIL
+    Route.WalletPayments -> SkeletonVariant.DETAIL
     Route.TripHistory, Route.MessagesInbox, Route.Notifications, Route.RouteRequests,
     Route.DocumentVerification, is Route.IdentityVerificationUpdate, Route.EmergencyContacts, Route.HelpCenter,
     is Route.SafetyReports -> SkeletonVariant.LIST

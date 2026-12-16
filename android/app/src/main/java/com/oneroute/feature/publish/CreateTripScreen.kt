@@ -73,6 +73,8 @@ import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
+import com.oneroute.core.theme.DangerContainer
+import com.oneroute.core.theme.DangerRed
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
@@ -81,6 +83,7 @@ import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private val luggageOptions = listOf(
@@ -348,14 +351,33 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                             )
                         }
 
-                        Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        val rateLabel = if (state.commissionRatePercent % 1.0 == 0.0) {
+                            state.commissionRatePercent.toInt().toString()
+                        } else {
+                            String.format(Locale.US, "%.2f", state.commissionRatePercent)
+                        }
+                        val hasCommissionBalance = state.canPublishTrip()
+                        Surface(
+                            onClick = { nav.navigate(Route.WalletPayments) },
+                            color = if (hasCommissionBalance) SoftContainer else DangerContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.LocalGasStation, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.LocalGasStation,
+                                    contentDescription = null,
+                                    tint = if (hasCommissionBalance) PrimaryBlue else DangerRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
-                                    if (state.canPublishTrip()) "Billetera de comisiones activa (S/ ${"%.2f".format(state.commissionWalletBalance)} PEN)."
-                                    else "Recarga tu billetera de comisiones antes de publicar.",
+                                    if (hasCommissionBalance) {
+                                        "Billetera de comisiones activa (S/ ${"%.2f".format(Locale.US, state.commissionWalletBalance)} PEN) • Comision ${rateLabel}%. Toca para recargar."
+                                    } else {
+                                        "Saldo insuficiente en comisiones (Comision ${rateLabel}%). Toca aqui para recargar antes de publicar."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
+                                    color = if (hasCommissionBalance) TextSecondary else DangerRed
                                 )
                             }
                         }
@@ -392,8 +414,14 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconBubble(Icons.Rounded.Payments, size = 40, container = PrimaryContainer, tint = PrimaryBlueDark)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            val rateLabel = if (state.commissionRatePercent % 1.0 == 0.0) {
+                                state.commissionRatePercent.toInt().toString()
+                            } else {
+                                String.format(Locale.US, "%.2f", state.commissionRatePercent)
+                            }
                             Text("Ingreso proyectado (${draft.seats} pasajeros)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             Text("S/ ${draft.earnings}.00 PEN", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                            Text("Cobro directo al pasajero (comision ${rateLabel}%)", style = MaterialTheme.typography.bodySmall, color = TextMuted)
                         }
                         Text("Definido por ti", style = MaterialTheme.typography.labelSmall, color = PrimaryBlue)
                     }

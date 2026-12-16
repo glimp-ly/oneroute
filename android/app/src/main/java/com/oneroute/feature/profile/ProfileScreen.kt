@@ -95,6 +95,8 @@ import com.oneroute.data.remote.auth.peruvianDepartments
 import com.oneroute.data.remote.auth.parsedVehicles
 import kotlinx.coroutines.launch
 
+import java.util.Locale
+
 @Composable
 fun ProfileScreen(state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
@@ -462,18 +464,20 @@ fun ProfileScreen(state: AppState, nav: AppNavigator) {
                             )
                             HorizontalDivider(color = OutlineSoft)
                         }
-                        val showDriverWallets = state.driverModeEnabled && state.canUseDriverMode
-                        SettingsRow(
-                            icon = Icons.Rounded.AccountBalanceWallet,
-                            title = if (showDriverWallets) "Billeteras de Conductor" else "Billetera y Pagos",
-                            subtitle = if (showDriverWallets) {
-                                "Ganancias S/ ${"%.0f".format(state.earningsWalletBalance)} • Comisiones S/ ${"%.0f".format(state.commissionWalletBalance)}"
+                        if (state.canUseDriverMode) {
+                            val rateLabel = if (state.commissionRatePercent % 1.0 == 0.0) {
+                                state.commissionRatePercent.toInt().toString()
                             } else {
-                                "Saldo Pasajero S/ ${"%.0f".format(state.passengerWalletBalance)} PEN"
-                            },
-                            onClick = { nav.navigate(Route.WalletPayments) }
-                        )
-                        HorizontalDivider(color = OutlineSoft)
+                                String.format(Locale.US, "%.2f", state.commissionRatePercent)
+                            }
+                            SettingsRow(
+                                icon = Icons.Rounded.AccountBalanceWallet,
+                                title = "Billetera de Comisiones",
+                                subtitle = "Saldo: S/ ${"%.2f".format(Locale.US, state.commissionWalletBalance)} PEN • Comision ${rateLabel}%",
+                                onClick = { nav.navigate(Route.WalletPayments) }
+                            )
+                            HorizontalDivider(color = OutlineSoft)
+                        }
                         SettingsRow(
                             icon = Icons.Rounded.Description,
                             title = "Documentos y Verificación DNI",

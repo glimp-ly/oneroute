@@ -36,7 +36,6 @@ sealed interface Route {
     data object Notifications : Route
 
     data object WalletPayments : Route
-    data class RefundMovement(val movementId: String) : Route
     data object VehicleRegistration : Route
     data class DriverApplicationUpdate(val applicationId: String) : Route
     data object DocumentVerification : Route

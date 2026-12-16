@@ -112,6 +112,19 @@ func (r *Repository) GetRetainedCredits(ctx context.Context, userID uuid.UUID) (
 	return credits, nil
 }
 
+// GetCommissionSettings reads the active platform commission rate and minimum commission balance.
+func (r *Repository) GetCommissionSettings(ctx context.Context) (float64, float64, error) {
+	rate, err := readActiveCommissionRate(ctx, r.pool)
+	if err != nil {
+		return 0, 0, err
+	}
+	minBal, err := readMinCommissionBalance(ctx, r.pool)
+	if err != nil {
+		return 0, 0, err
+	}
+	return rate, minBal, nil
+}
+
 // ListMovements returns a paginated, newest-first ledger for one wallet type.
 func (r *Repository) ListMovements(ctx context.Context, userID uuid.UUID, walletType string, limit, offset int) ([]WalletMovementDTO, int64, error) {
 	var total int64

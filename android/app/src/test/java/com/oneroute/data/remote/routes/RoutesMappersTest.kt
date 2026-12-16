@@ -122,5 +122,13 @@ class RoutesMappersTest {
         assertEquals(2, request.seatsRequested)
         assertEquals(1, request.attemptsUsed)
         assertEquals("Ovalo Pinzon", request.pickupPoint)
+        assertEquals("Efectivo", request.paymentMethod)
+
+        val yapeRequest = PendingRequestDto(
+            id = "solicitud-2",
+            pasajeroNombre = "Lucia",
+            metodoPago = "yape"
+        ).toRideRequest(tripId = "viaje-1", tripTitle = "Chiclayo - Pimentel", driverName = "Mateo")
+        assertEquals("Yape", yapeRequest.paymentMethod)
     }
 }

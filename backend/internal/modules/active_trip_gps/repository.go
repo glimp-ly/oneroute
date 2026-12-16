@@ -265,6 +265,7 @@ type reservationRow struct {
 	DistanciaReservadaKm float64
 	PickupLat            float64
 	PickupLng            float64
+	MetodoPago           string
 }
 
 const reservationSelectFrom = `
@@ -275,7 +276,8 @@ SELECT r.id, r.viaje_id, v.conductor_id, v.estado, r.pasajero_id, r.estado,
        r.fraccion_recogida::double precision, r.fraccion_destino::double precision,
        r.distancia_reservada_km::double precision,
        COALESCE(ST_Y(r.punto_recogida::geometry), 0)::double precision,
-       COALESCE(ST_X(r.punto_recogida::geometry), 0)::double precision
+       COALESCE(ST_X(r.punto_recogida::geometry), 0)::double precision,
+       COALESCE(r.metodo_pago, 'efectivo')
 FROM reserva r
 JOIN viaje v ON v.id = r.viaje_id
 JOIN moneda m ON m.id = r.moneda_id
@@ -288,7 +290,7 @@ func scanReservation(row pgx.Row) (*reservationRow, error) {
 		&out.PasajeroID, &out.Estado, &out.AsientosReservados, &out.PrecioTotal, &out.MonedaCodigo,
 		&out.LlegadaConductorAt, &out.ExtensionHastaAt, &out.RecogidoAt,
 		&out.FraccionRecogida, &out.FraccionDestino, &out.DistanciaReservadaKm,
-		&out.PickupLat, &out.PickupLng,
+		&out.PickupLat, &out.PickupLng, &out.MetodoPago,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

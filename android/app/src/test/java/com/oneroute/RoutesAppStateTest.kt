@@ -48,7 +48,7 @@ class RoutesAppStateTest {
         destinationPoint = "Pimentel",
         seatsRequested = 1,
         estimatedPrice = 0,
-        paymentMethod = "Por definir",
+        paymentMethod = "Efectivo",
         status = RideRequestStatus.PENDIENTE,
         attemptsUsed = 0,
         isIncomingForDriver = true,

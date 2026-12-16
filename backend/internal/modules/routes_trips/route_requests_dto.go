@@ -2,12 +2,26 @@ package routestrips
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 )
+
+func normalizeAgreedPaymentMethod(raw string) (string, bool) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if norm == "" {
+		return "efectivo", true
+	}
+	switch norm {
+	case "efectivo", "yape", "plin", "bim", "otros":
+		return norm, true
+	default:
+		return "", false
+	}
+}
 
 const (
 	routeRequestEstadoAbierta    = "abierta"
@@ -30,6 +44,7 @@ type CreateRouteRequestDTO struct {
 	Origen            PointDTO  `json:"origen"`
 	Destino           PointDTO  `json:"destino"`
 	Asientos          int       `json:"asientos"`
+	MetodoPago        string    `json:"metodo_pago,omitempty"`
 	DesvioMaximoKm    *float64  `json:"desvio_maximo_km,omitempty"`
 	PuntoModificacion *PointDTO `json:"punto_modificacion,omitempty"`
 	SalidaDeseadaAt   *string   `json:"salida_deseada_at,omitempty"`
@@ -45,6 +60,11 @@ func (r *CreateRouteRequestDTO) Validate() error {
 	}
 	if r.Asientos < minCapacidad || r.Asientos > maxCapacidad {
 		details["asientos"] = "La cantidad de asientos debe estar entre 1 y 6."
+	}
+	if method, ok := normalizeAgreedPaymentMethod(r.MetodoPago); !ok {
+		details["metodo_pago"] = "Metodo de pago invalido. Usa efectivo, yape, plin, bim u otros."
+	} else {
+		r.MetodoPago = method
 	}
 
 	if r.DesvioMaximoKm == nil {
@@ -91,6 +111,7 @@ func (r *CreateRouteRequestDTO) Validate() error {
 // JoinRouteRequestDTO es el cuerpo de POST /route-requests/{id}/join.
 type JoinRouteRequestDTO struct {
 	Asientos          int       `json:"asientos"`
+	MetodoPago        string    `json:"metodo_pago,omitempty"`
 	PuntoRecogida     *PointDTO `json:"punto_recogida,omitempty"`
 	PuntoDestino      *PointDTO `json:"punto_destino,omitempty"`
 	PuntoModificacion *PointDTO `json:"punto_modificacion,omitempty"`
@@ -105,6 +126,11 @@ func (r *JoinRouteRequestDTO) Validate() error {
 	}
 	if r.Asientos < minCapacidad || r.Asientos > maxCapacidad {
 		details["asientos"] = "La cantidad de asientos debe estar entre 1 y 6."
+	}
+	if method, ok := normalizeAgreedPaymentMethod(r.MetodoPago); !ok {
+		details["metodo_pago"] = "Metodo de pago invalido. Usa efectivo, yape, plin, bim u otros."
+	} else {
+		r.MetodoPago = method
 	}
 
 	if r.PuntoRecogida != nil {
@@ -271,6 +297,7 @@ type RouteRequestPassengerDTO struct {
 	NumeroOrden         int       `json:"numero_orden"`
 	EsCreador           bool      `json:"es_creador"`
 	AsientosSolicitados int       `json:"asientos_solicitados"`
+	MetodoPago          string    `json:"metodo_pago"`
 	NombreRecogida      string    `json:"nombre_recogida"`
 	PuntoRecogida       *PointDTO `json:"punto_recogida,omitempty"`
 	NombreDestino       string    `json:"nombre_destino"`

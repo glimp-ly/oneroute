@@ -14,11 +14,15 @@ type fakeWalletStore struct {
 	wallets        []WalletDTO
 	afterEnsure    []WalletDTO
 	credits        []RetainedCreditDTO
+	rate           float64
+	minBalance     float64
 	getWalletsErr  error
 	getCreditsErr  error
+	getSettingsErr error
 	getWalletCalls int
 	getCreditCalls int
 	ensured        bool
+	lastRecharged  RechargeRequest
 }
 
 func (f *fakeWalletStore) GetWallets(_ context.Context, _ uuid.UUID) ([]WalletDTO, error) {
@@ -30,6 +34,21 @@ func (f *fakeWalletStore) GetWallets(_ context.Context, _ uuid.UUID) ([]WalletDT
 		return f.afterEnsure, nil
 	}
 	return f.wallets, nil
+}
+
+func (f *fakeWalletStore) GetCommissionSettings(_ context.Context) (float64, float64, error) {
+	if f.getSettingsErr != nil {
+		return 0, 0, f.getSettingsErr
+	}
+	rate := f.rate
+	if rate <= 0 {
+		rate = 5.0
+	}
+	minBal := f.minBalance
+	if minBal <= 0 {
+		minBal = 1.0
+	}
+	return rate, minBal, nil
 }
 
 func (f *fakeWalletStore) GetRetainedCredits(_ context.Context, _ uuid.UUID) ([]RetainedCreditDTO, error) {
@@ -44,8 +63,14 @@ func (f *fakeWalletStore) ListMovements(_ context.Context, _ uuid.UUID, _ string
 	return nil, 0, nil
 }
 
-func (f *fakeWalletStore) CreateRecharge(_ context.Context, _ uuid.UUID, _ RechargeRequest) (*RechargeDTO, error) {
-	return nil, nil
+func (f *fakeWalletStore) CreateRecharge(_ context.Context, _ uuid.UUID, req RechargeRequest) (*RechargeDTO, error) {
+	f.lastRecharged = req
+	return &RechargeDTO{
+		ID:            uuid.New(),
+		TipoBilletera: req.Tipo,
+		Monto:         req.Monto,
+		Estado:        "completado",
+	}, nil
 }
 
 func (f *fakeWalletStore) prepareWithdrawal(_ context.Context, _ uuid.UUID, _ WithdrawalRequest) (*WithdrawalDTO, bool, error) {
@@ -97,16 +122,17 @@ func (s *spyWalletPort) ValidatePromotion(_ context.Context, _ uuid.UUID, _ Vali
 	return nil, nil
 }
 
-func TestServiceGetWalletsSkipsEnsureWhenThreeWalletsExist(t *testing.T) {
+func TestServiceGetWalletsSkipsEnsureWhenCommissionsWalletExists(t *testing.T) {
 	userID := uuid.New()
 	existing := []WalletDTO{
 		{ID: uuid.New(), Tipo: WalletTypePassenger, Moneda: "PEN", Activa: true},
 		{ID: uuid.New(), Tipo: WalletTypeEarnings, Moneda: "PEN", Activa: true},
-		{ID: uuid.New(), Tipo: WalletTypeCommissions, Moneda: "PEN", PermiteSaldoNegativo: true, Activa: true},
+		{ID: uuid.New(), Tipo: WalletTypeCommissions, Saldo: 25.0, Moneda: "PEN", PermiteSaldoNegativo: true, Activa: true},
 	}
 	store := &fakeWalletStore{
-		wallets: existing,
-		credits: []RetainedCreditDTO{},
+		wallets:    existing,
+		rate:       5.0,
+		minBalance: 1.0,
 	}
 	port := &spyWalletPort{store: store}
 	svc := &Service{repo: store, port: port, logger: slog.Default()}
@@ -116,20 +142,23 @@ func TestServiceGetWalletsSkipsEnsureWhenThreeWalletsExist(t *testing.T) {
 		t.Fatalf("GetWallets returned unexpected error: %v", err)
 	}
 	if port.ensureCalls != 0 {
-		t.Fatalf("expected EnsureUserWallets not to be called when 3 wallets exist, got %d calls", port.ensureCalls)
+		t.Fatalf("expected EnsureUserWallets not to be called when comisiones wallet exists, got %d calls", port.ensureCalls)
 	}
 	if store.getWalletCalls != 1 {
 		t.Fatalf("expected 1 GetWallets repo query, got %d", store.getWalletCalls)
 	}
-	if store.getCreditCalls != 1 {
-		t.Fatalf("expected 1 GetRetainedCredits repo query, got %d", store.getCreditCalls)
+	if len(overview.Billeteras) != 1 || overview.Billeteras[0].Tipo != WalletTypeCommissions {
+		t.Fatalf("expected only comisiones wallet, got %+v", overview.Billeteras)
 	}
-	if len(overview.Billeteras) != 3 {
-		t.Fatalf("expected 3 wallets, got %d", len(overview.Billeteras))
+	if overview.PorcentajeComision != 5.0 || overview.SaldoMinimoComisiones != 1.0 {
+		t.Fatalf("unexpected commission settings: rate=%v min=%v", overview.PorcentajeComision, overview.SaldoMinimoComisiones)
+	}
+	if len(overview.CreditosRetenidos) != 0 {
+		t.Fatalf("expected no retained credits in direct P2P mode, got %d", len(overview.CreditosRetenidos))
 	}
 }
 
-func TestServiceGetWalletsEnsuresAndRequeriesWhenLessThanThreeWallets(t *testing.T) {
+func TestServiceGetWalletsEnsuresWhenCommissionsWalletMissing(t *testing.T) {
 	cases := []struct {
 		name    string
 		initial []WalletDTO
@@ -151,7 +180,6 @@ func TestServiceGetWalletsEnsuresAndRequeriesWhenLessThanThreeWallets(t *testing
 			userID := uuid.New()
 			created := []WalletDTO{
 				{ID: uuid.New(), Tipo: WalletTypePassenger, Moneda: "PEN", Activa: true},
-				{ID: uuid.New(), Tipo: WalletTypeEarnings, Moneda: "PEN", Activa: true},
 				{ID: uuid.New(), Tipo: WalletTypeCommissions, Moneda: "PEN", PermiteSaldoNegativo: true, Activa: true},
 			}
 			store := &fakeWalletStore{
@@ -174,13 +202,40 @@ func TestServiceGetWalletsEnsuresAndRequeriesWhenLessThanThreeWallets(t *testing
 			if store.getWalletCalls != 2 {
 				t.Fatalf("expected GetWallets repo to be queried twice (before and after ensure), got %d", store.getWalletCalls)
 			}
-			if len(overview.Billeteras) != 3 {
-				t.Fatalf("expected 3 wallets after ensure, got %d", len(overview.Billeteras))
+			if len(overview.Billeteras) != 1 || overview.Billeteras[0].Tipo != WalletTypeCommissions {
+				t.Fatalf("expected 1 comisiones wallet after ensure, got %+v", overview.Billeteras)
 			}
 			if overview.CreditosRetenidos == nil {
 				t.Fatal("expected non-nil CreditosRetenidos slice")
 			}
 		})
+	}
+}
+
+func TestServiceCommissionsOnlyValidation(t *testing.T) {
+	store := &fakeWalletStore{}
+	svc := &Service{repo: store, logger: slog.Default()}
+	ctx := context.Background()
+	userID := uuid.New()
+
+	if _, _, _, _, err := svc.ListMovements(ctx, userID, WalletTypePassenger, 1, 20); err == nil {
+		t.Fatal("ListMovements must reject pasajero wallet")
+	}
+	if _, _, _, _, err := svc.ListMovements(ctx, userID, WalletTypeCommissions, 1, 20); err != nil {
+		t.Fatalf("ListMovements comisiones returned error: %v", err)
+	}
+	if _, err := svc.Recharge(ctx, userID, RechargeRequest{Tipo: WalletTypePassenger, Monto: 20}); err == nil {
+		t.Fatal("Recharge must reject pasajero wallet")
+	}
+	res, err := svc.Recharge(ctx, userID, RechargeRequest{Monto: 25, Proveedor: "yape"})
+	if err != nil {
+		t.Fatalf("Recharge with empty tipo defaulted to comisiones returned error: %v", err)
+	}
+	if res.TipoBilletera != WalletTypeCommissions || store.lastRecharged.Tipo != WalletTypeCommissions {
+		t.Fatalf("expected comisiones recharge, got %+v", res)
+	}
+	if _, err := svc.Withdraw(ctx, userID, WithdrawalRequest{Monto: 10}); err == nil {
+		t.Fatal("Withdraw must be disabled under direct P2P model")
 	}
 }
 

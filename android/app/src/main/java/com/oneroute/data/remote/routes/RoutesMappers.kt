@@ -177,7 +177,7 @@ fun PendingRequestDto.toRideRequest(tripId: String, tripTitle: String, driverNam
     seatsRequested = asientosSolicitados,
     // El precio del tramo lo calcula el backend al aceptar.
     estimatedPrice = 0,
-    paymentMethod = "Por definir",
+    paymentMethod = com.oneroute.data.model.PaymentKind.labelForWire(metodoPago),
     status = RideRequestStatus.PENDIENTE,
     attemptsUsed = intentosConsumidos,
     isIncomingForDriver = true,

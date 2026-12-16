@@ -3,31 +3,24 @@ package com.oneroute.feature.trips
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -44,14 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.AvatarBadge
-import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SelectChip
@@ -82,8 +73,6 @@ private val ratingTags = listOf(
     "Mascota bienvenida"
 )
 
-private val tipOptions = listOf("No", "+S/ 5", "+S/ 10", "+S/ 20", "Otro")
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
@@ -92,18 +81,8 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
     val firstName = route.targetName.substringBefore(' ')
     var stars by rememberSaveable { mutableIntStateOf(5) }
     val selectedTags = remember { mutableStateListOf("Conducción segura", "Muy puntual", "Auto limpio y cómodo") }
-    var tipIndex by rememberSaveable { mutableIntStateOf(2) }
-    var customTip by rememberSaveable { mutableStateOf("") }
     var comment by rememberSaveable { mutableStateOf("$firstName fue muy puntual, el auto estaba impecable y el viaje fue muy tranquilo por Av. Arequipa.") }
     var anonymous by rememberSaveable { mutableStateOf(false) }
-
-    val tipAmount = when (tipIndex) {
-        1 -> 5
-        2 -> 10
-        3 -> 20
-        4 -> customTip.toIntOrNull() ?: 0
-        else -> 0
-    }
 
     val ratingMood = when (stars) {
         5 -> "¡Excelente viaje! (5.0)"
@@ -173,47 +152,6 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
             }
 
             item {
-                AppCard(corner = 24) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            IconBubble(Icons.Rounded.VolunteerActivism, size = 38, container = SoftContainer, tint = PrimaryBlue)
-                            Column {
-                                Text("Reconoce su buen servicio con una propina opcional", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                Text("El 100% de la propina se transfiere íntegro a $firstName", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            tipOptions.forEachIndexed { idx, label ->
-                                val selected = tipIndex == idx
-                                Surface(
-                                    onClick = { tipIndex = idx },
-                                    color = if (selected) PrimaryBlue else SoftContainer,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f).height(44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) Color.White else TextPrimary)
-                                    }
-                                }
-                            }
-                        }
-                        if (tipIndex == 4) {
-                            AppTextField(
-                                value = customTip,
-                                onValueChange = { if (it.all(Char::isDigit)) customTip = it },
-                                label = "Monto personalizado (PEN)",
-                                keyboardType = KeyboardType.Number
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = TextMuted, modifier = Modifier.size(14.dp))
-                            Text("Se cargará automáticamente a tu tarjeta ••8912", style = MaterialTheme.typography.bodySmall, color = TextMuted)
-                        }
-                    }
-                }
-            }
-
-            item {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     AppTextField(
                         value = comment,
@@ -242,9 +180,8 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
 
             item {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val buttonText = if (tipAmount > 0) "Enviar calificación y propina (S/ $tipAmount PEN)" else "Enviar calificación"
                     PrimaryPillButton(
-                        text = buttonText,
+                        text = "Enviar calificación",
                         icon = Icons.AutoMirrored.Rounded.Send,
                         onClick = {
                             if (state.isAuthenticated && trackingController != null) {
@@ -254,7 +191,7 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
                                     tags = selectedTags.toList(),
                                     comment = comment,
                                     anonymous = anonymous,
-                                    tipAmount = tipAmount,
+                                    tipAmount = 0,
                                     onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
                                     onSuccess = {
                                         Toast.makeText(context, "¡Muchas gracias por tu calificación!", Toast.LENGTH_LONG).show()
@@ -262,7 +199,7 @@ fun RateUserScreen(route: Route.RateUser, state: AppState, nav: AppNavigator) {
                                     }
                                 )
                             } else {
-                                state.submitRating(route.tripId, stars, selectedTags.toSet(), tipAmount, comment, anonymous)
+                                state.submitRating(route.tripId, stars, selectedTags.toSet(), 0, comment, anonymous)
                                 Toast.makeText(context, "¡Muchas gracias por tu calificación!", Toast.LENGTH_LONG).show()
                                 nav.resetTo(Route.Home)
                             }

@@ -821,7 +821,10 @@ func (s *Service) BoardPassenger(ctx context.Context, userID, reservaID uuid.UUI
 			return err
 		}
 
-		metodoOriginal := "digital"
+		metodoOriginal := strings.TrimSpace(reserva.MetodoPago)
+		if metodoOriginal == "" {
+			metodoOriginal = "efectivo"
+		}
 		montoBase := reserva.PrecioTotal
 		if pago != nil {
 			if strings.TrimSpace(pago.MetodoOriginal) != "" {
@@ -868,13 +871,15 @@ func (s *Service) BoardPassenger(ctx context.Context, userID, reservaID uuid.UUI
 			monto = montoBase
 		}
 		respuesta = &BoardResponse{
-			ReservaID:  reservaID,
-			Estado:     "en_curso",
-			RecogidoAt: recogido,
-			PagoID:     resultado.PagoID,
-			EstadoPago: resultado.Estado,
-			MontoTotal: monto,
-			Moneda:     monedaPEN,
+			ReservaID:     reservaID,
+			Estado:        "en_curso",
+			RecogidoAt:    recogido,
+			PagoID:        resultado.PagoID,
+			EstadoPago:    resultado.Estado,
+			MetodoPago:    metodoOriginal,
+			ComisionMonto: resultado.ComisionMonto,
+			MontoTotal:    monto,
+			Moneda:        monedaPEN,
 		}
 		return nil
 	})
@@ -883,7 +888,7 @@ func (s *Service) BoardPassenger(ctx context.Context, userID, reservaID uuid.UUI
 	}
 
 	s.notify(ctx, pasajeroID, categoriaPago,
-		"Pago del viaje", "El cobro del viaje se realizo al abordar.",
+		"Abordaje confirmado", "Tu viaje inicio. Acuerda el pago directamente con el conductor.",
 		map[string]any{"reserva_id": reservaID, "pago_id": respuesta.PagoID})
 	s.publishTrip(viajeID, "trip.status_changed", map[string]any{
 		"viaje_id":   viajeID,
@@ -1285,6 +1290,9 @@ func (s *Service) GetPublicTracking(ctx context.Context, token string) (*PublicT
 func (s *Service) RateReservation(ctx context.Context, userID, reservaID uuid.UUID, req RateRequest) (*RateResponse, error) {
 	if err := s.requireRepo(); err != nil {
 		return nil, err
+	}
+	if req.PropinaMonto > 0 {
+		return nil, httpx.Validation("Las propinas se entregan directamente al conductor fuera de la app.", map[string]string{"propina_monto": "0"})
 	}
 	if err := req.Validate(); err != nil {
 		return nil, err

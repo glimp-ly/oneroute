@@ -9,7 +9,7 @@ internal fun NotificationDestination.route(): Route = when (type) {
     NotificationType.TRIP_REMINDER, NotificationType.FREQUENT_ROUTE_AVAILABLE -> Route.TripDetail(targetId)
     NotificationType.DEFENSE_REVIEWED -> Route.SafetyReports(initialTab = 2, focusedReportId = targetId)
     NotificationType.DRIVER_APPLICATION_REPLY -> Route.DriverApplicationUpdate(targetId)
-    NotificationType.REFUND_ISSUED -> Route.RefundMovement(targetId)
+    NotificationType.REFUND_ISSUED -> Route.TripHistory
     NotificationType.DNI_VERIFIED -> Route.IdentityVerificationUpdate(targetId)
     NotificationType.PROFILE_UPDATED -> Route.ProfileUpdate(targetId)
     NotificationType.ROUTE_JOINED -> Route.MyTrips(focusedTripId = targetId)

@@ -407,6 +407,7 @@ type PendingRequestResponse struct {
 	PasajeroID          string  `json:"pasajero_id"`
 	PasajeroNombre      string  `json:"pasajero_nombre"`
 	AsientosSolicitados int     `json:"asientos_solicitados"`
+	MetodoPago          string  `json:"metodo_pago"`
 	NombreRecogida      *string `json:"nombre_recogida,omitempty"`
 	NombreDestino       *string `json:"nombre_destino,omitempty"`
 	IntentosConsumidos  int     `json:"intentos_consumidos"`

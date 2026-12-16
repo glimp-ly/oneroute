@@ -208,13 +208,15 @@ type NoShowResponse struct {
 
 // BoardResponse es la respuesta de POST /reservations/{id}/board.
 type BoardResponse struct {
-	ReservaID  uuid.UUID `json:"reserva_id"`
-	Estado     string    `json:"estado"`
-	RecogidoAt time.Time `json:"recogido_at"`
-	PagoID     uuid.UUID `json:"pago_id"`
-	EstadoPago string    `json:"estado_pago"`
-	MontoTotal float64   `json:"monto_total"`
-	Moneda     string    `json:"moneda"`
+	ReservaID     uuid.UUID `json:"reserva_id"`
+	Estado        string    `json:"estado"`
+	RecogidoAt    time.Time `json:"recogido_at"`
+	PagoID        uuid.UUID `json:"pago_id"`
+	EstadoPago    string    `json:"estado_pago"`
+	MetodoPago    string    `json:"metodo_pago,omitempty"`
+	ComisionMonto float64   `json:"comision_monto,omitempty"`
+	MontoTotal    float64   `json:"monto_total"`
+	Moneda        string    `json:"moneda"`
 }
 
 // EarlyFinishRequest es el cuerpo de POST /reservations/{id}/early-finish.

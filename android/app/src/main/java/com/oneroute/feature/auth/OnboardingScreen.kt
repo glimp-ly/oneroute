@@ -84,8 +84,8 @@ private val slides = listOf(
     ),
     OnboardingSlide(
         title = "Comparte gastos en cada trayecto diario",
-        body = "Divide combustible y peajes con personas de confianza, con tarifas claras y pagos directos desde tu billetera.",
-        badgeTop = "0% comisión inicial",
+        body = "Acuerda el pago directo con tu conductor en Efectivo, Yape, Plin, Bim u Otros, con tarifas claras en soles (PEN).",
+        badgeTop = "Solo 5% de comision para conductores",
         badgeBottom = "Ahorra hasta 65%"
     ),
     OnboardingSlide(

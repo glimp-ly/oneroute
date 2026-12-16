@@ -8,6 +8,9 @@ import com.oneroute.core.navigation.Route
 import com.oneroute.data.model.HistoryStatus
 import com.oneroute.data.model.RideRequestStatus
 import com.oneroute.data.model.TripRole
+import com.oneroute.data.model.WalletTransaction
+import com.oneroute.data.model.WalletType
+import com.oneroute.data.repository.MockRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -79,27 +82,63 @@ class AppStateTest {
     }
 
     @Test
-    fun threeWallets_withdrawFromEarnings_rechargeCommissionAndRefundToPassenger() {
-        val earningsBefore = state.earningsWalletBalance
-        val passengerBefore = state.passengerWalletBalance
+    fun commissionWallet_rechargeAndMinBalanceControlPublishEligibility() {
         val commissionBefore = state.commissionWalletBalance
+        val txBefore = state.walletTransactions.size
+        assertEquals(MockRepository.INITIAL_COMMISSION_BALANCE, commissionBefore, 0.001)
+        assertEquals(5.0, state.commissionRatePercent, 0.001)
+        assertEquals(1.0, state.minCommissionBalance, 0.001)
+        assertTrue(state.canPublishTrip())
 
-        assertFalse(state.withdrawToBank(0.0))
-        assertFalse(state.withdrawToBank(earningsBefore + 1))
-        assertTrue(state.withdrawToBank(100.0))
-        assertEquals(earningsBefore - 100, state.earningsWalletBalance, 0.001)
+        assertFalse(state.rechargeCommissionWallet(0.0))
+        assertFalse(state.rechargeCommissionWallet(-10.0))
+        assertEquals(commissionBefore, state.commissionWalletBalance, 0.001)
+        assertEquals(txBefore, state.walletTransactions.size)
 
         assertTrue(state.rechargeCommissionWallet(25.0))
         assertEquals(commissionBefore + 25.0, state.commissionWalletBalance, 0.001)
+        assertEquals(txBefore + 1, state.walletTransactions.size)
+        assertEquals(WalletType.COMISIONES, state.walletTransactions.first().walletType)
+        assertEquals(25.0, state.walletTransactions.first().amount, 0.001)
 
-        state.cancelScheduledTrip("st1", "Cambio de planes")
-        assertNull(state.scheduledTrip("st1"))
-        assertEquals(HistoryStatus.CANCELLED, state.historyTrips.first().status)
-        assertEquals(passengerBefore + 24.0, state.passengerWalletBalance, 0.001)
+        val remoteTx = listOf(
+            WalletTransaction("w-rem-1", "Recarga Yape", "Comisiones", 0.5, "Disponible", WalletType.COMISIONES)
+        )
+        state.applyRemoteWallets(
+            commissions = 0.5,
+            ratePercent = 5.0,
+            minBalance = 1.0,
+            transactions = remoteTx
+        )
+        assertEquals(0.5, state.commissionWalletBalance, 0.001)
+        assertFalse(state.canPublishTrip())
+        assertNull(state.publishDraftTrip())
+
+        state.applyRemoteWallets(
+            commissions = 1.0,
+            ratePercent = 5.0,
+            minBalance = 1.0,
+            transactions = remoteTx
+        )
+        assertTrue(state.canPublishTrip())
+        assertNotNull(state.publishDraftTrip())
+
+        state.applyRemoteWallets(
+            commissions = 1.5,
+            ratePercent = 6.0,
+            minBalance = 2.0,
+            transactions = emptyList()
+        )
+        assertEquals(6.0, state.commissionRatePercent, 0.001)
+        assertEquals(2.0, state.minCommissionBalance, 0.001)
+        assertFalse(state.canPublishTrip())
     }
 
     @Test
-    fun modifyTrip_enforcesSinglePickupDestinationChange_and24hCreditOnSeatReduction() {
+    fun directP2p_tripRequestsModificationsAndCancellationsDoNotMutateWallets() {
+        val commissionBefore = state.commissionWalletBalance
+        val txBefore = state.walletTransactions.size
+
         assertTrue(state.modifyTripPickup("st1", "Parque Kennedy cdra. 2"))
         assertFalse(state.modifyTripPickup("st1", "Segundo intento"))
 
@@ -110,7 +149,16 @@ class AppStateTest {
         state.acceptRideRequest(r.id)
         val booked = state.confirmHeldRequest(r.id)!!
         assertTrue(state.modifyTripSeats(booked.id, 1, paidAlready = true))
-        assertTrue(state.pendingCredits.any { it.tripId == booked.id && it.availableInHours == 24 })
+        assertEquals(1, state.scheduledTrip(booked.id)!!.seatsCount)
+        assertEquals(24, state.scheduledTrip(booked.id)!!.price)
+
+        state.cancelScheduledTrip("st1", "Cambio de planes")
+        assertNull(state.scheduledTrip("st1"))
+        assertEquals(HistoryStatus.CANCELLED, state.historyTrips.first().status)
+        assertNull(state.historyTrips.first().refundNote)
+
+        assertEquals(commissionBefore, state.commissionWalletBalance, 0.001)
+        assertEquals(txBefore, state.walletTransactions.size)
     }
 
     @Test
@@ -120,11 +168,14 @@ class AppStateTest {
         state.revokeTrackingLink("st1")
         assertNull(state.scheduledTrip("st1")!!.trackingShareUrl)
 
-        val passengerBefore = state.passengerWalletBalance
+        val commissionBefore = state.commissionWalletBalance
+        val txBefore = state.walletTransactions.size
         assertTrue(state.finishTripEarly("st1", "Av. Javier Prado 400", 16))
-        assertEquals(passengerBefore + 8.0, state.passengerWalletBalance, 0.001)
+        assertEquals(16, state.historyTrips.first { it.id == "ht-done-st1" }.amount)
+        assertEquals(commissionBefore, state.commissionWalletBalance, 0.001)
+        assertEquals(txBefore, state.walletTransactions.size)
 
-        assertTrue(state.declareNoShow("st2", "No llegó en 5 min"))
+        assertTrue(state.declareNoShow("st2", "No llego en 5 min"))
         assertNull(state.scheduledTrip("st2"))
 
         val contactsBefore = state.emergencyContacts.size
@@ -357,6 +408,12 @@ class AppStateTest {
             totalTrips = 0,
             roles = listOf("pasajero")
         )
+        state.beginSectionLoad(DataSection.WALLET)
+        state.finishSectionLoad(DataSection.WALLET, markLoaded = true)
+        assertTrue(state.hasSectionCache(DataSection.WALLET))
+        state.invalidateSection(DataSection.WALLET)
+        assertFalse(state.hasSectionCache(DataSection.WALLET))
+
         state.beginSectionLoad(DataSection.WALLET)
         state.finishSectionLoad(DataSection.WALLET, markLoaded = true)
         state.beginBlockingOperation("Enviando reclamo...", "Procesando", "Reclamo")

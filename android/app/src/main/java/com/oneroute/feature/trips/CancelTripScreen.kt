@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
-import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
@@ -97,7 +97,7 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
             title = { Text("¿Confirmar cancelación?") },
-            text = { Text("Se cancelará tu lugar en la ruta hacia ${trip?.destination ?: "San Isidro"} y se procesará tu reembolso.") },
+            text = { Text("Se cancelará tu lugar en la ruta hacia ${trip?.destination ?: "San Isidro"}. Esta cancelación no genera cargos dentro de la app.") },
             confirmButton = {
                 TextButton(onClick = {
                     showConfirm = false
@@ -108,13 +108,13 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             reason = cancelReasons[reasonIndex],
                             onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
                             onSuccess = {
-                                Toast.makeText(context, "Viaje cancelado. Reembolso acreditado.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "Viaje cancelado correctamente.", Toast.LENGTH_LONG).show()
                                 nav.selectTab(MainTab.MIS_VIAJES)
                             }
                         )
                     } else {
                         state.cancelScheduledTrip(reservationId, cancelReasons[reasonIndex])
-                        Toast.makeText(context, "Viaje cancelado. Reembolso acreditado.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "Viaje cancelado correctamente.", Toast.LENGTH_LONG).show()
                         nav.selectTab(MainTab.MIS_VIAJES)
                     }
                 }) { Text("Sí, cancelar", color = DangerRed) }
@@ -144,7 +144,7 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 Text("¿Seguro que deseas cancelar este viaje?", style = MaterialTheme.typography.titleMedium, color = DangerRed)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Si cancelas con más de 1 hora de anticipación, recibirás un reembolso del 100%. Los conductores y pasajeros dependen de tu compromiso.",
+                                    "Si cancelas con más de 1 hora de anticipación, liberas tu asiento sin penalizaciones en tu historial. Los conductores y pasajeros dependen de tu compromiso.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DangerRed
                                 )
@@ -163,7 +163,7 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("RESUMEN DE LA RESERVA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            StatusPill("Reembolsable", container = PrimaryContainer, content = PrimaryBlueDark)
+                            StatusPill("Sin cargo en app", container = PrimaryContainer, content = PrimaryBlueDark)
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             AvatarBadge(driverName.split(' ').take(2).joinToString("") { it.take(1) }, size = 40, verified = true)
@@ -235,11 +235,11 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
             item {
                 AppCard(container = SoftContainer, corner = 20) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconBubble(Icons.Rounded.CreditCard, size = 38, container = PrimaryContainer, tint = PrimaryBlue)
+                        IconBubble(Icons.Rounded.Payments, size = 38, container = PrimaryContainer, tint = PrimaryBlue)
                         Column {
-                            Text("Política de Reembolso", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            Text("Pago directo y cancelación", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                "Reembolso inmediato de S/ $price.00 PEN a tu tarjeta terminada en ••8912 (1-2 días hábiles según tu banco emisor).",
+                                "Los viajes se pagan directamente al conductor (S/ $price.00 PEN acordados). Cancelar no implica cobros ni retenciones digitales al pasajero.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

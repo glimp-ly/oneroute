@@ -96,6 +96,7 @@ import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
+import com.oneroute.data.model.PaymentKind
 import com.oneroute.data.remote.routes.AcceptRouteRequestDto
 import com.oneroute.data.remote.routes.AcceptRouteRequestResultDto
 import com.oneroute.data.remote.routes.CreatePassengerRouteRequestDto
@@ -324,6 +325,11 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
             AcceptRouteRequestDialog(
                 target = openRequests.firstOrNull { it.id == target.id } ?: target,
                 vehicles = routesController.driverApprovedVehicles,
+                hasInsufficientCommission = state.canUseDriverMode && !state.canPublishTrip(),
+                onOpenWallet = {
+                    acceptTarget = null
+                    nav.navigate(Route.WalletPayments)
+                },
                 onRefreshVehicles = { routesController.refreshApprovedVehicles() },
                 onDismiss = { acceptTarget = null },
                 onSubmit = { dto ->
@@ -612,6 +618,7 @@ private fun QueuePassengerRow(passenger: RouteRequestPassengerDto) {
                 }
                 val detailParts = buildList {
                     add("${passenger.asientosSolicitados} asiento(s)")
+                    add(PaymentKind.labelForWire(passenger.metodoPago))
                     if (modName.isNotBlank()) add("Parada: $modName")
                     add("+${formatKm(passenger.desvioBaseKm)} km")
                 }
@@ -651,6 +658,7 @@ private fun CreateRouteRequestDialog(
     var road by remember { mutableStateOf(emptyList<MapLatLng>()) }
     var modPoint by remember { mutableStateOf<RouteStop?>(null) }
     var seats by remember { mutableIntStateOf(1) }
+    var selectedPayment by remember { mutableStateOf(PaymentKind.EFECTIVO) }
     var maxDetourText by remember { mutableStateOf("1.5") }
     var notes by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -674,6 +682,17 @@ private fun CreateRouteRequestDialog(
                 ) {
                     Text("Asientos", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                     CounterStepper(value = seats, onChange = { seats = it }, range = 1..6)
+                }
+
+                Text("Método de pago acordado", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PaymentKind.entries.forEach { kind ->
+                        SelectChip(
+                            text = kind.displayLabel,
+                            selected = selectedPayment == kind,
+                            onClick = { selectedPayment = kind }
+                        )
+                    }
                 }
 
                 AppTextField(
@@ -714,6 +733,7 @@ private fun CreateRouteRequestDialog(
                         origen = origin.dto(),
                         destino = destination.dto(),
                         asientos = seats,
+                        metodoPago = selectedPayment.wireCode,
                         desvioMaximoKm = maxDetour,
                         puntoModificacion = modPoint?.dto(),
                         observaciones = notes.trim().ifBlank { null }
@@ -729,6 +749,7 @@ private fun CreateRouteRequestDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun JoinRouteRequestDialog(
     target: RouteRequestSummaryDto,
@@ -736,6 +757,7 @@ private fun JoinRouteRequestDialog(
     onSubmit: (JoinRouteRequestDto) -> Unit
 ) {
     var seats by remember { mutableIntStateOf(1) }
+    var selectedPayment by remember { mutableStateOf(PaymentKind.EFECTIVO) }
     var pickup by remember { mutableStateOf(target.origen.stop()) }
     var dropoff by remember { mutableStateOf(target.destino.stop()) }
     var modPoint by remember { mutableStateOf<RouteStop?>(null) }
@@ -763,6 +785,16 @@ private fun JoinRouteRequestDialog(
                     Text("Asientos", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                     CounterStepper(value = seats, onChange = { seats = it }, range = 1..6)
                 }
+                Text("Método de pago acordado", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PaymentKind.entries.forEach { kind ->
+                        SelectChip(
+                            text = kind.displayLabel,
+                            selected = selectedPayment == kind,
+                            onClick = { selectedPayment = kind }
+                        )
+                    }
+                }
                 Text("Tu tramo · Desvío máximo de ${formatKm(target.desvioMaximoKm)} km por punto",
                     style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 RoadPreview(pickup, dropoff, listOfNotNull(modPoint))
@@ -783,6 +815,7 @@ private fun JoinRouteRequestDialog(
                 onSubmit(
                     JoinRouteRequestDto(
                         asientos = seats,
+                        metodoPago = selectedPayment.wireCode,
                         puntoRecogida = pickup.dto(),
                         puntoDestino = dropoff.dto(),
                         puntoModificacion = modPoint?.dto()
@@ -802,6 +835,8 @@ private fun JoinRouteRequestDialog(
 private fun AcceptRouteRequestDialog(
     target: RouteRequestSummaryDto,
     vehicles: List<DriverVehicleDto>,
+    hasInsufficientCommission: Boolean,
+    onOpenWallet: () -> Unit,
     onRefreshVehicles: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (AcceptRouteRequestDto) -> Unit
@@ -830,6 +865,21 @@ private fun AcceptRouteRequestDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
+
+                if (hasInsufficientCommission) {
+                    Surface(color = WarningContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Saldo insuficiente en tu Billetera de Comisiones (mínimo S/ 1.00 PEN para cubrir el 5% de comisión).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarningAmber
+                            )
+                            TextButton(onClick = onOpenWallet) {
+                                Text("Recargar en Billetera de Comisiones")
+                            }
+                        }
+                    }
+                }
 
                 Text("Vehículo aprobado", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 if (vehicles.isEmpty()) {

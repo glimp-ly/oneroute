@@ -107,6 +107,7 @@ type HoldReservationResult struct {
 	Estado             string    `json:"estado"`
 	AsientosReservados int       `json:"asientos_reservados"`
 	PrecioTotal        float64   `json:"precio_total"`
+	MetodoPago         string    `json:"metodo_pago"`
 	HoldExpiraAt       time.Time `json:"hold_expira_at"`
 }
 
@@ -127,6 +128,7 @@ type DirectReservationCmd struct {
 	DistanciaReservadaKm float64    `json:"distancia_reservada_km"`
 	AsientosReservados   int        `json:"asientos_reservados"`
 	PrecioTotal          float64    `json:"precio_total"`
+	MetodoPago           string     `json:"metodo_pago"`
 }
 
 // DirectReservationResult returns the confirmed reservation created from a passenger demand pool.
@@ -136,6 +138,7 @@ type DirectReservationResult struct {
 	ViajeID    uuid.UUID `json:"viaje_id"`
 	PasajeroID uuid.UUID `json:"pasajero_id"`
 	Estado     string    `json:"estado"`
+	MetodoPago string    `json:"metodo_pago"`
 }
 
 // CancelledBookingInfo describes a reservation cancelled as part of a trip-level cancellation.

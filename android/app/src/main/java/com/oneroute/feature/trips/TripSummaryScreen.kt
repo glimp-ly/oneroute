@@ -108,7 +108,7 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val estCo2Kg = estDistanceKm * 0.12
     val estTaxiRef = (price * 2.2).roundToInt().coerceAtLeast(price)
     val estSavingsPen = (estTaxiRef - price).coerceAtLeast(0)
-    val paymentLabel = scheduledItem?.paymentCard?.takeIf { it.isNotBlank() } ?: "Billetera / Pago en PEN"
+    val paymentLabel = scheduledItem?.paymentMethod?.takeIf { it.isNotBlank() } ?: "Pago directo con el conductor"
 
     Scaffold(
         topBar = {

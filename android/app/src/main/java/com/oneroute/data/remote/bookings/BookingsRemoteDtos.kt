@@ -132,7 +132,8 @@ data class QuoteResponseDto(
 data class CreateBookingRequestDto(
     @SerializedName("recogida") val recogida: PointRequestDto,
     @SerializedName("destino") val destino: PointRequestDto,
-    @SerializedName("asientos") val asientos: Int
+    @SerializedName("asientos") val asientos: Int,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo"
 )
 
 data class BookingRequestResultDto(
@@ -147,6 +148,7 @@ data class BookingRequestResultDto(
     @SerializedName("asientos") val asientos: Int = 1,
     @SerializedName("distancia_tramo_km") val distanciaTramoKm: Double = 0.0,
     @SerializedName("precio_total") val precioTotal: Double = 0.0,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("intentos_consumidos") val intentosConsumidos: Int = 0,
     @SerializedName("max_intentos") val maxIntentos: Int = 3,
     @SerializedName("expira_at") val expiraAt: String = "",
@@ -167,6 +169,7 @@ data class ConfirmReservationResponseDto(
     @SerializedName("estado") val estado: String = "",
     @SerializedName("asientos_reservados") val asientosReservados: Int = 1,
     @SerializedName("precio_total") val precioTotal: Double = 0.0,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("pasajero_confirmo_at") val pasajeroConfirmoAt: String = "",
     @SerializedName("solicitudes_cerradas") val solicitudesCerradas: Int = 0,
     @SerializedName("retenciones_cerradas") val retencionesCerradas: Int = 0
@@ -186,6 +189,7 @@ data class ReservationItemDto(
     @SerializedName("distancia_reservada_km") val distanciaReservadaKm: Double = 0.0,
     @SerializedName("asientos_reservados") val asientosReservados: Int = 1,
     @SerializedName("precio_total") val precioTotal: Double = 0.0,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("hold_expira_at") val holdExpiraAt: String? = null,
     @SerializedName("segundos_restantes") val segundosRestantes: Int = 0,
     @SerializedName("cambios_recogida_usados") val cambiosRecogidaUsados: Int = 0,
@@ -204,6 +208,7 @@ data class PendingRequestItemDto(
     @SerializedName("nombre_recogida") val nombreRecogida: String = "",
     @SerializedName("nombre_destino") val nombreDestino: String = "",
     @SerializedName("asientos_solicitados") val asientosSolicitados: Int = 1,
+    @SerializedName("metodo_pago") val metodoPago: String = "efectivo",
     @SerializedName("estado") val estado: String = "",
     @SerializedName("intentos_consumidos") val intentosConsumidos: Int = 0,
     @SerializedName("max_intentos") val maxIntentos: Int = 3,

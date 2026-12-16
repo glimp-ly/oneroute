@@ -26,8 +26,12 @@ ON CONFLICT (codigo) DO NOTHING;
 
 INSERT INTO metodo_pago (codigo, nombre, es_combinado)
 VALUES
-    ('digital', 'Pago digital', FALSE),
     ('efectivo', 'Efectivo', FALSE),
+    ('yape', 'Yape', FALSE),
+    ('plin', 'Plin', FALSE),
+    ('bim', 'Bim', FALSE),
+    ('otros', 'Otros', FALSE),
+    ('digital', 'Pago digital', FALSE),
     ('billetera', 'Saldo de billetera', FALSE),
     ('mixto', 'Pago combinado', TRUE)
 ON CONFLICT (codigo) DO NOTHING;
@@ -66,7 +70,7 @@ VALUES
 ON CONFLICT (codigo) DO NOTHING;
 
 INSERT INTO tarifa_comision (porcentaje, vigente_desde, activo)
-SELECT 10.00, NOW(), TRUE
+SELECT 5.00, NOW(), TRUE
 WHERE NOT EXISTS (SELECT 1 FROM tarifa_comision);
 
 INSERT INTO configuracion (clave, valor, descripcion)
@@ -86,7 +90,7 @@ VALUES
     ('reserva.espera_no_show_minutos', '5', 'Espera inicial antes de marcar no-show'),
     ('cancelacion.distancia_lejos_km', '2.00', 'Distancia mínima del conductor para devolución total'),
     ('cancelacion.porcentaje_reembolso_cerca', '50', 'Porcentaje de devolución cuando el conductor está cerca'),
-    ('comision.saldo_minimo_publicar_pen', '0.00', 'Saldo mínimo en billetera de comisiones para publicar viajes'),
+    ('comision.saldo_minimo_publicar_pen', '1.00', 'Saldo mínimo en billetera de comisiones para publicar rutas o aceptar viajes'),
     ('reporte.plazo_descargo_dias', '7', 'Plazo en días calendario para presentar descargos'),
     ('sancion.plazo_apelacion_dias', '7', 'Plazo en días calendario para apelar una sanción'),
     ('gps.retencion_dias', '30', 'Retención estándar de ubicaciones GPS')

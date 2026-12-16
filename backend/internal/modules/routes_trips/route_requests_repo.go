@@ -62,6 +62,7 @@ type routeRequestPassengerRow struct {
 	NumeroOrden         int
 	EsCreador           bool
 	AsientosSolicitados int
+	MetodoPago          string
 	NombreRecogida      string
 	PuntoRecogida       geo.Point
 	NombreDestino       string
@@ -141,6 +142,7 @@ type insertRouteRequestPassengerParams struct {
 	NumeroOrden        int
 	EsCreador          bool
 	Asientos           int
+	MetodoPago         string
 	Recogida           geo.Point
 	Destino            geo.Point
 	NombreRecogida     string
@@ -152,6 +154,7 @@ type insertRouteRequestPassengerParams struct {
 const insertRouteRequestPassengerSQL = `
 INSERT INTO solicitud_ruta_pasajero (
     solicitud_ruta_id, pasajero_id, numero_orden, es_creador, asientos_solicitados,
+    metodo_pago,
     punto_recogida, punto_destino, nombre_recogida, nombre_destino,
     punto_modificacion, nombre_modificacion,
     fraccion_ruta, desvio_base_km, estado
@@ -162,6 +165,7 @@ SELECT
     $3,
     $4,
     $5,
+    $16,
     ST_SetSRID(ST_MakePoint($6::double precision, $7::double precision), 4326)::geography,
     ST_SetSRID(ST_MakePoint($8::double precision, $9::double precision), 4326)::geography,
     $10,
@@ -193,6 +197,10 @@ func (r *Repository) InsertRouteRequestPassenger(ctx context.Context, tx pgx.Tx,
 		modLng = p.Modificacion.Lng
 		modLat = p.Modificacion.Lat
 	}
+	metodoPago, ok := normalizeAgreedPaymentMethod(p.MetodoPago)
+	if !ok {
+		metodoPago = "efectivo"
+	}
 
 	var id uuid.UUID
 	err := tx.QueryRow(ctx, insertRouteRequestPassengerSQL,
@@ -202,6 +210,7 @@ func (r *Repository) InsertRouteRequestPassenger(ctx context.Context, tx pgx.Tx,
 		nullableString(p.NombreRecogida), nullableString(p.NombreDestino),
 		hasMod, modLng, modLat,
 		nullableString(p.NombreModificacion),
+		metodoPago,
 	).Scan(&id)
 	if err != nil {
 		return uuid.Nil, db.MapPgError(err)
@@ -266,7 +275,7 @@ func (r *Repository) NextRouteRequestQueueOrder(ctx context.Context, tx pgx.Tx, 
 const lockWaitingPassengersWithDetourSQL = `
 SELECT sp.id, sp.solicitud_ruta_id, sp.pasajero_id,
        concat_ws(' ', u.nombres, u.apellidos),
-       sp.numero_orden, sp.es_creador, sp.asientos_solicitados,
+       sp.numero_orden, sp.es_creador, sp.asientos_solicitados, COALESCE(sp.metodo_pago, 'efectivo'),
        COALESCE(sp.nombre_recogida, ''),
        ST_Y(sp.punto_recogida::geometry)::double precision,
        ST_X(sp.punto_recogida::geometry)::double precision,
@@ -316,7 +325,7 @@ func (r *Repository) LockWaitingPassengersWithDetour(ctx context.Context, tx pgx
 		)
 		if err := rows.Scan(
 			&row.ID, &row.SolicitudRutaID, &row.PasajeroID, &row.Nombre,
-			&row.NumeroOrden, &row.EsCreador, &row.AsientosSolicitados,
+			&row.NumeroOrden, &row.EsCreador, &row.AsientosSolicitados, &row.MetodoPago,
 			&row.NombreRecogida, &row.PuntoRecogida.Lat, &row.PuntoRecogida.Lng,
 			&row.NombreDestino, &row.PuntoDestino.Lat, &row.PuntoDestino.Lng,
 			&hasMod, &modLat, &modLng, &row.NombreModificacion,
@@ -634,7 +643,7 @@ LIMIT $%d OFFSET $%d;`, whereClause, limitIdx, offsetIdx)
 const listRouteRequestPassengersSQL = `
 SELECT sp.id, sp.solicitud_ruta_id, sp.pasajero_id,
        concat_ws(' ', u.nombres, u.apellidos),
-       sp.numero_orden, sp.es_creador, sp.asientos_solicitados,
+       sp.numero_orden, sp.es_creador, sp.asientos_solicitados, COALESCE(sp.metodo_pago, 'efectivo'),
        COALESCE(sp.nombre_recogida, ''),
        ST_Y(sp.punto_recogida::geometry)::double precision,
        ST_X(sp.punto_recogida::geometry)::double precision,
@@ -680,7 +689,7 @@ func (r *Repository) ListRouteRequestPassengers(ctx context.Context, q db.DBTX, 
 		)
 		if err := rows.Scan(
 			&row.ID, &row.SolicitudRutaID, &row.PasajeroID, &row.Nombre,
-			&row.NumeroOrden, &row.EsCreador, &row.AsientosSolicitados,
+			&row.NumeroOrden, &row.EsCreador, &row.AsientosSolicitados, &row.MetodoPago,
 			&row.NombreRecogida, &row.PuntoRecogida.Lat, &row.PuntoRecogida.Lng,
 			&row.NombreDestino, &row.PuntoDestino.Lat, &row.PuntoDestino.Lng,
 			&hasMod, &modLat, &modLng, &row.NombreModificacion,

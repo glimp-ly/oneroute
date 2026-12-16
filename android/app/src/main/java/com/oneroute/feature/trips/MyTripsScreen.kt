@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Edit
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
@@ -475,8 +475,9 @@ private fun ScheduledTripCard(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.CreditCard, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
-                        Text(trip.paymentCard ?: "", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Icon(Icons.Rounded.Payments, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp))
+                        val methodLabel = trip.paymentMethod?.takeIf { it.isNotBlank() } ?: "Pago directo"
+                        Text("Pago acordado: $methodLabel", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     Text("Código abordaje: ${trip.boardingCode}", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
                 }

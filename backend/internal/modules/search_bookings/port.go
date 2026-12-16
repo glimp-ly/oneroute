@@ -121,6 +121,7 @@ func (a *BookingAdapter) AcceptRequestAndCreateHold(
 			DropoffEWKT:          dropoffEWKT,
 			NombreRecogida:       pickupName,
 			NombreDestino:        dropoffName,
+			MetodoPago:           sol.MetodoPago,
 		})
 		if err != nil {
 			return err
@@ -155,6 +156,7 @@ func (a *BookingAdapter) AcceptRequestAndCreateHold(
 			Estado:             res.Estado,
 			AsientosReservados: res.AsientosReservados,
 			PrecioTotal:        res.PrecioTotal,
+			MetodoPago:         res.MetodoPago,
 			HoldExpiraAt:       holdExpiraAt,
 		}
 		return nil
@@ -494,6 +496,11 @@ func (a *BookingAdapter) CreateConfirmedReservationFromDemand(
 	unitPrice := Round2(cmd.PrecioTotal / float64(cmd.AsientosReservados))
 	totalPrice := Round2(cmd.PrecioTotal)
 
+	metodoPago, ok := NormalizeAgreedPaymentMethod(cmd.MetodoPago)
+	if !ok {
+		metodoPago = "efectivo"
+	}
+
 	var out *contracts.DirectReservationResult
 	err := db.WithExistingOrNewTx(ctx, tx, a.svc.pool, func(workTx pgx.Tx) error {
 		res, err := a.svc.repo.InsertReserva(ctx, workTx, insertReservaParams{
@@ -513,6 +520,7 @@ func (a *BookingAdapter) CreateConfirmedReservationFromDemand(
 			DropoffEWKT:          dropoffEWKT,
 			NombreRecogida:       cmd.NombreRecogida,
 			NombreDestino:        cmd.NombreDestino,
+			MetodoPago:           metodoPago,
 		})
 		if err != nil {
 			return err
@@ -562,6 +570,7 @@ func (a *BookingAdapter) CreateConfirmedReservationFromDemand(
 			ViajeID:    cmd.ViajeID,
 			PasajeroID: cmd.PasajeroID,
 			Estado:     "confirmada",
+			MetodoPago: res.MetodoPago,
 		}
 		return nil
 	})

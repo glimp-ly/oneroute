@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
@@ -104,7 +105,7 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
         }
     }
     var selectedFilter by rememberSaveable(isDriver) { mutableIntStateOf(0) }
-    var refundDialogText by remember { mutableStateOf<String?>(null) }
+    var cancelNoteDialogText by remember { mutableStateOf<String?>(null) }
 
     val filtered = remember(state.historyTrips, isDriver, selectedFilter) {
         state.historyTrips.filter { trip ->
@@ -136,12 +137,12 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
     val latestMonthTitle = state.historyTrips.firstOrNull()?.month?.takeIf { it.isNotBlank() }?.let { "Resumen • $it" }
         ?: "Resumen de Viajes"
 
-    refundDialogText?.let { note ->
+    cancelNoteDialogText?.let { note ->
         AlertDialog(
-            onDismissRequest = { refundDialogText = null },
-            title = { Text("Detalle de reembolso") },
+            onDismissRequest = { cancelNoteDialogText = null },
+            title = { Text("Detalle de cancelación") },
             text = { Text(note) },
-            confirmButton = { TextButton(onClick = { refundDialogText = null }) { Text("Entendido") } }
+            confirmButton = { TextButton(onClick = { cancelNoteDialogText = null }) { Text("Entendido") } }
         )
     }
 
@@ -226,7 +227,7 @@ fun TripHistoryScreen(state: AppState, nav: AppNavigator) {
                             onReceipt = { nav.navigate(Route.TripSummary(trip.reservationId.ifBlank { trip.id })) },
                             onRebook = { nav.selectTab(MainTab.BUSCAR) },
                             onRate = { nav.navigate(Route.RateUser(trip.reservationId.ifBlank { trip.id }, trip.counterpart, trip.counterpartInfo)) },
-                            onRefund = { refundDialogText = trip.refundNote },
+                            onCancelDetail = { cancelNoteDialogText = trip.refundNote },
                             onRepublish = { nav.navigate(Route.CreateTrip) }
                         )
                     }
@@ -273,7 +274,7 @@ private fun HistoryTripCard(
     onReceipt: () -> Unit,
     onRebook: () -> Unit,
     onRate: () -> Unit,
-    onRefund: () -> Unit,
+    onCancelDetail: () -> Unit,
     onRepublish: () -> Unit
 ) {
     val (pillBg, pillFg, pillIcon) = when (trip.status) {
@@ -322,9 +323,9 @@ private fun HistoryTripCard(
             if (trip.status == HistoryStatus.CANCELLED && trip.refundNote != null) {
                 Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Info, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
                         Text(trip.refundNote, style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.weight(1f))
-                        OutlinedButton(onClick = onRefund, shape = CircleShape) {
+                        OutlinedButton(onClick = onCancelDetail, shape = CircleShape) {
                             Text("Detalle", style = MaterialTheme.typography.labelSmall)
                         }
                     }

@@ -485,6 +485,7 @@ func TestCreateConfirmedReservationFromDemandValidationAndFlow(t *testing.T) {
 				*(dest[20].(*float64)) = validCmd.Pickup.Lng
 				*(dest[21].(*float64)) = validCmd.Dropoff.Lat
 				*(dest[22].(*float64)) = validCmd.Dropoff.Lng
+				*(dest[23].(*string)) = "yape"
 				return nil
 			},
 		}
@@ -554,5 +555,25 @@ func TestTripDetailResponseRutaOperativaGeoJSON(t *testing.T) {
 	}
 	if _, exists := emptyPayload["ruta_operativa_geojson"]; exists {
 		t.Fatalf("expected ruta_operativa_geojson to be omitted when nil, got %s", emptyPayload["ruta_operativa_geojson"])
+	}
+}
+
+func TestNormalizeAgreedPaymentMethod(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"", "efectivo", true},
+		{"  YAPE ", "yape", true},
+		{"Plin", "plin", true},
+		{"bim", "bim", true},
+		{"otros", "otros", true},
+		{"tarjeta", "", false},
+	} {
+		got, ok := NormalizeAgreedPaymentMethod(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Fatalf("NormalizeAgreedPaymentMethod(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
 	}
 }

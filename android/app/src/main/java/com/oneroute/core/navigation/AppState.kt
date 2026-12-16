@@ -5,6 +5,7 @@ import com.oneroute.data.model.RouteStop
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -43,13 +44,11 @@ class AppState {
         private set
     var walletTransactions by mutableStateOf(MockRepository.walletTransactions)
         private set
-    var passengerWalletBalance by mutableStateOf(MockRepository.INITIAL_PASSENGER_BALANCE)
+    var commissionWalletBalance by mutableDoubleStateOf(MockRepository.INITIAL_COMMISSION_BALANCE)
         private set
-    var earningsWalletBalance by mutableStateOf(MockRepository.INITIAL_EARNINGS_BALANCE)
+    var commissionRatePercent by mutableDoubleStateOf(5.0)
         private set
-    var commissionWalletBalance by mutableStateOf(MockRepository.INITIAL_COMMISSION_BALANCE)
-        private set
-    var pendingCredits by mutableStateOf<List<PendingWalletCredit>>(emptyList())
+    var minCommissionBalance by mutableDoubleStateOf(1.0)
         private set
     var emergencyContacts by mutableStateOf(MockRepository.emergencyContacts)
         private set
@@ -120,7 +119,6 @@ class AppState {
     private var publishedCounter = 0
     private var generatedId = 0
 
-    val walletBalance: Double get() = earningsWalletBalance
     val unreadNotifications: Int by derivedStateOf { notifications.count { !it.read } }
     val unreadMessages: Int by derivedStateOf { conversations.sumOf { it.unread } }
     val incomingPendingRequests: List<RideRequest> by derivedStateOf {
@@ -132,7 +130,7 @@ class AppState {
         }
     }
 
-    fun canPublishTrip(): Boolean = commissionWalletBalance > 0.0
+    fun canPublishTrip(): Boolean = commissionWalletBalance >= minCommissionBalance && commissionWalletBalance > 0.0
 
     fun updateAuthBusy(busy: Boolean) {
         authBusy = busy
@@ -217,14 +215,14 @@ class AppState {
     }
 
     fun applyRemoteWallets(
-        passenger: Double,
-        earnings: Double,
         commissions: Double,
+        ratePercent: Double = 5.0,
+        minBalance: Double = 1.0,
         transactions: List<WalletTransaction>
     ) {
-        passengerWalletBalance = passenger
-        earningsWalletBalance = earnings
         commissionWalletBalance = commissions
+        if (ratePercent > 0.0) commissionRatePercent = ratePercent
+        if (minBalance > 0.0) minCommissionBalance = minBalance
         walletTransactions = transactions
     }
 
@@ -240,8 +238,6 @@ class AppState {
         documents = emptyList()
         emergencyContacts = emptyList()
         walletTransactions = emptyList()
-        passengerWalletBalance = 0.0
-        earningsWalletBalance = 0.0
         commissionWalletBalance = 0.0
     }
 
@@ -492,7 +488,7 @@ class AppState {
         val initialStatus = if (autoAccepted) RideRequestStatus.ACEPTADA_HOLD else RideRequestStatus.PENDIENTE
         val method = paymentMethodName
             ?: paymentMethods.firstOrNull { it.id == selectedPaymentId }?.name
-            ?: "Pago digital"
+            ?: "Efectivo"
 
         val request = RideRequest(
             id = "req-${++generatedId}",
@@ -603,7 +599,7 @@ class AppState {
             price = req.estimatedPrice,
             driver = trip.driver,
             boardingCode = "#${4000 + generatedId}",
-            paymentCard = req.paymentMethod,
+            paymentMethod = req.paymentMethod,
             seatsCount = req.seatsRequested
         )
 
@@ -699,13 +695,6 @@ class AppState {
                 )
             } else it
         }
-        if (priceDelta < 0) {
-            val credit = (-priceDelta).toDouble()
-            passengerWalletBalance += credit
-            walletTransactions = listOf(
-                WalletTransaction("w-dest-${++generatedId}", "Reducción por cambio de destino", "Acreditado a Saldo Pasajero", credit, "Disponible", WalletType.PASAJERO)
-            ) + walletTransactions
-        }
         pushNotification("Destino actualizado", "Tu nuevo destino es $clean.", NotificationCategory.TRIPS, NotificationKind.TRIP)
         return true
     }
@@ -715,7 +704,6 @@ class AppState {
         if (newSeats !in 1..4 || newSeats == trip.seatsCount) return false
         val perSeat = (trip.price / trip.seatsCount.coerceAtLeast(1)).coerceAtLeast(1)
         val newTotal = perSeat * newSeats
-        val diff = newTotal - trip.price
 
         scheduledTrips = scheduledTrips.map {
             if (it.id == tripId) {
@@ -726,32 +714,12 @@ class AppState {
                 )
             } else it
         }
-
-        if (diff < 0 && paidAlready) {
-            val heldAmount = (-diff).toDouble()
-            pendingCredits = listOf(
-                PendingWalletCredit("pc-${++generatedId}", tripId, "Reducción de asientos (${trip.origin} → ${trip.destination})", heldAmount, 24)
-            ) + pendingCredits
-            pushNotification(
-                "Crédito retenido 24 h",
-                "Tras aprobación del conductor, S/ ${"%.2f".format(heldAmount)} se acreditarán en 24 horas a tu Saldo Pasajero.",
-                NotificationCategory.PAYMENTS,
-                NotificationKind.PAYMENT
-            )
-        }
         return true
     }
 
     fun finishTripEarly(tripId: String, dropoffPoint: String, recalculatedPrice: Int): Boolean {
         val trip = scheduledTrip(tripId) ?: return false
         val finalPrice = recalculatedPrice.coerceIn(0, trip.price)
-        val savings = (trip.price - finalPrice).toDouble()
-        if (savings > 0) {
-            passengerWalletBalance += savings
-            walletTransactions = listOf(
-                WalletTransaction("w-early-${++generatedId}", "Saldo por descenso anticipado", dropoffPoint, savings, "Disponible", WalletType.PASAJERO)
-            ) + walletTransactions
-        }
         scheduledTrips = scheduledTrips.filterNot { it.id == tripId }
         historyTrips = listOf(
             HistoryTrip(
@@ -805,7 +773,7 @@ class AppState {
                 destinationDetail = trip.destinationDetail,
                 counterpart = trip.driver?.name ?: "Pasajero",
                 counterpartInfo = observations.ifBlank { "Espera inicial de 5 min vencida" },
-                refundNote = "Sin cobro digital • Capacidad de tramos liberada"
+                refundNote = "Capacidad de tramos liberada"
             )
         ) + historyTrips
         return true
@@ -843,15 +811,9 @@ class AppState {
                 destinationDetail = trip.destinationDetail,
                 counterpart = "Sistema",
                 counterpartInfo = reason,
-                refundNote = if (trip.role == TripRole.PASSENGER) "Reembolso del 100% • S/ ${trip.price}.00 PEN acreditados a Saldo Pasajero" else null
+                refundNote = null
             )
         ) + historyTrips
-        if (trip.role == TripRole.PASSENGER) {
-            passengerWalletBalance += trip.price
-            walletTransactions = listOf(
-                WalletTransaction("w-refund-$generatedId", "Reembolso ${trip.origin} a ${trip.destination}", "Cancelación • Hoy", trip.price.toDouble(), "Reembolsado", WalletType.PASAJERO)
-            ) + walletTransactions
-        }
     }
 
     fun completeActiveTrip(tripId: String) {
@@ -878,19 +840,14 @@ class AppState {
         ) + historyTrips
     }
 
-    fun submitRating(tripId: String?, stars: Int, tags: Set<String>, tip: Int, comment: String, anonymous: Boolean) {
+    fun submitRating(tripId: String?, stars: Int, tags: Set<String>, tip: Int = 0, comment: String, anonymous: Boolean) {
         require(stars in 1..5)
         historyTrips = historyTrips.map {
             if (it.id == tripId || it.id == "ht-done-$tripId" || it.reservationId == tripId) it.copy(canRate = false) else it
         }
-        if (tip > 0) {
-            walletTransactions = listOf(
-                WalletTransaction("w-tip-${++generatedId}", "Propina enviada", "Calificación ${if (anonymous) "anónima" else "pública"}", -tip.toDouble(), "Exitoso", WalletType.PASAJERO)
-            ) + walletTransactions
-        }
         pushNotification(
             title = "Calificación enviada",
-            body = if (tip > 0) "Gracias por calificar con $stars estrellas y enviar S/ $tip PEN de propina." else "Gracias por calificar tu viaje con $stars estrellas.",
+            body = "Gracias por calificar tu viaje con $stars estrellas.",
             category = NotificationCategory.SYSTEM,
             kind = NotificationKind.RATING
         )
@@ -940,29 +897,11 @@ class AppState {
         if (paymentMethods.any { it.id == id }) selectedPaymentId = id
     }
 
-    fun withdrawToBank(amount: Double, methodLabel: String = "Retiro CCI a BCP ••4109"): Boolean {
-        if (amount <= 0 || amount > earningsWalletBalance) return false
-        earningsWalletBalance -= amount
-        walletTransactions = listOf(
-            WalletTransaction("w-out-${++generatedId}", methodLabel, "Billetera Ganancias • Hoy", -amount, "Exitoso", WalletType.GANANCIAS)
-        ) + walletTransactions
-        return true
-    }
-
     fun rechargeCommissionWallet(amount: Double): Boolean {
         if (amount <= 0) return false
         commissionWalletBalance += amount
         walletTransactions = listOf(
-            WalletTransaction("w-rec-com-${++generatedId}", "Recarga Yape / Plin", "Billetera Comisiones • Hoy", amount, "Exitoso", WalletType.COMISIONES)
-        ) + walletTransactions
-        return true
-    }
-
-    fun rechargePassengerWallet(amount: Double): Boolean {
-        if (amount <= 0) return false
-        passengerWalletBalance += amount
-        walletTransactions = listOf(
-            WalletTransaction("w-rec-pas-${++generatedId}", "Recarga Saldo Pasajero", "Pago digital • Hoy", amount, "Exitoso", WalletType.PASAJERO)
+            WalletTransaction("w-rec-com-${++generatedId}", "Recarga de comisiones", "Billetera Comisiones • Hoy", amount, "Disponible", WalletType.COMISIONES)
         ) + walletTransactions
         return true
     }

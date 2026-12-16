@@ -88,7 +88,7 @@ func TestCatalogValidators(t *testing.T) {
 		t.Fatal("una billetera desconocida no debe ser valida")
 	}
 
-	for _, method := range []string{PaymentMethodDigital, PaymentMethodCash, PaymentMethodWallet, PaymentMethodMixed} {
+	for _, method := range []string{PaymentMethodCash, PaymentMethodYape, PaymentMethodPlin, PaymentMethodBim, PaymentMethodOther, PaymentMethodDigital, PaymentMethodWallet, PaymentMethodMixed} {
 		if !validPaymentMethod(method) {
 			t.Fatalf("el metodo de pago %q debe ser valido", method)
 		}
@@ -110,15 +110,17 @@ func TestCatalogValidators(t *testing.T) {
 func TestSplitPaymentCashAndDigitalDoNotTouchWallets(t *testing.T) {
 	ctx := context.Background()
 
-	wallet, digital, cash, err := splitPayment(ctx, nil, uuid.Nil, PaymentMethodCash, 25.5)
-	if err != nil {
-		t.Fatalf("splitPayment efectivo devolvio error: %v", err)
-	}
-	if wallet != 0 || digital != 0 || cash != 25.5 {
-		t.Fatalf("efectivo esperado (0, 0, 25.5), se obtuvo (%v, %v, %v)", wallet, digital, cash)
+	for _, method := range []string{PaymentMethodCash, PaymentMethodYape, PaymentMethodPlin, PaymentMethodBim, PaymentMethodOther} {
+		wallet, digital, cash, err := splitPayment(ctx, nil, uuid.Nil, method, 25.5)
+		if err != nil {
+			t.Fatalf("splitPayment %s devolvio error: %v", method, err)
+		}
+		if wallet != 0 || digital != 0 || cash != 25.5 {
+			t.Fatalf("%s esperado (0, 0, 25.5), se obtuvo (%v, %v, %v)", method, wallet, digital, cash)
+		}
 	}
 
-	wallet, digital, cash, err = splitPayment(ctx, nil, uuid.Nil, PaymentMethodDigital, 25.5)
+	wallet, digital, cash, err := splitPayment(ctx, nil, uuid.Nil, PaymentMethodDigital, 25.5)
 	if err != nil {
 		t.Fatalf("splitPayment digital devolvio error: %v", err)
 	}
@@ -309,6 +311,17 @@ func TestCalculateRideAccountingWithPlatformPromotion(t *testing.T) {
 			wantDriverNetGain: 90,
 		},
 		{
+			name:              "pago directo puro sin promocion descuenta comision 5% de billetera comisiones",
+			gross:             100,
+			cash:              100,
+			rate:              5,
+			wantCommission:    5,
+			wantFromNonCash:   0,
+			wantFromCommWal:   5,
+			wantEarningsNet:   0,
+			wantDriverNetGain: 95,
+		},
+		{
 			name:              "mixto billetera y digital sin promocion",
 			gross:             50,
 			wallet:            20,
@@ -424,7 +437,7 @@ func TestReadMinCommissionBalanceConfigKeyPrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("sin filas retorna cero", func(t *testing.T) {
+	t.Run("sin filas retorna uno", func(t *testing.T) {
 		q := &stubQuerier{
 			row: stubRow{scanFn: func(dest ...any) error {
 				return pgx.ErrNoRows
@@ -434,8 +447,8 @@ func TestReadMinCommissionBalanceConfigKeyPrecedence(t *testing.T) {
 		if err != nil {
 			t.Fatalf("readMinCommissionBalance devolvio error: %v", err)
 		}
-		if got != 0 {
-			t.Fatalf("minRequired = %v, esperado 0", got)
+		if got != 1.0 {
+			t.Fatalf("minRequired = %v, esperado 1.0", got)
 		}
 	})
 }
@@ -683,7 +696,7 @@ func (f *paymentTestFixture) queryRow(isTx bool) func(context.Context, string, .
 			}}
 		case strings.Contains(sql, "FROM tarifa_comision"):
 			return stubRow{scanFn: func(dest ...any) error {
-				*(dest[0].(*float64)) = 10.0
+				*(dest[0].(*float64)) = 5.0
 				return nil
 			}}
 		case strings.Contains(sql, "SELECT EXISTS") && strings.Contains(sql, "movimiento_billetera"):
@@ -898,4 +911,78 @@ func TestProcessTipPaymentChargesDigitalOutsideTxWhenTxIsNil(t *testing.T) {
 			t.Fatalf("expected 0 write transactions when tip charge fails, got %d", fx.txRuns)
 		}
 	})
+}
+
+func TestSettleRidePaymentDirectP2PAppliesImmediateCommission(t *testing.T) {
+	for _, method := range []string{PaymentMethodCash, PaymentMethodYape, PaymentMethodPlin, PaymentMethodBim, PaymentMethodOther} {
+		t.Run(method, func(t *testing.T) {
+			fx := newPaymentTestFixture("en_curso", "pagado", 40.0)
+			fx.inTx = true
+			spy := &paymentGatewaySpy{inTxPtr: &fx.inTx, chargeStatus: "succeeded"}
+			port := NewPortWithGateway(nil, spy)
+			callerTx := &paymentStubTx{
+				queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
+					if strings.Contains(sql, "FOR UPDATE OF b") {
+						return stubRow{scanFn: func(dest ...any) error {
+							*(dest[0].(*uuid.UUID)) = fx.walletID
+							*(dest[1].(*uuid.UUID)) = fx.monedaID
+							*(dest[2].(*float64)) = 50.0
+							*(dest[3].(*bool)) = true
+							*(dest[4].(*bool)) = true
+							return nil
+						}}
+					}
+					if strings.Contains(sql, "FROM pago p") && strings.Contains(sql, "comision_viaje") {
+						return stubRow{scanFn: func(dest ...any) error {
+							*(dest[0].(*uuid.UUID)) = fx.pagoID
+							*(dest[1].(*string)) = "pagado"
+							*(dest[2].(*string)) = method
+							*(dest[3].(*string)) = method
+							*(dest[4].(*float64)) = fx.montoTotal
+							*(dest[5].(*float64)) = 0
+							*(dest[6].(*float64)) = fx.montoTotal
+							*(dest[7].(*float64)) = 0
+							*(dest[8].(*float64)) = 0
+							*(dest[9].(*float64)) = fx.montoTotal
+							*(dest[10].(*float64)) = roundMoney(fx.montoTotal * 0.05)
+							return nil
+						}}
+					}
+					return fx.queryRow(true)(ctx, sql, args...)
+				},
+				execFn: fx.exec,
+			}
+
+			res, err := port.SettleRidePayment(context.Background(), callerTx, contracts.SettlePaymentCmd{
+				ReservaID:      fx.reservaID,
+				PasajeroID:     fx.pasajeroID,
+				ConductorID:    fx.conductorID,
+				MetodoOriginal: method,
+				Amount:         40.0,
+				Currency:       "PEN",
+			})
+			if err != nil {
+				t.Fatalf("SettleRidePayment(%s) returned error: %v", method, err)
+			}
+			if spy.chargeCalls != 0 {
+				t.Fatalf("direct P2P must not call digital gateway, got %d calls", spy.chargeCalls)
+			}
+			if res.Estado != "pagado" || res.MontoEfectivo != 40.0 || res.MontoDigital != 0 {
+				t.Fatalf("unexpected direct settlement result: %+v", res)
+			}
+			if res.ComisionMonto != 2.0 {
+				t.Fatalf("expected 5%% commission 2.0 on 40.0, got %v", res.ComisionMonto)
+			}
+			var foundCommissionInsert bool
+			for _, execSQL := range fx.txExecSQLs {
+				if strings.Contains(execSQL, "INSERT INTO comision_viaje") {
+					foundCommissionInsert = true
+					break
+				}
+			}
+			if !foundCommissionInsert {
+				t.Fatal("expected immediate INSERT INTO comision_viaje for direct P2P payment")
+			}
+		})
+	}
 }

@@ -16,6 +16,7 @@ import (
 
 type walletStore interface {
 	GetWallets(ctx context.Context, userID uuid.UUID) ([]WalletDTO, error)
+	GetCommissionSettings(ctx context.Context) (rate, minBalance float64, err error)
 	GetRetainedCredits(ctx context.Context, userID uuid.UUID) ([]RetainedCreditDTO, error)
 	ListMovements(ctx context.Context, userID uuid.UUID, walletType string, limit, offset int) ([]WalletMovementDTO, int64, error)
 	CreateRecharge(ctx context.Context, userID uuid.UUID, req RechargeRequest) (*RechargeDTO, error)
@@ -85,7 +86,7 @@ func NewService(repo *Repository, deps Dependencies) *Service {
 	}
 }
 
-// GetWallets returns the user's three wallets and the 24h retained credits.
+// GetWallets returns the approved driver's commission wallet and active commission configuration.
 func (s *Service) GetWallets(ctx context.Context, userID uuid.UUID) (*WalletOverviewDTO, error) {
 	if s.repo == nil {
 		return nil, httpx.Internal(errors.New("payments_wallets: repository no configurado"))
@@ -95,7 +96,8 @@ func (s *Service) GetWallets(ctx context.Context, userID uuid.UUID) (*WalletOver
 	if err != nil {
 		return nil, err
 	}
-	if len(wallets) < 3 && s.port != nil {
+	commissionWallets := filterCommissionWallets(wallets)
+	if len(commissionWallets) == 0 && s.port != nil {
 		if err := s.port.EnsureUserWallets(ctx, nil, userID); err != nil {
 			return nil, err
 		}
@@ -103,28 +105,44 @@ func (s *Service) GetWallets(ctx context.Context, userID uuid.UUID) (*WalletOver
 		if err != nil {
 			return nil, err
 		}
+		commissionWallets = filterCommissionWallets(wallets)
 	}
-	credits, err := s.repo.GetRetainedCredits(ctx, userID)
+	rate, minBal, err := s.repo.GetCommissionSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if wallets == nil {
-		wallets = []WalletDTO{}
+	if rate <= 0 {
+		rate = 5.0
 	}
-	if credits == nil {
-		credits = []RetainedCreditDTO{}
+	if minBal <= 0 {
+		minBal = 1.0
 	}
 	return &WalletOverviewDTO{
-		Billeteras:        wallets,
-		CreditosRetenidos: credits,
+		Billeteras:            commissionWallets,
+		CreditosRetenidos:     []RetainedCreditDTO{},
+		PorcentajeComision:    rate,
+		SaldoMinimoComisiones: minBal,
 	}, nil
 }
 
-// ListMovements returns paginated movements for the requested wallet type.
+func filterCommissionWallets(wallets []WalletDTO) []WalletDTO {
+	filtered := make([]WalletDTO, 0, 1)
+	for _, w := range wallets {
+		if w.Tipo == WalletTypeCommissions {
+			filtered = append(filtered, w)
+		}
+	}
+	return filtered
+}
+
+// ListMovements returns paginated movements for the driver's commission wallet.
 func (s *Service) ListMovements(ctx context.Context, userID uuid.UUID, walletType string, page, limit int) ([]WalletMovementDTO, int, int, int64, error) {
 	walletType = strings.ToLower(strings.TrimSpace(walletType))
-	if !validWalletType(walletType) {
-		return nil, 0, 0, 0, httpx.Validation("Tipo de billetera invalido.", map[string]string{"tipo": walletType})
+	if walletType != WalletTypeCommissions {
+		return nil, 0, 0, 0, httpx.Validation(
+			"Solo esta habilitada la billetera de comisiones del conductor.",
+			map[string]string{"tipo": WalletTypeCommissions},
+		)
 	}
 	if page < 1 {
 		page = 1
@@ -144,13 +162,16 @@ func (s *Service) ListMovements(ctx context.Context, userID uuid.UUID, walletTyp
 	return movements, page, limit, total, nil
 }
 
-// Recharge tops up a pasajero or comisiones wallet.
+// Recharge tops up the driver's comisiones wallet.
 func (s *Service) Recharge(ctx context.Context, userID uuid.UUID, req RechargeRequest) (*RechargeDTO, error) {
 	walletType := strings.ToLower(strings.TrimSpace(req.Tipo))
-	if walletType != WalletTypePassenger && walletType != WalletTypeCommissions {
+	if walletType == "" {
+		walletType = WalletTypeCommissions
+	}
+	if walletType != WalletTypeCommissions {
 		return nil, httpx.Validation(
-			"Solo se puede recargar la billetera pasajero o comisiones.",
-			map[string]string{"tipo": "pasajero o comisiones"},
+			"Solo se puede recargar la billetera de comisiones del conductor.",
+			map[string]string{"tipo": WalletTypeCommissions},
 		)
 	}
 	amount := roundMoney(req.Monto)
@@ -165,7 +186,7 @@ func (s *Service) Recharge(ctx context.Context, userID uuid.UUID, req RechargeRe
 		return nil, err
 	}
 
-	s.notify(ctx, userID, "Recarga completada", "Se acredito tu recarga en la billetera "+walletType+".", map[string]any{
+	s.notify(ctx, userID, "Recarga completada", "Se acredito tu recarga en tu billetera de comisiones.", map[string]any{
 		"pago_categoria": "recarga",
 		"recarga_id":     dto.ID.String(),
 		"monto":          dto.Monto,
@@ -173,73 +194,12 @@ func (s *Service) Recharge(ctx context.Context, userID uuid.UUID, req RechargeRe
 	return dto, nil
 }
 
-// Withdraw requests a payout from the earnings wallet.
-func (s *Service) Withdraw(ctx context.Context, userID uuid.UUID, req WithdrawalRequest) (*WithdrawalDTO, error) {
-	amount := roundMoney(req.Monto)
-	if amount <= 0 {
-		return nil, httpx.Validation("El monto del retiro debe ser mayor a cero.", map[string]string{"monto": "mayor a cero"})
-	}
-	method := strings.ToLower(strings.TrimSpace(req.MetodoRetiro))
-	if method == "" {
-		method = WithdrawalMethodBankTransfer
-	}
-	if !validWithdrawalMethod(method) {
-		return nil, httpx.Validation(
-			"Metodo de retiro invalido.",
-			map[string]string{"metodo_retiro": "transferencia_bancaria, yape, plin o cci"},
-		)
-	}
-	req.Monto = amount
-	req.MetodoRetiro = method
-
-	dto, existed, err := s.repo.prepareWithdrawal(ctx, userID, req)
-	if err != nil {
-		return nil, err
-	}
-	if existed {
-		return dto, nil
-	}
-
-	result, disbursementErr := s.gateway.DisburseWithdrawal(ctx, providers.WithdrawalRequest{
-		RetiroID:      dto.ID,
-		UsuarioID:     userID,
-		Amount:        dto.Monto,
-		Currency:      "PEN",
-		Method:        dto.MetodoRetiro,
-		Bank:          dto.EntidadFinanciera,
-		AccountMasked: dto.CuentaEnmascarada,
-	})
-	if disbursementErr != nil {
-		_ = s.repo.FailWithdrawal(ctx, dto.ID, userID, "Error del proveedor de pagos.")
-		return nil, httpx.Internal(disbursementErr)
-	}
-	if result == nil || (result.Status != "succeeded" && result.Status != "exitoso") {
-		reason := "El retiro fue rechazado por el proveedor de pagos."
-		if result != nil && strings.TrimSpace(result.FailureReason) != "" {
-			reason = result.FailureReason
-		}
-		_ = s.repo.FailWithdrawal(ctx, dto.ID, userID, reason)
-		return nil, paymentFailed(reason)
-	}
-
-	if err := s.repo.CompleteWithdrawal(ctx, dto.ID, userID, result.ExternalRef); err != nil {
-		return nil, err
-	}
-	completed := dto
-	if s.rawRepo != nil {
-		var loadErr error
-		completed, loadErr = getWithdrawalByID(ctx, s.rawRepo.pool, dto.ID)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-	}
-
-	s.notify(ctx, userID, "Retiro procesado", "Tu retiro fue enviado al metodo seleccionado.", map[string]any{
-		"pago_categoria": "retiro",
-		"retiro_id":      completed.ID.String(),
-		"monto":          completed.Monto,
-	})
-	return completed, nil
+// Withdraw is disabled under the direct P2P payment model because passengers pay drivers directly.
+func (s *Service) Withdraw(_ context.Context, _ uuid.UUID, _ WithdrawalRequest) (*WithdrawalDTO, error) {
+	return nil, httpx.Conflict(
+		"DIRECT_P2P_PAYMENTS",
+		"Los pasajeros pagan directamente al conductor; no se requieren retiros en la app.",
+	)
 }
 
 // RetryPayment retries a failed digital payment.

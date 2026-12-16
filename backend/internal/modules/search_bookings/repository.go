@@ -788,6 +788,7 @@ type solicitudRow struct {
 	ViajeID             uuid.UUID
 	PasajeroID          uuid.UUID
 	AsientosSolicitados int
+	MetodoPago          string
 	Estado              string
 	IntentosConsumidos  int
 	ExpiraAt            *time.Time
@@ -799,7 +800,7 @@ type solicitudRow struct {
 
 func (r *Repository) LockSolicitudByTripAndPassenger(ctx context.Context, tx pgx.Tx, viajeID, pasajeroID uuid.UUID) (*solicitudRow, error) {
 	const sql = `
-		SELECT id, viaje_id, pasajero_id, asientos_solicitados, estado, intentos_consumidos,
+		SELECT id, viaje_id, pasajero_id, asientos_solicitados, COALESCE(metodo_pago, 'efectivo'), estado, intentos_consumidos,
 		       expira_at, fraccion_recogida::double precision, fraccion_destino::double precision,
 		       nombre_recogida, nombre_destino
 		FROM solicitud_reserva
@@ -808,7 +809,7 @@ func (r *Repository) LockSolicitudByTripAndPassenger(ctx context.Context, tx pgx
 
 	var out solicitudRow
 	err := tx.QueryRow(ctx, sql, viajeID, pasajeroID).Scan(
-		&out.ID, &out.ViajeID, &out.PasajeroID, &out.AsientosSolicitados,
+		&out.ID, &out.ViajeID, &out.PasajeroID, &out.AsientosSolicitados, &out.MetodoPago,
 		&out.Estado, &out.IntentosConsumidos, &out.ExpiraAt,
 		&out.FraccionRecogida, &out.FraccionDestino, &out.NombreRecogida, &out.NombreDestino,
 	)
@@ -823,7 +824,7 @@ func (r *Repository) LockSolicitudByTripAndPassenger(ctx context.Context, tx pgx
 
 func (r *Repository) LockSolicitudByID(ctx context.Context, tx pgx.Tx, solicitudID uuid.UUID) (*solicitudRow, error) {
 	const sql = `
-		SELECT id, viaje_id, pasajero_id, asientos_solicitados, estado, intentos_consumidos,
+		SELECT id, viaje_id, pasajero_id, asientos_solicitados, COALESCE(metodo_pago, 'efectivo'), estado, intentos_consumidos,
 		       expira_at, fraccion_recogida::double precision, fraccion_destino::double precision,
 		       nombre_recogida, nombre_destino
 		FROM solicitud_reserva
@@ -832,7 +833,7 @@ func (r *Repository) LockSolicitudByID(ctx context.Context, tx pgx.Tx, solicitud
 
 	var out solicitudRow
 	err := tx.QueryRow(ctx, sql, solicitudID).Scan(
-		&out.ID, &out.ViajeID, &out.PasajeroID, &out.AsientosSolicitados,
+		&out.ID, &out.ViajeID, &out.PasajeroID, &out.AsientosSolicitados, &out.MetodoPago,
 		&out.Estado, &out.IntentosConsumidos, &out.ExpiraAt,
 		&out.FraccionRecogida, &out.FraccionDestino, &out.NombreRecogida, &out.NombreDestino,
 	)
@@ -852,6 +853,7 @@ type upsertSolicitudParams struct {
 	NombreRecogida     string
 	NombreDestino      string
 	Asientos           int
+	MetodoPago         string
 	Estado             string
 	IntentosConsumidos int
 	ModoAceptacion     *string
@@ -860,11 +862,15 @@ type upsertSolicitudParams struct {
 }
 
 func (r *Repository) UpsertSolicitudReserva(ctx context.Context, tx pgx.Tx, p upsertSolicitudParams) (uuid.UUID, error) {
+	metodoPago, ok := NormalizeAgreedPaymentMethod(p.MetodoPago)
+	if !ok {
+		metodoPago = "efectivo"
+	}
 	const sql = `
 		INSERT INTO solicitud_reserva (
 			viaje_id, pasajero_id, punto_recogida, punto_destino,
 			fraccion_recogida, fraccion_destino, nombre_recogida, nombre_destino,
-			asientos_solicitados, estado, intentos_consumidos, modo_aceptacion,
+			asientos_solicitados, metodo_pago, estado, intentos_consumidos, modo_aceptacion,
 			respuesta_at, expira_at, motivo_respuesta
 		)
 		VALUES (
@@ -872,9 +878,9 @@ func (r *Repository) UpsertSolicitudReserva(ctx context.Context, tx pgx.Tx, p up
 			ST_SetSRID(ST_MakePoint($3::double precision, $4::double precision), 4326)::geography,
 			ST_SetSRID(ST_MakePoint($5::double precision, $6::double precision), 4326)::geography,
 			$7, $8, NULLIF($9, ''), NULLIF($10, ''),
-			$11, $12, $13, $14,
-			CASE WHEN $15 THEN NOW() ELSE NULL END,
-			$16, NULL
+			$11, $12, $13, $14, $15,
+			CASE WHEN $16 THEN NOW() ELSE NULL END,
+			$17, NULL
 		)
 		ON CONFLICT (viaje_id, pasajero_id) DO UPDATE SET
 			punto_recogida = EXCLUDED.punto_recogida,
@@ -884,10 +890,11 @@ func (r *Repository) UpsertSolicitudReserva(ctx context.Context, tx pgx.Tx, p up
 			nombre_recogida = EXCLUDED.nombre_recogida,
 			nombre_destino = EXCLUDED.nombre_destino,
 			asientos_solicitados = EXCLUDED.asientos_solicitados,
+			metodo_pago = EXCLUDED.metodo_pago,
 			estado = EXCLUDED.estado,
 			intentos_consumidos = EXCLUDED.intentos_consumidos,
 			modo_aceptacion = EXCLUDED.modo_aceptacion,
-			respuesta_at = CASE WHEN $15 THEN NOW() ELSE NULL END,
+			respuesta_at = CASE WHEN $16 THEN NOW() ELSE NULL END,
 			expira_at = EXCLUDED.expira_at,
 			motivo_respuesta = NULL
 		RETURNING id;`
@@ -899,7 +906,7 @@ func (r *Repository) UpsertSolicitudReserva(ctx context.Context, tx pgx.Tx, p up
 		p.Dropoff.Lng, p.Dropoff.Lat,
 		p.FraccionRecogida, p.FraccionDestino,
 		strings.TrimSpace(p.NombreRecogida), strings.TrimSpace(p.NombreDestino),
-		p.Asientos, p.Estado, p.IntentosConsumidos, p.ModoAceptacion,
+		p.Asientos, metodoPago, p.Estado, p.IntentosConsumidos, p.ModoAceptacion,
 		p.MarkResponded, p.ExpiraAt,
 	).Scan(&id)
 	if err != nil {
@@ -1013,6 +1020,7 @@ type insertReservaParams struct {
 	DropoffEWKT          string
 	NombreRecogida       string
 	NombreDestino        string
+	MetodoPago           string
 }
 
 type reservaCoreRow struct {
@@ -1039,9 +1047,14 @@ type reservaCoreRow struct {
 	PickupLng            float64
 	DropoffLat           float64
 	DropoffLng           float64
+	MetodoPago           string
 }
 
 func (r *Repository) InsertReserva(ctx context.Context, tx pgx.Tx, p insertReservaParams) (*reservaCoreRow, error) {
+	metodoPago, ok := NormalizeAgreedPaymentMethod(p.MetodoPago)
+	if !ok {
+		metodoPago = "efectivo"
+	}
 	const sql = `
 		INSERT INTO reserva (
 			viaje_id, pasajero_id, solicitud_id, solicitud_intento_id,
@@ -1049,7 +1062,8 @@ func (r *Repository) InsertReserva(ctx context.Context, tx pgx.Tx, p insertReser
 			fraccion_recogida, fraccion_destino, distancia_reservada_km,
 			asientos_reservados, estado, precio_original, precio_total, moneda_id,
 			conductor_acepto_at, hold_expira_at,
-			punto_recogida, punto_destino, nombre_recogida, nombre_destino
+			punto_recogida, punto_destino, nombre_recogida, nombre_destino,
+			metodo_pago
 		)
 		VALUES (
 			$1, $2, $3, $4,
@@ -1058,7 +1072,8 @@ func (r *Repository) InsertReserva(ctx context.Context, tx pgx.Tx, p insertReser
 			$10, 'esperando_pasajero', $11, $12, $13,
 			NOW(), $14,
 			ST_GeogFromText($15), ST_GeogFromText($16),
-			NULLIF($17, ''), NULLIF($18, '')
+			NULLIF($17, ''), NULLIF($18, ''),
+			$19
 		)
 		RETURNING
 			id, codigo, viaje_id, pasajero_id, solicitud_id,
@@ -1071,7 +1086,8 @@ func (r *Repository) InsertReserva(ctx context.Context, tx pgx.Tx, p insertReser
 			ST_Y(punto_recogida::geometry)::double precision,
 			ST_X(punto_recogida::geometry)::double precision,
 			ST_Y(punto_destino::geometry)::double precision,
-			ST_X(punto_destino::geometry)::double precision;`
+			ST_X(punto_destino::geometry)::double precision,
+			COALESCE(metodo_pago, 'efectivo');`
 
 	var out reservaCoreRow
 	err := tx.QueryRow(ctx, sql,
@@ -1081,6 +1097,7 @@ func (r *Repository) InsertReserva(ctx context.Context, tx pgx.Tx, p insertReser
 		p.AsientosReservados, p.PrecioOriginal, p.PrecioTotal, p.MonedaID,
 		p.HoldExpiraAt, p.PickupEWKT, p.DropoffEWKT,
 		strings.TrimSpace(p.NombreRecogida), strings.TrimSpace(p.NombreDestino),
+		metodoPago,
 	).Scan(
 		&out.ID, &out.Codigo, &out.ViajeID, &out.PasajeroID, &out.SolicitudID,
 		&out.ParadaRecogidaID, &out.ParadaDestinoID,
@@ -1090,6 +1107,7 @@ func (r *Repository) InsertReserva(ctx context.Context, tx pgx.Tx, p insertReser
 		&out.MonedaID, &out.HoldExpiraAt, &out.PasajeroConfirmoAt,
 		&out.NombreRecogida, &out.NombreDestino,
 		&out.PickupLat, &out.PickupLng, &out.DropoffLat, &out.DropoffLng,
+		&out.MetodoPago,
 	)
 	if err != nil {
 		return nil, db.MapPgError(err)
@@ -1110,7 +1128,8 @@ func (r *Repository) LockReservaByID(ctx context.Context, tx pgx.Tx, reservaID u
 			ST_Y(punto_recogida::geometry)::double precision,
 			ST_X(punto_recogida::geometry)::double precision,
 			ST_Y(punto_destino::geometry)::double precision,
-			ST_X(punto_destino::geometry)::double precision
+			ST_X(punto_destino::geometry)::double precision,
+			COALESCE(metodo_pago, 'efectivo')
 		FROM reserva
 		WHERE id = $1
 		FOR UPDATE;`
@@ -1125,6 +1144,7 @@ func (r *Repository) LockReservaByID(ctx context.Context, tx pgx.Tx, reservaID u
 		&out.MonedaID, &out.HoldExpiraAt, &out.PasajeroConfirmoAt,
 		&out.NombreRecogida, &out.NombreDestino,
 		&out.PickupLat, &out.PickupLng, &out.DropoffLat, &out.DropoffLng,
+		&out.MetodoPago,
 	)
 	if err != nil {
 		return nil, db.MapPgError(err)
@@ -1145,7 +1165,8 @@ func (r *Repository) LockActiveHoldBySolicitudID(ctx context.Context, tx pgx.Tx,
 			ST_Y(punto_recogida::geometry)::double precision,
 			ST_X(punto_recogida::geometry)::double precision,
 			ST_Y(punto_destino::geometry)::double precision,
-			ST_X(punto_destino::geometry)::double precision
+			ST_X(punto_destino::geometry)::double precision,
+			COALESCE(metodo_pago, 'efectivo')
 		FROM reserva
 		WHERE solicitud_id = $1 AND estado = 'esperando_pasajero'
 		FOR UPDATE;`
@@ -1160,6 +1181,7 @@ func (r *Repository) LockActiveHoldBySolicitudID(ctx context.Context, tx pgx.Tx,
 		&out.MonedaID, &out.HoldExpiraAt, &out.PasajeroConfirmoAt,
 		&out.NombreRecogida, &out.NombreDestino,
 		&out.PickupLat, &out.PickupLng, &out.DropoffLat, &out.DropoffLng,
+		&out.MetodoPago,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1512,6 +1534,7 @@ func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUI
 			res.distancia_reservada_km::double precision,
 			res.asientos_reservados::int,
 			res.precio_total::double precision,
+			COALESCE(res.metodo_pago, 'efectivo'),
 			res.hold_expira_at,
 			(SELECT COUNT(*)::int FROM reserva_modificacion rm WHERE rm.reserva_id = res.id AND rm.tipo = 'recogida' AND rm.estado = 'aprobada'),
 			(SELECT COUNT(*)::int FROM reserva_modificacion rm WHERE rm.reserva_id = res.id AND rm.tipo = 'destino' AND rm.estado = 'aprobada'),
@@ -1549,6 +1572,7 @@ func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUI
 			&item.Estado, &item.EstadoViaje, &salidaAt,
 			&item.NombreRecogida, &item.NombreDestino,
 			&item.DistanciaKm, &item.AsientosReservados, &item.PrecioTotal,
+			&item.MetodoPago,
 			&holdAt, &item.CambiosRecogida, &item.CambiosDestino,
 			&item.Conductor.ID, &item.Conductor.Nombre, &item.Conductor.Rating,
 			&item.Conductor.TotalTrips, &item.Conductor.Verificado,
@@ -1579,6 +1603,7 @@ func (r *Repository) ListMyPendingRequests(ctx context.Context, pasajeroID uuid.
 			COALESCE(sr.nombre_recogida, rt.origen_nombre),
 			COALESCE(sr.nombre_destino, rt.destino_nombre),
 			sr.asientos_solicitados::int,
+			COALESCE(sr.metodo_pago, 'efectivo'),
 			sr.estado,
 			sr.intentos_consumidos::int,
 			sr.expira_at,
@@ -1608,7 +1633,7 @@ func (r *Repository) ListMyPendingRequests(ctx context.Context, pasajeroID uuid.
 			&item.ID, &item.ViajeID, &item.CodigoViaje, &item.ConductorNombre,
 			&item.OrigenNombre, &item.DestinoNombre,
 			&item.NombreRecogida, &item.NombreDestino,
-			&item.Asientos, &item.Estado, &item.IntentosConsumidos,
+			&item.Asientos, &item.MetodoPago, &item.Estado, &item.IntentosConsumidos,
 			&expiraAt, &item.MotivoRespuesta,
 		); err != nil {
 			return nil, db.MapPgError(err)
