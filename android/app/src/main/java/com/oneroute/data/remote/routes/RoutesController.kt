@@ -482,4 +482,37 @@ class RoutesController(
             }
         }
     }
+
+    /** Cancela un viaje publicado o en curso del conductor autenticado, tenga o no reservas activas. */
+    fun cancelTrip(
+        tripId: String,
+        reason: String,
+        onError: (String) -> Unit = {},
+        onSuccess: (CancelTripResponseDto) -> Unit = {}
+    ) {
+        scope.launch {
+            state.beginBlockingOperation(
+                title = "Cancelando viaje...",
+                subtitle = "Cerrando ruta y notificando pasajeros",
+                badge = "Cancelacion"
+            )
+            try {
+                when (val result = repository.cancelTrip(tripId, reason)) {
+                    is ApiResult.Success -> {
+                        state.setRemoteTripStatus(tripId, "cancelado")
+                        state.cancelScheduledTrip(tripId, reason)
+                        state.endBlockingOperation()
+                        onSuccess(result.data)
+                        refreshDriverTrips()
+                    }
+                    is ApiResult.Failure -> {
+                        state.endBlockingOperation()
+                        onError(result.error.message)
+                    }
+                }
+            } finally {
+                state.endBlockingOperation()
+            }
+        }
+    }
 }

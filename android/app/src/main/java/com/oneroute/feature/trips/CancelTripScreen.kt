@@ -56,6 +56,8 @@ import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
+import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
@@ -70,7 +72,7 @@ import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
 
-private val cancelReasons = listOf(
+private val passengerCancelReasons = listOf(
     "Cambio imprevisto de planes o itinerario",
     "Punto de recogida muy lejano o inaccesible",
     "Tiempo de espera excesivo / retraso reportado",
@@ -79,43 +81,116 @@ private val cancelReasons = listOf(
     "Otro motivo"
 )
 
+private val driverCancelReasons = listOf(
+    "Emergencia personal o de salud",
+    "Falla mecánica o problema con el vehículo",
+    "Cambio imprevisto de ruta o horario",
+    "Condiciones de tránsito o seguridad en la vía",
+    "Otro motivo"
+)
+
 @Composable
 fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val trackingController = LocalTrackingController.current
-    val trip = state.scheduledTrip(tripId) ?: state.scheduledTrips.firstOrNull()
-    val driverName = trip?.driver?.name ?: "Carlos Mendoza"
-    val price = trip?.price ?: 65
-    var reasonIndex by rememberSaveable { mutableIntStateOf(0) }
+    val routesController = LocalRoutesController.current
+    val trip = state.scheduledTrip(tripId)
+        ?: state.scheduledTrips.firstOrNull { it.reservationId == tripId }
+        ?: state.scheduledTrips.firstOrNull()
+    val targetTripId = trip?.id ?: tripId
+    val isDriver = (trip?.role == TripRole.DRIVER) ||
+        (trip?.reservationId.isNullOrBlank() && state.driverModeEnabled)
+    val cancelReasons = if (isDriver) driverCancelReasons else passengerCancelReasons
+    val holderName = if (isDriver) state.currentUser.name else (trip?.driver?.name ?: "Conductor OneRoute")
+    val price = trip?.price ?: 0
+    val dateLabel = trip?.dateTag?.takeIf { it.isNotBlank() } ?: "Hoy"
+    val timeLabel = when {
+        trip?.isImmediate == true -> "Salida inmediata"
+        !trip?.departure.isNullOrBlank() -> "${trip?.departure} hrs"
+        else -> "Por confirmar"
+    }
+    val originText = buildString {
+        append(trip?.origin?.ifBlank { "Origen del viaje" } ?: "Origen del viaje")
+        val detail = trip?.originDetail.orEmpty().trim()
+        if (detail.isNotBlank() && detail != trip?.origin) {
+            append(" ($detail)")
+        }
+    }
+    val destText = buildString {
+        append(trip?.destination?.ifBlank { "Destino del viaje" } ?: "Destino del viaje")
+        val detail = trip?.destinationDetail.orEmpty().trim()
+        if (detail.isNotBlank() && detail != trip?.destination) {
+            append(" ($detail)")
+        }
+    }
+    var reasonIndex by rememberSaveable(isDriver) { mutableIntStateOf(0) }
     var comments by rememberSaveable { mutableStateOf("") }
     var showConfirm by remember { mutableStateOf(false) }
 
+    val selectedReason = cancelReasons.getOrElse(reasonIndex) { cancelReasons.first() }
     val commentRequired = reasonIndex == cancelReasons.lastIndex
-    val canConfirm = !commentRequired || comments.trim().length >= 4
+    val trimmedComments = comments.trim()
+    val effectiveReason = if (trimmedComments.isNotEmpty()) {
+        "$selectedReason: $trimmedComments"
+    } else {
+        selectedReason
+    }
+    val canConfirm = (!commentRequired || trimmedComments.length >= 4) && effectiveReason.length >= 10
 
     if (showConfirm) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
-            title = { Text("¿Confirmar cancelación?") },
-            text = { Text("Se cancelará tu lugar en la ruta hacia ${trip?.destination ?: "San Isidro"}. Esta cancelación no genera cargos dentro de la app.") },
+            title = { Text(if (isDriver) "¿Cancelar viaje completo?" else "¿Confirmar cancelación?") },
+            text = {
+                Text(
+                    if (isDriver) {
+                        "Se cancelará el viaje hacia ${trip?.destination?.ifBlank { "tu destino" } ?: "tu destino"} y se notificará a los pasajeros con reserva activa."
+                    } else {
+                        "Se cancelará tu lugar en la ruta hacia ${trip?.destination?.ifBlank { "tu destino" } ?: "tu destino"}. Esta cancelación no genera cargos dentro de la app."
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showConfirm = false
-                    val reservationId = trip?.reservationId?.takeIf { it.isNotBlank() } ?: trip?.id ?: tripId
-                    if (state.isAuthenticated && trackingController != null) {
-                        trackingController.cancelReservation(
-                            reservationId = reservationId,
-                            reason = cancelReasons[reasonIndex],
-                            onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
-                            onSuccess = {
-                                Toast.makeText(context, "Viaje cancelado correctamente.", Toast.LENGTH_LONG).show()
-                                nav.selectTab(MainTab.MIS_VIAJES)
-                            }
-                        )
+                    if (isDriver) {
+                        if (state.isAuthenticated && routesController != null) {
+                            routesController.cancelTrip(
+                                tripId = targetTripId,
+                                reason = effectiveReason,
+                                onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+                                onSuccess = { res ->
+                                    val msg = if (res.reservasCanceladas > 0) {
+                                        "Viaje cancelado. Se notificó a ${res.reservasCanceladas} pasajero(s)."
+                                    } else {
+                                        "Viaje cancelado correctamente."
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    nav.selectTab(MainTab.MIS_VIAJES)
+                                }
+                            )
+                        } else {
+                            state.cancelScheduledTrip(targetTripId, effectiveReason)
+                            Toast.makeText(context, "Viaje cancelado correctamente.", Toast.LENGTH_LONG).show()
+                            nav.selectTab(MainTab.MIS_VIAJES)
+                        }
                     } else {
-                        state.cancelScheduledTrip(reservationId, cancelReasons[reasonIndex])
-                        Toast.makeText(context, "Viaje cancelado correctamente.", Toast.LENGTH_LONG).show()
-                        nav.selectTab(MainTab.MIS_VIAJES)
+                        val reservationId = trip?.reservationId?.takeIf { it.isNotBlank() } ?: targetTripId
+                        if (state.isAuthenticated && trackingController != null) {
+                            trackingController.cancelReservation(
+                                reservationId = reservationId,
+                                reason = effectiveReason,
+                                onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
+                                onSuccess = {
+                                    Toast.makeText(context, "Reserva cancelada correctamente.", Toast.LENGTH_LONG).show()
+                                    nav.selectTab(MainTab.MIS_VIAJES)
+                                }
+                            )
+                        } else {
+                            state.cancelScheduledTrip(targetTripId, effectiveReason)
+                            Toast.makeText(context, "Reserva cancelada correctamente.", Toast.LENGTH_LONG).show()
+                            nav.selectTab(MainTab.MIS_VIAJES)
+                        }
                     }
                 }) { Text("Sí, cancelar", color = DangerRed) }
             },
@@ -126,7 +201,7 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     Scaffold(
         topBar = {
             AppTopBar(
-                title = "Cancelar Viaje",
+                title = if (isDriver) "Cancelar Viaje" else "Cancelar Reserva",
                 onBack = { nav.back() },
                 onHelp = { nav.navigate(Route.HelpCenter) },
                 avatarInitials = state.currentUser.initials
@@ -144,7 +219,11 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 Text("¿Seguro que deseas cancelar este viaje?", style = MaterialTheme.typography.titleMedium, color = DangerRed)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Si cancelas con más de 1 hora de anticipación, liberas tu asiento sin penalizaciones en tu historial. Los conductores y pasajeros dependen de tu compromiso.",
+                                    if (isDriver) {
+                                        "Si tienes una emergencia o imprevisto, puedes cancelar este viaje aunque aún no tenga reservas o ya tenga pasajeros confirmados."
+                                    } else {
+                                        "Si cancelas con más de 1 hora de anticipación, liberas tu asiento sin penalizaciones en tu historial. Los conductores y pasajeros dependen de tu compromiso."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DangerRed
                                 )
@@ -152,7 +231,11 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = DangerRed, modifier = Modifier.size(16.dp))
-                            Text("0 penalizaciones pendientes en tu perfil", style = MaterialTheme.typography.labelMedium, color = DangerRed)
+                            Text(
+                                if (isDriver) "Se avisará de inmediato a los pasajeros afectados" else "0 penalizaciones pendientes en tu perfil",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DangerRed
+                            )
                         }
                     }
                 }
@@ -162,30 +245,32 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 AppCard(container = SoftContainer, corner = 24) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("RESUMEN DE LA RESERVA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                            StatusPill("Sin cargo en app", container = PrimaryContainer, content = PrimaryBlueDark)
+                            Text(if (isDriver) "RESUMEN DEL VIAJE" else "RESUMEN DE LA RESERVA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                            StatusPill(if (isDriver) (trip?.seatInfo ?: "Viaje activo") else "Sin cargo en app", container = PrimaryContainer, content = PrimaryBlueDark)
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AvatarBadge(driverName.split(' ').take(2).joinToString("") { it.take(1) }, size = 40, verified = true)
+                            AvatarBadge(holderName.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1) }.ifBlank { "OR" }, size = 40, verified = true)
                             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                Text(driverName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(holderName, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TextMuted, modifier = Modifier.size(14.dp))
-                                    Text("${trip?.dateTag ?: "Hoy"}, ${trip?.departure ?: "18:30"} hrs", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("$dateLabel · $timeLabel", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
-                            Text("S/ $price.00 PEN", style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
+                            if (price > 0) {
+                                Text("S/ $price.00 PEN", style = MaterialTheme.typography.titleMedium, color = PrimaryBlue)
+                            }
                         }
                         Surface(color = CardSurface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                                    Text("${trip?.origin ?: "Miraflores"} (${trip?.originDetail ?: "Parque Kennedy"})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(originText, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                                 Box(Modifier.padding(start = 3.dp).width(2.dp).height(14.dp).background(OutlineSoft))
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(DangerRed))
-                                    Text("${trip?.destination ?: "San Isidro"} (${trip?.destinationDetail ?: "Centro Empresarial"})", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(destText, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                             }
                         }
@@ -239,7 +324,11 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         Column {
                             Text("Pago directo y cancelación", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
-                                "Los viajes se pagan directamente al conductor (S/ $price.00 PEN acordados). Cancelar no implica cobros ni retenciones digitales al pasajero.",
+                                if (isDriver) {
+                                    "Los pasajeros con reserva confirmada recibirán una notificación automática si cancelas este viaje."
+                                } else {
+                                    "Los viajes se pagan directamente al conductor (S/ $price.00 PEN acordados). Cancelar no implica cobros ni retenciones digitales al pasajero."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -251,13 +340,13 @@ fun CancelTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     DangerPillButton(
-                        text = "Confirmar cancelación",
+                        text = if (isDriver) "Confirmar cancelación del viaje" else "Confirmar cancelación",
                         icon = Icons.Rounded.Cancel,
                         enabled = canConfirm,
                         onClick = { showConfirm = true }
                     )
                     TonalPillButton(
-                        text = "Mantener mi reserva",
+                        text = if (isDriver) "Mantener mi viaje" else "Mantener mi reserva",
                         onClick = { nav.back() }
                     )
                 }

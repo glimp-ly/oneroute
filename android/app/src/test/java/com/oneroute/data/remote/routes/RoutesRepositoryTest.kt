@@ -565,4 +565,25 @@ class RoutesRepositoryTest {
         assertEquals("450 m", formatApproxDistance(0.45))
         assertEquals("1.2 km", formatApproxDistance(1.24))
     }
+
+    @Test
+    fun cancelTrip_enviaPostCancelConMotivoYSinReservasActivas() = runTest {
+        server.enqueue(
+            ok("""{"id": "viaje-1", "codigo": "VJ-100", "estado": "cancelado", "motivo_cancelacion": "Emergencia personal", "cancelado_at": "2026-12-16T12:00:00Z", "reservas_canceladas": 0, "reembolsos_procesados": 0, "monto_reembolsado": 0.0}""")
+        )
+
+        val result = repo.cancelTrip("viaje-1", "  Emergencia personal  ")
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        result as ApiResult.Success
+        assertEquals("viaje-1", result.data.id)
+        assertEquals("cancelado", result.data.estado)
+        assertEquals(0, result.data.reservasCanceladas)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/trips/viaje-1/cancel", req.path)
+        val json = JsonParser.parseString(req.body.readUtf8()).asJsonObject
+        assertEquals("Emergencia personal", json.get("motivo").asString)
+    }
 }
