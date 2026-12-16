@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -327,7 +328,7 @@ func TestRouteRequestsDTOValidationAndDecoding(t *testing.T) {
 	})
 
 	t.Run("AcceptRouteRequestDTO validacion", func(t *testing.T) {
-		now := time.Now()
+		now := time.Now().UTC()
 		valid := AcceptRouteRequestDTO{
 			VehiculoID:          uuid.NewString(),
 			CapacidadDisponible: 3,
@@ -339,13 +340,77 @@ func TestRouteRequestsDTOValidationAndDecoding(t *testing.T) {
 			t.Errorf("TipoTarifa = %q, want %q", valid.TipoTarifa, tarifaPorKm)
 		}
 
-		missingSeatPrice := AcceptRouteRequestDTO{
+		validWithLoc := AcceptRouteRequestDTO{
 			VehiculoID:          uuid.NewString(),
-			CapacidadDisponible: 3,
-			TipoTarifa:          tarifaPorAsiento,
+			CapacidadDisponible: 2,
+			UbicacionConductor:  &chiclayo,
 		}
-		if err := missingSeatPrice.Validate(now); err == nil {
-			t.Fatal("expected error for por_asiento without precio_asiento")
+		if err := validWithLoc.Validate(now); err != nil {
+			t.Fatalf("Validate with UbicacionConductor failed: %v", err)
+		}
+
+		pastSalida := now.Add(-5 * time.Minute).Format(time.RFC3339)
+		tooSoonSalida := now.Add(90 * time.Second).Format(time.RFC3339)
+		futureSalida := now.Add(15 * time.Minute).Format(time.RFC3339)
+
+		if err := (&AcceptRouteRequestDTO{
+			VehiculoID:          uuid.NewString(),
+			CapacidadDisponible: 2,
+			SalidaProgramadaAt:  &futureSalida,
+		}).Validate(now); err != nil {
+			t.Fatalf("Validate future salida failed: %v", err)
+		}
+
+		for _, tc := range []struct {
+			name string
+			dto  AcceptRouteRequestDTO
+		}{
+			{
+				name: "por_asiento sin precio",
+				dto: AcceptRouteRequestDTO{
+					VehiculoID:          uuid.NewString(),
+					CapacidadDisponible: 3,
+					TipoTarifa:          tarifaPorAsiento,
+				},
+			},
+			{
+				name: "salida pasada",
+				dto: AcceptRouteRequestDTO{
+					VehiculoID:          uuid.NewString(),
+					CapacidadDisponible: 2,
+					SalidaProgramadaAt:  &pastSalida,
+				},
+			},
+			{
+				name: "salida menor a 2 minutos",
+				dto: AcceptRouteRequestDTO{
+					VehiculoID:          uuid.NewString(),
+					CapacidadDisponible: 2,
+					SalidaProgramadaAt:  &tooSoonSalida,
+				},
+			},
+			{
+				name: "ubicacion conductor latitud NaN",
+				dto: AcceptRouteRequestDTO{
+					VehiculoID:          uuid.NewString(),
+					CapacidadDisponible: 2,
+					UbicacionConductor:  &PointDTO{Lat: math.NaN(), Lng: -79.84},
+				},
+			},
+			{
+				name: "ubicacion conductor fuera de rango",
+				dto: AcceptRouteRequestDTO{
+					VehiculoID:          uuid.NewString(),
+					CapacidadDisponible: 2,
+					UbicacionConductor:  &PointDTO{Lat: -6.77, Lng: 185.0},
+				},
+			},
+		} {
+			err := tc.dto.Validate(now)
+			var appErr *httpx.AppError
+			if !errors.As(err, &appErr) || appErr.Status != http.StatusUnprocessableEntity {
+				t.Errorf("%s: expected 422 AppError, got %v", tc.name, err)
+			}
 		}
 	})
 
@@ -505,4 +570,96 @@ func TestQueueStopLimits(t *testing.T) {
 	if validateQueueStop(row, 1.5) == nil {
 		t.Fatal("se aceptó un tramo en sentido contrario")
 	}
+}
+
+func TestResolveAcceptDepartureSchedule(t *testing.T) {
+	now := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+
+	t.Run("sin salida programada ni deseada inicia de inmediato en curso", func(t *testing.T) {
+		got, err := resolveAcceptDepartureSchedule(now, nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.EstadoInicial != "en_curso" || !got.InicioReal || !got.SalidaProgramada.Equal(now) {
+			t.Fatalf("unexpected schedule: %+v", got)
+		}
+	})
+
+	t.Run("con salida deseada vencida o menor a 2 min inicia en curso", func(t *testing.T) {
+		soon := now.Add(90 * time.Second)
+		got, err := resolveAcceptDepartureSchedule(now, nil, &soon)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.EstadoInicial != "en_curso" || !got.InicioReal || !got.SalidaProgramada.Equal(now) {
+			t.Fatalf("unexpected schedule for soon desired time: %+v", got)
+		}
+
+		past := now.Add(-10 * time.Minute)
+		gotPast, err := resolveAcceptDepartureSchedule(now, nil, &past)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotPast.EstadoInicial != "en_curso" || !gotPast.InicioReal {
+			t.Fatalf("unexpected schedule for past desired time: %+v", gotPast)
+		}
+	})
+
+	t.Run("con salida deseada futura publica viaje programado", func(t *testing.T) {
+		desired := now.Add(20 * time.Minute)
+		blank := "   "
+		got, err := resolveAcceptDepartureSchedule(now, &blank, &desired)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.EstadoInicial != "publicado" || got.InicioReal || !got.SalidaProgramada.Equal(desired) {
+			t.Fatalf("unexpected schedule for future desired time: %+v", got)
+		}
+	})
+
+	t.Run("salida explicita futura del conductor prevalece sobre deseada", func(t *testing.T) {
+		desired := now.Add(20 * time.Minute)
+		explicitTime := now.Add(45 * time.Minute)
+		explicitStr := explicitTime.Format(time.RFC3339)
+		got, err := resolveAcceptDepartureSchedule(now, &explicitStr, &desired)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.EstadoInicial != "publicado" || got.InicioReal || !got.SalidaProgramada.Equal(explicitTime) {
+			t.Fatalf("unexpected schedule for explicit future time: %+v", got)
+		}
+	})
+
+	t.Run("salida explicita pasada o no futura falla con 422", func(t *testing.T) {
+		past := now.Add(-2 * time.Minute).Format(time.RFC3339)
+		_, err := resolveAcceptDepartureSchedule(now, &past, nil)
+		var appErr *httpx.AppError
+		if !errors.As(err, &appErr) || appErr.Status != http.StatusUnprocessableEntity {
+			t.Fatalf("expected 422 Validation error, got %v", err)
+		}
+	})
+
+	t.Run("AcceptRouteRequestResultDTO serializa estado_viaje, salida_programada_at e inicio_real_at", func(t *testing.T) {
+		inicio := now.Format(time.RFC3339)
+		raw, err := json.Marshal(AcceptRouteRequestResultDTO{
+			ViajeID:             uuid.NewString(),
+			CodigoViaje:         "VJ-100",
+			EstadoViaje:         "en_curso",
+			SalidaProgramadaAt:  inicio,
+			InicioRealAt:        &inicio,
+			SolicitudRutaID:     uuid.NewString(),
+			EstadoSolicitudRuta: "completada",
+			GeoJSONOperativa:    json.RawMessage(`{"type":"LineString","coordinates":[[-79.84,-6.77],[-79.93,-6.83]]}`),
+		})
+		if err != nil {
+			t.Fatalf("marshal failed: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("unmarshal failed: %v", err)
+		}
+		if payload["estado_viaje"] != "en_curso" || payload["salida_programada_at"] != inicio || payload["inicio_real_at"] != inicio {
+			t.Fatalf("unexpected serialized payload: %+v", payload)
+		}
+	})
 }

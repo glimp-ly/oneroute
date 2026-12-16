@@ -164,15 +164,16 @@ func (r *JoinRouteRequestDTO) Validate() error {
 
 // AcceptRouteRequestDTO es el cuerpo de POST /route-requests/{id}/accept.
 type AcceptRouteRequestDTO struct {
-	VehiculoID          string   `json:"vehiculo_id"`
-	CapacidadDisponible int      `json:"capacidad_disponible"`
-	DesvioMaximoKm      *float64 `json:"desvio_maximo_km,omitempty"`
-	TipoTarifa          string   `json:"tipo_tarifa"`
-	TarifaKm            *float64 `json:"tarifa_km,omitempty"`
-	PrecioAsiento       *float64 `json:"precio_asiento,omitempty"`
-	SalidaProgramadaAt  *string  `json:"salida_programada_at,omitempty"`
-	EquipajePermitido   *string  `json:"equipaje_permitido,omitempty"`
-	Observaciones       *string  `json:"observaciones,omitempty"`
+	VehiculoID          string    `json:"vehiculo_id"`
+	CapacidadDisponible int       `json:"capacidad_disponible"`
+	DesvioMaximoKm      *float64  `json:"desvio_maximo_km,omitempty"`
+	TipoTarifa          string    `json:"tipo_tarifa"`
+	TarifaKm            *float64  `json:"tarifa_km,omitempty"`
+	PrecioAsiento       *float64  `json:"precio_asiento,omitempty"`
+	SalidaProgramadaAt  *string   `json:"salida_programada_at,omitempty"`
+	UbicacionConductor  *PointDTO `json:"ubicacion_conductor,omitempty"`
+	EquipajePermitido   *string   `json:"equipaje_permitido,omitempty"`
+	Observaciones       *string   `json:"observaciones,omitempty"`
 }
 
 // Validate comprueba los parametros del conductor al tomar una solicitud de ruta.
@@ -210,10 +211,16 @@ func (r *AcceptRouteRequestDTO) Validate(ahora time.Time) error {
 		switch {
 		case err != nil:
 			details["salida_programada_at"] = "Debe tener formato RFC3339, por ejemplo 2026-12-15T07:30:00-05:00."
-		case salida.Before(ahora.Add(-1 * time.Minute)):
-			details["salida_programada_at"] = "La hora de salida debe ser futura."
+		case !salida.After(ahora.Add(2 * time.Minute)):
+			details["salida_programada_at"] = "La hora de salida debe ser futura (al menos 2 minutos)."
 		case salida.After(ahora.Add(maxAnticipacion)):
 			details["salida_programada_at"] = "La salida no puede programarse con mas de 30 dias de anticipacion."
+		}
+	}
+
+	if r.UbicacionConductor != nil {
+		if err := validateCoordinate(*r.UbicacionConductor); err != nil {
+			details["ubicacion_conductor"] = err.Error()
 		}
 	}
 
@@ -345,6 +352,9 @@ type RouteRequestSummaryDTO struct {
 type AcceptRouteRequestResultDTO struct {
 	ViajeID                string                     `json:"viaje_id"`
 	CodigoViaje            string                     `json:"codigo_viaje"`
+	EstadoViaje            string                     `json:"estado_viaje"`
+	SalidaProgramadaAt     string                     `json:"salida_programada_at"`
+	InicioRealAt           *string                    `json:"inicio_real_at,omitempty"`
 	SolicitudRutaID        string                     `json:"solicitud_ruta_id"`
 	EstadoSolicitudRuta    string                     `json:"estado_solicitud_ruta"`
 	AsientosTomados        int                        `json:"asientos_tomados"`

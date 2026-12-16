@@ -477,10 +477,69 @@ func (s *Service) LeaveRouteRequest(ctx context.Context, pasajeroID, solicitudRu
 	return s.GetRouteRequest(ctx, pasajeroID, solicitudRutaID)
 }
 
+type departureSchedule struct {
+	SalidaProgramada time.Time
+	EstadoInicial    string
+	InicioReal       bool
+}
+
+func resolveAcceptDepartureSchedule(now time.Time, reqSalida *string, desiredSalida *time.Time) (departureSchedule, error) {
+	nowUTC := now.UTC()
+	if reqSalida != nil && trimSpace(*reqSalida) != "" {
+		parsed, err := time.Parse(time.RFC3339, trimSpace(*reqSalida))
+		if err != nil {
+			return departureSchedule{}, httpx.Validation("La hora de salida no es valida.", map[string]string{
+				"salida_programada_at": "Debe tener formato RFC3339, por ejemplo 2026-12-15T07:30:00-05:00.",
+			})
+		}
+		if !parsed.After(nowUTC.Add(2 * time.Minute)) {
+			return departureSchedule{}, httpx.Validation("Los datos enviados no son validos.", map[string]string{
+				"salida_programada_at": "La hora de salida debe ser futura (al menos 2 minutos).",
+			})
+		}
+		if parsed.After(nowUTC.Add(maxAnticipacion)) {
+			return departureSchedule{}, httpx.Validation("Los datos enviados no son validos.", map[string]string{
+				"salida_programada_at": "La salida no puede programarse con mas de 30 dias de anticipacion.",
+			})
+		}
+		return departureSchedule{
+			SalidaProgramada: parsed,
+			EstadoInicial:    "publicado",
+			InicioReal:       false,
+		}, nil
+	}
+
+	if desiredSalida != nil && desiredSalida.After(nowUTC.Add(2*time.Minute)) {
+		return departureSchedule{
+			SalidaProgramada: *desiredSalida,
+			EstadoInicial:    "publicado",
+			InicioReal:       false,
+		}, nil
+	}
+
+	return departureSchedule{
+		SalidaProgramada: nowUTC,
+		EstadoInicial:    "en_curso",
+		InicioReal:       true,
+	}, nil
+}
+
 // AcceptRouteRequest permite a un conductor aprobado tomar una solicitud de ruta,
 // filtrando pasajeros en orden #1..#N por desvio maximo y capacidad disponible,
 // publicando un viaje operativo y creando reservas confirmadas via BookingPort.
 func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitudRutaID uuid.UUID, req AcceptRouteRequestDTO) (*AcceptRouteRequestResultDTO, error) {
+	if req.UbicacionConductor != nil {
+		if err := validateCoordinate(*req.UbicacionConductor); err != nil {
+			return nil, httpx.Validation("Los datos enviados no son validos.", map[string]string{
+				"ubicacion_conductor": err.Error(),
+			})
+		}
+	}
+	if req.SalidaProgramadaAt != nil && trimSpace(*req.SalidaProgramadaAt) != "" {
+		if _, err := resolveAcceptDepartureSchedule(time.Now().UTC(), req.SalidaProgramadaAt, nil); err != nil {
+			return nil, err
+		}
+	}
 	if s.pool == nil {
 		return nil, httpx.Internal(errors.New("routes_trips: pool de base de datos no configurado"))
 	}
@@ -502,15 +561,6 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 	driverMaxDetourKm := s.repo.ConfigFloat(ctx, claveDesvioDefault, desvioDefaultFallback)
 	if req.DesvioMaximoKm != nil {
 		driverMaxDetourKm = *req.DesvioMaximoKm
-	}
-
-	salidaProgramada := time.Now().Add(10 * time.Minute)
-	if req.SalidaProgramadaAt != nil && trimSpace(*req.SalidaProgramadaAt) != "" {
-		parsed, err := time.Parse(time.RFC3339, trimSpace(*req.SalidaProgramadaAt))
-		if err != nil {
-			return nil, httpx.Validation("La hora de salida no es valida.", nil)
-		}
-		salidaProgramada = parsed
 	}
 
 	vehiculoID := uuid.MustParse(trimSpace(req.VehiculoID))
@@ -545,6 +595,15 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 		}
 		if sr.Estado != routeRequestEstadoAbierta {
 			return httpx.Conflict("ROUTE_REQUEST_CLOSED", "La solicitud de ruta ya no esta abierta.")
+		}
+
+		desiredSalida, err := s.repo.RouteRequestDesiredDeparture(ctx, tx, solicitudRutaID)
+		if err != nil {
+			return err
+		}
+		schedule, err := resolveAcceptDepartureSchedule(time.Now().UTC(), req.SalidaProgramadaAt, desiredSalida)
+		if err != nil {
+			return err
 		}
 
 		if err := s.repo.VerifyDriverAndVehicleForTrip(ctx, tx, conductorID, vehiculoID, req.CapacidadDisponible); err != nil {
@@ -635,12 +694,21 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 			}
 		}
 
+		var ubicacionInicial *geo.Point
+		if req.UbicacionConductor != nil {
+			pt := req.UbicacionConductor.ToGeo()
+			ubicacionInicial = &pt
+		} else if schedule.InicioReal {
+			pt := sr.Origen
+			ubicacionInicial = &pt
+		}
+
 		emptyRules := []byte("[]")
 		createdTrip, err = s.repo.InsertTrip(ctx, tx, insertTripParams{
 			ConductorID:           conductorID,
 			VehiculoID:            vehiculoID,
 			RutaID:                createdRoute.ID,
-			SalidaProgramadaAt:    salidaProgramada,
+			SalidaProgramadaAt:    schedule.SalidaProgramada,
 			CapacidadTotal:        req.CapacidadDisponible,
 			TipoTarifa:            tipoTarifa,
 			PrecioAsientoCompleto: precioAsiento,
@@ -651,6 +719,9 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 			AceptaReservas:        true,
 			AceptacionAutomatica:  false,
 			Observaciones:         optionalPointerString(req.Observaciones),
+			EstadoInicial:         schedule.EstadoInicial,
+			InicioReal:            schedule.InicioReal,
+			UbicacionInicial:      ubicacionInicial,
 		})
 		if err != nil {
 			return err
@@ -766,6 +837,7 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 				"solicitud_ruta_id": solicitudRutaID.String(),
 				"viaje_id":          createdTrip.ID.String(),
 				"codigo_viaje":      createdTrip.Codigo,
+				"estado_viaje":      createdTrip.Estado,
 				"reserva_id":        p.ReservaID.String(),
 				"conductor_id":      conductorID.String(),
 			})
@@ -795,6 +867,9 @@ func (s *Service) AcceptRouteRequest(ctx context.Context, conductorID, solicitud
 	return &AcceptRouteRequestResultDTO{
 		ViajeID:                createdTrip.ID.String(),
 		CodigoViaje:            createdTrip.Codigo,
+		EstadoViaje:            createdTrip.Estado,
+		SalidaProgramadaAt:     createdTrip.SalidaProgramadaAt.Format(time.RFC3339),
+		InicioRealAt:           formatOptionalTimeRFC3339(createdTrip.InicioRealAt),
 		SolicitudRutaID:        solicitudRutaID.String(),
 		EstadoSolicitudRuta:    finalReqState,
 		AsientosTomados:        asientosTomados,
@@ -883,9 +958,9 @@ func (s *Service) publishQueueUpdates(solicitudRutaID uuid.UUID, remaining []rou
 	}
 	for _, p := range remaining {
 		s.hub.Publish(realtime.UserRoom(p.PasajeroID), "route_request.queue_updated", map[string]any{
-			"solicitud_ruta_id": solicitudRutaID.String(),
-			"nuevo_orden":       p.NumeroOrden,
-			"total_esperando":   total,
+			"solicitud_ruta_id":  solicitudRutaID.String(),
+			"nuevo_orden":        p.NumeroOrden,
+			"total_esperando":    total,
 			"asientos_esperando": seats,
 		})
 	}

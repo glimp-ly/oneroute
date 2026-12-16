@@ -692,3 +692,94 @@ func TestPlanConfirmedRoutePortVariants(t *testing.T) {
 		}
 	})
 }
+
+func TestMapReservationItemDTOAndListMyReservationsSQL(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	inicio := now.Add(-10 * time.Minute)
+	hold := now.Add(45 * time.Second)
+	cLat, cLng := -6.78, -79.85
+	rLat, rLng := -6.77, -79.84
+	dLat, dLng := -6.83, -79.93
+	solID := uuid.NewString()
+
+	dto := mapReservationItemDTO(myReservationRow{
+		ID:                 "res-1",
+		SolicitudID:        &solID,
+		Codigo:             "RES-1",
+		ViajeID:            "trip-1",
+		CodigoViaje:        "VJ-1",
+		Estado:             "confirmada",
+		EstadoViaje:        "en_curso",
+		SalidaProgramadaAt: now,
+		InicioRealAt:       &inicio,
+		ConductorLat:       &cLat,
+		ConductorLng:       &cLng,
+		NombreRecogida:     "Chiclayo",
+		NombreDestino:      "Pimentel",
+		RecogidaLat:        &rLat,
+		RecogidaLng:        &rLng,
+		DestinoLat:         &dLat,
+		DestinoLng:         &dLng,
+		DistanciaKm:        12.4,
+		AsientosReservados: 2,
+		PrecioTotal:        24.0,
+		MetodoPago:         "yape",
+		HoldExpiraAt:       &hold,
+		ConductorID:        "drv-1",
+		ConductorNombre:    "Carlos Perez",
+		ConductorRating:    4.9,
+		ConductorViajes:    15,
+		VehiculoResumen:    "Toyota Yaris • ABC-123",
+	})
+
+	if dto.EstadoViaje != "en_curso" {
+		t.Fatalf("EstadoViaje = %q, want en_curso", dto.EstadoViaje)
+	}
+	if dto.InicioRealAt == nil || *dto.InicioRealAt != inicio.Format(time.RFC3339) {
+		t.Fatalf("InicioRealAt = %v, want %s", dto.InicioRealAt, inicio.Format(time.RFC3339))
+	}
+	if dto.ConductorLat == nil || *dto.ConductorLat != cLat || dto.ConductorLng == nil || *dto.ConductorLng != cLng {
+		t.Fatalf("unexpected conductor coords: (%v, %v)", dto.ConductorLat, dto.ConductorLng)
+	}
+	if dto.RecogidaLat == nil || *dto.RecogidaLat != rLat || dto.RecogidaLng == nil || *dto.RecogidaLng != rLng {
+		t.Fatalf("unexpected pickup coords: (%v, %v)", dto.RecogidaLat, dto.RecogidaLng)
+	}
+	if dto.DestinoLat == nil || *dto.DestinoLat != dLat || dto.DestinoLng == nil || *dto.DestinoLng != dLng {
+		t.Fatalf("unexpected dropoff coords: (%v, %v)", dto.DestinoLat, dto.DestinoLng)
+	}
+	if dto.HoldExpiraAt == nil || dto.SegundosRestantes <= 0 {
+		t.Fatalf("expected hold fields populated, got exp=%v sec=%d", dto.HoldExpiraAt, dto.SegundosRestantes)
+	}
+
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatalf("marshal ReservationItemDTO failed: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("unmarshal ReservationItemDTO failed: %v", err)
+	}
+	for _, key := range []string{
+		"estado_viaje", "inicio_real_at", "conductor_lat", "conductor_lng",
+		"recogida_lat", "recogida_lng", "destino_lat", "destino_lng",
+	} {
+		if _, ok := payload[key]; !ok {
+			t.Errorf("missing JSON key %q: %s", key, raw)
+		}
+	}
+
+	for _, frag := range []string{
+		"v.estado",
+		"v.inicio_real_at",
+		"ST_Y(v.ultima_ubicacion::geometry)",
+		"ST_X(v.ultima_ubicacion::geometry)",
+		"ST_Y(res.punto_recogida::geometry)",
+		"ST_X(res.punto_recogida::geometry)",
+		"ST_Y(res.punto_destino::geometry)",
+		"ST_X(res.punto_destino::geometry)",
+	} {
+		if !strings.Contains(listMyReservationsSQL, frag) {
+			t.Errorf("listMyReservationsSQL missing %q", frag)
+		}
+	}
+}

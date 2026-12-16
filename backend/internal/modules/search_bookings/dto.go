@@ -14,13 +14,13 @@ import (
 )
 
 const (
-	defaultSearchLimit  = 20
-	maxSearchLimit      = 50
-	defaultHoldSeconds  = 60
-	maxAttemptsPerTrip  = 3
-	maxPointNameLength  = 180
-	delayedCreditHours  = 24
-	limaTimezone        = "America/Lima"
+	defaultSearchLimit = 20
+	maxSearchLimit     = 50
+	defaultHoldSeconds = 60
+	maxAttemptsPerTrip = 3
+	maxPointNameLength = 180
+	delayedCreditHours = 24
+	limaTimezone       = "America/Lima"
 )
 
 // PointInput representa un punto geografico enviado por el cliente.
@@ -176,31 +176,31 @@ type TripVehicleDTO struct {
 
 // SearchTripItem representa un resultado de GET /trips/search.
 type SearchTripItem struct {
-	RutaOperativaGeoJSON json.RawMessage `json:"ruta_operativa_geojson,omitempty"`
-	ViajeID               string         `json:"viaje_id"`
-	Codigo                string         `json:"codigo"`
-	Estado                string         `json:"estado"`
-	OrigenNombre          string         `json:"origen_nombre"`
-	DestinoNombre         string         `json:"destino_nombre"`
-	SalidaProgramadaAt    string         `json:"salida_programada_at"`
-	CapacidadTotal        int            `json:"capacidad_total"`
-	AsientosDisponibles   int            `json:"asientos_disponibles"`
-	TipoTarifa            string         `json:"tipo_tarifa"`
-	TarifaKm              float64        `json:"tarifa_km"`
-	PrecioAsientoCompleto float64        `json:"precio_asiento_completo"`
-	PrecioUnitarioTramo   float64        `json:"precio_unitario_tramo"`
-	PrecioEstimadoTramo   float64        `json:"precio_estimado_tramo"`
-	DistanciaTramoKm      float64        `json:"distancia_tramo_km"`
-	DistanciaTotalKm      float64        `json:"distancia_total_km"`
-	DesvioRecogidaKm      float64        `json:"desvio_recogida_km"`
-	DesvioDestinoKm       float64        `json:"desvio_destino_km"`
-	DesvioMaximoKm        float64        `json:"desvio_maximo_km"`
-	AceptaReservas        bool           `json:"acepta_reservas"`
-	AceptacionAutomatica  bool           `json:"aceptacion_automatica"`
-	GPSConfiable          bool           `json:"gps_confiable"`
-	EquipajePermitido     string         `json:"equipaje_permitido"`
-	Conductor             TripDriverDTO  `json:"conductor"`
-	Vehiculo              TripVehicleDTO `json:"vehiculo"`
+	RutaOperativaGeoJSON  json.RawMessage `json:"ruta_operativa_geojson,omitempty"`
+	ViajeID               string          `json:"viaje_id"`
+	Codigo                string          `json:"codigo"`
+	Estado                string          `json:"estado"`
+	OrigenNombre          string          `json:"origen_nombre"`
+	DestinoNombre         string          `json:"destino_nombre"`
+	SalidaProgramadaAt    string          `json:"salida_programada_at"`
+	CapacidadTotal        int             `json:"capacidad_total"`
+	AsientosDisponibles   int             `json:"asientos_disponibles"`
+	TipoTarifa            string          `json:"tipo_tarifa"`
+	TarifaKm              float64         `json:"tarifa_km"`
+	PrecioAsientoCompleto float64         `json:"precio_asiento_completo"`
+	PrecioUnitarioTramo   float64         `json:"precio_unitario_tramo"`
+	PrecioEstimadoTramo   float64         `json:"precio_estimado_tramo"`
+	DistanciaTramoKm      float64         `json:"distancia_tramo_km"`
+	DistanciaTotalKm      float64         `json:"distancia_total_km"`
+	DesvioRecogidaKm      float64         `json:"desvio_recogida_km"`
+	DesvioDestinoKm       float64         `json:"desvio_destino_km"`
+	DesvioMaximoKm        float64         `json:"desvio_maximo_km"`
+	AceptaReservas        bool            `json:"acepta_reservas"`
+	AceptacionAutomatica  bool            `json:"aceptacion_automatica"`
+	GPSConfiable          bool            `json:"gps_confiable"`
+	EquipajePermitido     string          `json:"equipaje_permitido"`
+	Conductor             TripDriverDTO   `json:"conductor"`
+	Vehiculo              TripVehicleDTO  `json:"vehiculo"`
 }
 
 // TripStopDTO describe una parada operativa del viaje.
@@ -386,26 +386,33 @@ type ConfirmReservationResponse struct {
 
 // ReservationItemDTO describe una reserva en GET /reservations/mine.
 type ReservationItemDTO struct {
-	ID                  string        `json:"id"`
-	SolicitudID         *string       `json:"solicitud_id,omitempty"`
-	Codigo              string        `json:"codigo"`
-	ViajeID             string        `json:"viaje_id"`
-	CodigoViaje         string        `json:"codigo_viaje"`
-	Estado              string        `json:"estado"`
-	EstadoViaje         string        `json:"estado_viaje"`
-	SalidaProgramadaAt  string        `json:"salida_programada_at"`
-	NombreRecogida      string        `json:"nombre_recogida"`
-	NombreDestino       string        `json:"nombre_destino"`
-	DistanciaKm         float64       `json:"distancia_reservada_km"`
-	AsientosReservados  int           `json:"asientos_reservados"`
-	PrecioTotal         float64       `json:"precio_total"`
-	MetodoPago          string        `json:"metodo_pago"`
-	HoldExpiraAt        *string       `json:"hold_expira_at,omitempty"`
-	SegundosRestantes   int           `json:"segundos_restantes"`
-	CambiosRecogida     int           `json:"cambios_recogida_usados"`
-	CambiosDestino      int           `json:"cambios_destino_usados"`
-	Conductor           TripDriverDTO `json:"conductor"`
-	VehiculoResumen     string        `json:"vehiculo_resumen"`
+	ID                 string        `json:"id"`
+	SolicitudID        *string       `json:"solicitud_id,omitempty"`
+	Codigo             string        `json:"codigo"`
+	ViajeID            string        `json:"viaje_id"`
+	CodigoViaje        string        `json:"codigo_viaje"`
+	Estado             string        `json:"estado"`
+	EstadoViaje        string        `json:"estado_viaje"`
+	SalidaProgramadaAt string        `json:"salida_programada_at"`
+	InicioRealAt       *string       `json:"inicio_real_at,omitempty"`
+	ConductorLat       *float64      `json:"conductor_lat,omitempty"`
+	ConductorLng       *float64      `json:"conductor_lng,omitempty"`
+	NombreRecogida     string        `json:"nombre_recogida"`
+	NombreDestino      string        `json:"nombre_destino"`
+	RecogidaLat        *float64      `json:"recogida_lat,omitempty"`
+	RecogidaLng        *float64      `json:"recogida_lng,omitempty"`
+	DestinoLat         *float64      `json:"destino_lat,omitempty"`
+	DestinoLng         *float64      `json:"destino_lng,omitempty"`
+	DistanciaKm        float64       `json:"distancia_reservada_km"`
+	AsientosReservados int           `json:"asientos_reservados"`
+	PrecioTotal        float64       `json:"precio_total"`
+	MetodoPago         string        `json:"metodo_pago"`
+	HoldExpiraAt       *string       `json:"hold_expira_at,omitempty"`
+	SegundosRestantes  int           `json:"segundos_restantes"`
+	CambiosRecogida    int           `json:"cambios_recogida_usados"`
+	CambiosDestino     int           `json:"cambios_destino_usados"`
+	Conductor          TripDriverDTO `json:"conductor"`
+	VehiculoResumen    string        `json:"vehiculo_resumen"`
 }
 
 // PendingRequestItemDTO describe una solicitud activa/reciente del pasajero en GET /reservations/mine.

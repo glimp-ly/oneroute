@@ -196,9 +196,9 @@ func (s *Service) CreateTrip(ctx context.Context, conductorID uuid.UUID, req Cre
 
 	rutaID := uuid.MustParse(req.RutaID)
 	vehiculoID := uuid.MustParse(req.VehiculoID)
-	salida, err := time.Parse(time.RFC3339, req.SalidaProgramadaAt)
+	salida, estadoInicial, inicioReal, ubicacionInicial, err := resolveCreateTripSchedule(time.Now().UTC(), req)
 	if err != nil {
-		return nil, httpx.Validation("La hora de salida no es valida.", nil)
+		return nil, err
 	}
 
 	// El saldo de comisiones lo administra payments_wallets: se consulta por su puerto.
@@ -255,6 +255,9 @@ func (s *Service) CreateTrip(ctx context.Context, conductorID uuid.UUID, req Cre
 			AceptaReservas:        defaultBool(req.AceptaReservas, true),
 			AceptacionAutomatica:  defaultBool(req.AceptacionAutomatica, false),
 			Observaciones:         req.Observaciones,
+			EstadoInicial:         estadoInicial,
+			InicioReal:            inicioReal,
+			UbicacionInicial:      ubicacionInicial,
 		})
 		if err != nil {
 			return err
@@ -295,7 +298,8 @@ func (s *Service) CreateTrip(ctx context.Context, conductorID uuid.UUID, req Cre
 		Estado:                trip.Estado,
 		RutaID:                req.RutaID,
 		VehiculoID:            req.VehiculoID,
-		SalidaProgramadaAt:    salida.Format(time.RFC3339),
+		SalidaProgramadaAt:    trip.SalidaProgramadaAt.Format(time.RFC3339),
+		InicioRealAt:          formatOptionalTimeRFC3339(trip.InicioRealAt),
 		CapacidadTotal:        req.CapacidadTotal,
 		TipoTarifa:            req.TipoTarifa,
 		PrecioAsientoCompleto: precioAsiento,
@@ -307,6 +311,29 @@ func (s *Service) CreateTrip(ctx context.Context, conductorID uuid.UUID, req Cre
 		TotalParadas:          totalParadas,
 		CreatedAt:             trip.CreatedAt.Format(time.RFC3339),
 	}, nil
+}
+
+func resolveCreateTripSchedule(now time.Time, req CreateTripRequest) (salida time.Time, estado string, inicioReal bool, ubicacion *geo.Point, err error) {
+	if req.UbicacionConductor != nil {
+		pt := req.UbicacionConductor.ToGeo()
+		ubicacion = &pt
+	}
+	if req.SalidaInmediata || strings.TrimSpace(req.SalidaProgramadaAt) == "" {
+		return now.UTC(), "en_curso", true, ubicacion, nil
+	}
+	parsed, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(req.SalidaProgramadaAt))
+	if parseErr != nil {
+		return time.Time{}, "", false, nil, httpx.Validation("La hora de salida no es valida.", nil)
+	}
+	return parsed, "publicado", false, ubicacion, nil
+}
+
+func formatOptionalTimeRFC3339(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.Format(time.RFC3339)
+	return &s
 }
 
 // resolveFare completa las dos tarifas a partir de la que envio el conductor y
@@ -404,35 +431,46 @@ func (s *Service) ListDriverTrips(ctx context.Context, conductorID uuid.UUID, q 
 
 	out := make([]DriverTripResponse, 0, len(rows))
 	for _, row := range rows {
-		disponibles := row.CapacidadTotal - row.AsientosOcupados
-		if disponibles < 0 {
-			disponibles = 0
-		}
-		out = append(out, DriverTripResponse{
-			ID:                    row.ID.String(),
-			Codigo:                row.Codigo,
-			Estado:                row.Estado,
-			RutaID:                row.RutaID.String(),
-			RutaNombre:            row.RutaNombre,
-			OrigenNombre:          row.OrigenNombre,
-			DestinoNombre:         row.DestinoNombre,
-			SalidaProgramadaAt:    row.SalidaProgramadaAt.Format(time.RFC3339),
-			CapacidadTotal:        row.CapacidadTotal,
-			AsientosOcupados:      row.AsientosOcupados,
-			AsientosDisponibles:   disponibles,
-			TipoTarifa:            row.TipoTarifa,
-			PrecioAsientoCompleto: row.PrecioAsiento,
-			TarifaKm:              row.TarifaKm,
-			DistanciaOperativaKm:  row.DistanciaOperativaKm,
-			AceptaReservas:        row.AceptaReservas,
-			AceptacionAutomatica:  row.AceptacionAutomatica,
-			GPSConfiable:          row.GPSConfiable,
-			SolicitudesPendientes: row.SolicitudesPendientes,
-			CreatedAt:             row.CreatedAt.Format(time.RFC3339),
-		})
+		out = append(out, mapDriverTripResponse(row))
 	}
 
 	return out, &httpx.Meta{Page: q.Page, Limit: q.Limit, Total: int64(total)}, nil
+}
+
+func mapDriverTripResponse(row driverTripRow) DriverTripResponse {
+	disponibles := row.CapacidadTotal - row.AsientosOcupados
+	if disponibles < 0 {
+		disponibles = 0
+	}
+	return DriverTripResponse{
+		ID:                    row.ID.String(),
+		Codigo:                row.Codigo,
+		Estado:                row.Estado,
+		RutaID:                row.RutaID.String(),
+		RutaNombre:            row.RutaNombre,
+		OrigenNombre:          row.OrigenNombre,
+		DestinoNombre:         row.DestinoNombre,
+		SalidaProgramadaAt:    row.SalidaProgramadaAt.Format(time.RFC3339),
+		InicioRealAt:          formatOptionalTimeRFC3339(row.InicioRealAt),
+		CapacidadTotal:        row.CapacidadTotal,
+		AsientosOcupados:      row.AsientosOcupados,
+		AsientosDisponibles:   disponibles,
+		TipoTarifa:            row.TipoTarifa,
+		PrecioAsientoCompleto: row.PrecioAsiento,
+		TarifaKm:              row.TarifaKm,
+		DistanciaOperativaKm:  row.DistanciaOperativaKm,
+		AceptaReservas:        row.AceptaReservas,
+		AceptacionAutomatica:  row.AceptacionAutomatica,
+		GPSConfiable:          row.GPSConfiable,
+		SolicitudesPendientes: row.SolicitudesPendientes,
+		ConductorLat:          row.ConductorLat,
+		ConductorLng:          row.ConductorLng,
+		OrigenLat:             row.OrigenLat,
+		OrigenLng:             row.OrigenLng,
+		DestinoLat:            row.DestinoLat,
+		DestinoLng:            row.DestinoLng,
+		CreatedAt:             row.CreatedAt.Format(time.RFC3339),
+	}
 }
 
 // ToggleAccepting activa o pausa la recepcion de reservas del viaje.

@@ -962,9 +962,13 @@ func (s *Service) ListMyBookings(ctx context.Context, pasajeroID uuid.UUID) (*My
 	if s.pool == nil {
 		return nil, httpx.Internal(errors.New("search_bookings: pool de base de datos no configurado"))
 	}
-	reservas, err := s.repo.ListMyReservations(ctx, pasajeroID)
+	rows, err := s.repo.ListMyReservations(ctx, pasajeroID)
 	if err != nil {
 		return nil, err
+	}
+	reservas := make([]ReservationItemDTO, 0, len(rows))
+	for _, row := range rows {
+		reservas = append(reservas, mapReservationItemDTO(row))
 	}
 	solicitudes, err := s.repo.ListMyPendingRequests(ctx, pasajeroID)
 	if err != nil {
@@ -974,6 +978,51 @@ func (s *Service) ListMyBookings(ctx context.Context, pasajeroID uuid.UUID) (*My
 		Reservas:              reservas,
 		SolicitudesPendientes: solicitudes,
 	}, nil
+}
+
+func mapReservationItemDTO(row myReservationRow) ReservationItemDTO {
+	item := ReservationItemDTO{
+		ID:                 row.ID,
+		SolicitudID:        row.SolicitudID,
+		Codigo:             row.Codigo,
+		ViajeID:            row.ViajeID,
+		CodigoViaje:        row.CodigoViaje,
+		Estado:             row.Estado,
+		EstadoViaje:        row.EstadoViaje,
+		SalidaProgramadaAt: row.SalidaProgramadaAt.Format(time.RFC3339),
+		ConductorLat:       row.ConductorLat,
+		ConductorLng:       row.ConductorLng,
+		NombreRecogida:     row.NombreRecogida,
+		NombreDestino:      row.NombreDestino,
+		RecogidaLat:        row.RecogidaLat,
+		RecogidaLng:        row.RecogidaLng,
+		DestinoLat:         row.DestinoLat,
+		DestinoLng:         row.DestinoLng,
+		DistanciaKm:        row.DistanciaKm,
+		AsientosReservados: row.AsientosReservados,
+		PrecioTotal:        row.PrecioTotal,
+		MetodoPago:         row.MetodoPago,
+		CambiosRecogida:    row.CambiosRecogida,
+		CambiosDestino:     row.CambiosDestino,
+		Conductor: TripDriverDTO{
+			ID:         row.ConductorID,
+			Nombre:     row.ConductorNombre,
+			Rating:     row.ConductorRating,
+			TotalTrips: row.ConductorViajes,
+			Verificado: row.ConductorVerificado,
+		},
+		VehiculoResumen: row.VehiculoResumen,
+	}
+	if row.InicioRealAt != nil {
+		formatted := row.InicioRealAt.Format(time.RFC3339)
+		item.InicioRealAt = &formatted
+	}
+	if row.HoldExpiraAt != nil {
+		formatted := row.HoldExpiraAt.Format(time.RFC3339)
+		item.HoldExpiraAt = &formatted
+		item.SegundosRestantes = secondsUntil(*row.HoldExpiraAt)
+	}
+	return item
 }
 
 // isReservaHoldExpired indica si una reserva en estado esperando_pasajero tiene su retencion vencida.

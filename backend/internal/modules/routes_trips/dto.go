@@ -5,6 +5,7 @@ package routestrips
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -210,19 +211,21 @@ type RouteSummaryResponse struct {
 // la referencia tarifa.referencial_por_km_pen de la tabla configuracion, porque
 // la columna viaje.tarifa_km es NOT NULL.
 type CreateTripRequest struct {
-	RutaID                string   `json:"ruta_id"`
-	VehiculoID            string   `json:"vehiculo_id"`
-	SalidaProgramadaAt    string   `json:"salida_programada_at"`
-	CapacidadTotal        int      `json:"capacidad_total"`
-	TipoTarifa            string   `json:"tipo_tarifa"`
-	PrecioAsientoCompleto *float64 `json:"precio_asiento_completo,omitempty"`
-	TarifaKm              *float64 `json:"tarifa_km,omitempty"`
-	DesvioMaximoKm        *float64 `json:"desvio_maximo_km,omitempty"`
-	EquipajePermitido     *string  `json:"equipaje_permitido,omitempty"`
-	ReglasAbordo          []string `json:"reglas_abordo,omitempty"`
-	AceptaReservas        *bool    `json:"acepta_reservas,omitempty"`
-	AceptacionAutomatica  *bool    `json:"aceptacion_automatica,omitempty"`
-	Observaciones         *string  `json:"observaciones,omitempty"`
+	RutaID                string    `json:"ruta_id"`
+	VehiculoID            string    `json:"vehiculo_id"`
+	SalidaProgramadaAt    string    `json:"salida_programada_at"`
+	SalidaInmediata       bool      `json:"salida_inmediata,omitempty"`
+	UbicacionConductor    *PointDTO `json:"ubicacion_conductor,omitempty"`
+	CapacidadTotal        int       `json:"capacidad_total"`
+	TipoTarifa            string    `json:"tipo_tarifa"`
+	PrecioAsientoCompleto *float64  `json:"precio_asiento_completo,omitempty"`
+	TarifaKm              *float64  `json:"tarifa_km,omitempty"`
+	DesvioMaximoKm        *float64  `json:"desvio_maximo_km,omitempty"`
+	EquipajePermitido     *string   `json:"equipaje_permitido,omitempty"`
+	ReglasAbordo          []string  `json:"reglas_abordo,omitempty"`
+	AceptaReservas        *bool     `json:"acepta_reservas,omitempty"`
+	AceptacionAutomatica  *bool     `json:"aceptacion_automatica,omitempty"`
+	Observaciones         *string   `json:"observaciones,omitempty"`
 }
 
 // Validate comprueba el request de publicacion de viaje antes de tocar la base.
@@ -238,14 +241,22 @@ func (r CreateTripRequest) Validate(ahora time.Time) error {
 		details["vehiculo_id"] = "Debe ser un identificador valido."
 	}
 
-	salida, err := time.Parse(time.RFC3339, r.SalidaProgramadaAt)
-	switch {
-	case err != nil:
-		details["salida_programada_at"] = "Debe tener formato RFC3339, por ejemplo 2026-12-15T07:30:00-05:00."
-	case !salida.After(ahora):
-		details["salida_programada_at"] = "La hora de salida debe ser futura."
-	case salida.After(ahora.Add(maxAnticipacion)):
-		details["salida_programada_at"] = "La salida no puede programarse con mas de 30 dias de anticipacion."
+	if !r.SalidaInmediata && strings.TrimSpace(r.SalidaProgramadaAt) != "" {
+		salida, err := time.Parse(time.RFC3339, strings.TrimSpace(r.SalidaProgramadaAt))
+		switch {
+		case err != nil:
+			details["salida_programada_at"] = "Debe tener formato RFC3339, por ejemplo 2026-12-15T07:30:00-05:00."
+		case !salida.After(ahora):
+			details["salida_programada_at"] = "La hora de salida debe ser futura."
+		case salida.After(ahora.Add(maxAnticipacion)):
+			details["salida_programada_at"] = "La salida no puede programarse con mas de 30 dias de anticipacion."
+		}
+	}
+
+	if r.UbicacionConductor != nil {
+		if err := validateCoordinate(*r.UbicacionConductor); err != nil {
+			details["ubicacion_conductor"] = err.Error()
+		}
 	}
 
 	if r.CapacidadTotal < minCapacidad || r.CapacidadTotal > maxCapacidad {
@@ -292,6 +303,7 @@ type CreateTripResponse struct {
 	RutaID                string   `json:"ruta_id"`
 	VehiculoID            string   `json:"vehiculo_id"`
 	SalidaProgramadaAt    string   `json:"salida_programada_at"`
+	InicioRealAt          *string  `json:"inicio_real_at,omitempty"`
 	CapacidadTotal        int      `json:"capacidad_total"`
 	TipoTarifa            string   `json:"tipo_tarifa"`
 	PrecioAsientoCompleto *float64 `json:"precio_asiento_completo,omitempty"`
@@ -314,6 +326,7 @@ type DriverTripResponse struct {
 	OrigenNombre          string   `json:"origen_nombre"`
 	DestinoNombre         string   `json:"destino_nombre"`
 	SalidaProgramadaAt    string   `json:"salida_programada_at"`
+	InicioRealAt          *string  `json:"inicio_real_at,omitempty"`
 	CapacidadTotal        int      `json:"capacidad_total"`
 	AsientosOcupados      int      `json:"asientos_ocupados"`
 	AsientosDisponibles   int      `json:"asientos_disponibles"`
@@ -325,6 +338,12 @@ type DriverTripResponse struct {
 	AceptacionAutomatica  bool     `json:"aceptacion_automatica"`
 	GPSConfiable          bool     `json:"gps_confiable"`
 	SolicitudesPendientes int      `json:"solicitudes_pendientes"`
+	ConductorLat          *float64 `json:"conductor_lat,omitempty"`
+	ConductorLng          *float64 `json:"conductor_lng,omitempty"`
+	OrigenLat             *float64 `json:"origen_lat,omitempty"`
+	OrigenLng             *float64 `json:"origen_lng,omitempty"`
+	DestinoLat            *float64 `json:"destino_lat,omitempty"`
+	DestinoLng            *float64 `json:"destino_lng,omitempty"`
 	CreatedAt             string   `json:"created_at"`
 }
 
@@ -522,9 +541,9 @@ func (q ListRoutesQuery) Offset() int {
 
 func validateCoordinate(p PointDTO) error {
 	switch {
-	case p.Lat < -90 || p.Lat > 90:
+	case math.IsNaN(p.Lat) || math.IsInf(p.Lat, 0) || p.Lat < -90 || p.Lat > 90:
 		return errInvalidLatitude
-	case p.Lng < -180 || p.Lng > 180:
+	case math.IsNaN(p.Lng) || math.IsInf(p.Lng, 0) || p.Lng < -180 || p.Lng > 180:
 		return errInvalidLongitude
 	case p.Lat == 0 && p.Lng == 0:
 		return errMissingCoordinate

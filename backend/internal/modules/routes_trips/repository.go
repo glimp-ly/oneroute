@@ -170,6 +170,9 @@ type insertTripParams struct {
 	AceptaReservas        bool
 	AceptacionAutomatica  bool
 	Observaciones         *string
+	EstadoInicial         string
+	InicioReal            bool
+	UbicacionInicial      *geo.Point
 }
 
 // tripRow es la fila de viaje recien publicada.
@@ -178,6 +181,8 @@ type tripRow struct {
 	Codigo               string
 	Estado               string
 	DistanciaOperativaKm float64
+	SalidaProgramadaAt   time.Time
+	InicioRealAt         *time.Time
 	CreatedAt            time.Time
 }
 
@@ -188,39 +193,72 @@ type tripRow struct {
 // filtra con ST_DWithin(ruta_operativa, ...), de modo que un viaje con
 // ruta_operativa nula no aparece en ninguna busqueda.
 //
-// El codigo del viaje y el estado inicial los genera la propia base
-// (fn_generar_codigo y el DEFAULT 'publicado').
+// El codigo del viaje lo genera la propia base (fn_generar_codigo), mientras que
+// el estado inicial ('publicado' o 'en_curso'), inicio_real_at y ultima_ubicacion
+// permiten publicar viajes programados o iniciados de inmediato.
 const insertTripSQL = `
 INSERT INTO viaje (
     conductor_id, vehiculo_id, ruta_id, moneda_id, salida_programada_at,
     capacidad_total, tipo_tarifa, precio_asiento_completo, tarifa_km,
     equipaje_permitido, reglas_abordo, desvio_maximo_km,
     acepta_reservas, aceptacion_automatica, observaciones,
+    estado, inicio_real_at, ultima_ubicacion, ultima_ubicacion_at,
     ruta_operativa, distancia_operativa_km
 )
 SELECT
     $1, $2, r.id,
     (SELECT m.id FROM moneda m WHERE m.codigo = 'PEN'),
     $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14,
+    $15,
+    CASE WHEN $16 THEN NOW() ELSE NULL END,
+    CASE
+        WHEN $17::text IS NOT NULL THEN ST_GeogFromText($17::text)
+        WHEN $16 THEN ST_StartPoint(r.geometria::geometry)::geography
+        ELSE NULL
+    END,
+    CASE
+        WHEN $17::text IS NOT NULL OR $16 THEN NOW()
+        ELSE NULL
+    END,
     r.geometria, r.distancia_km
 FROM ruta r
 WHERE r.id = $3 AND r.creado_por = $1 AND r.activa = TRUE
-RETURNING id, codigo, estado, COALESCE(distancia_operativa_km, 0), created_at;`
+RETURNING id, codigo, estado, COALESCE(distancia_operativa_km, 0), salida_programada_at, inicio_real_at, created_at;`
 
 // InsertTrip publica el viaje. Los errores de los triggers trg_validar_viaje y
 // del indice uq_conductor_viaje_activo se traducen con db.MapPgError.
 func (r *Repository) InsertTrip(ctx context.Context, tx pgx.Tx, p insertTripParams) (*tripRow, error) {
+	estado := p.EstadoInicial
+	if estado != "en_curso" {
+		estado = "publicado"
+	}
+	var ubicacionEWKT *string
+	if p.UbicacionInicial != nil {
+		ewkt := geo.PointToEWKT(*p.UbicacionInicial)
+		ubicacionEWKT = &ewkt
+	}
+
 	var out tripRow
 	err := tx.QueryRow(ctx, insertTripSQL,
 		p.ConductorID, p.VehiculoID, p.RutaID, p.SalidaProgramadaAt,
 		p.CapacidadTotal, p.TipoTarifa, p.PrecioAsientoCompleto, p.TarifaKm,
 		p.EquipajePermitido, string(p.ReglasAbordo), p.DesvioMaximoKm,
 		p.AceptaReservas, p.AceptacionAutomatica, p.Observaciones,
-	).Scan(&out.ID, &out.Codigo, &out.Estado, &out.DistanciaOperativaKm, &out.CreatedAt)
+		estado, p.InicioReal, ubicacionEWKT,
+	).Scan(&out.ID, &out.Codigo, &out.Estado, &out.DistanciaOperativaKm, &out.SalidaProgramadaAt, &out.InicioRealAt, &out.CreatedAt)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
 	return &out, nil
+}
+
+// RouteRequestDesiredDeparture consulta la salida deseada de una solicitud de ruta dentro de la transaccion.
+func (r *Repository) RouteRequestDesiredDeparture(ctx context.Context, tx pgx.Tx, solicitudRutaID uuid.UUID) (*time.Time, error) {
+	var salidaDeseada *time.Time
+	if err := tx.QueryRow(ctx, `SELECT salida_deseada_at FROM solicitud_ruta WHERE id = $1`, solicitudRutaID).Scan(&salidaDeseada); err != nil {
+		return nil, db.MapPgError(err)
+	}
+	return salidaDeseada, nil
 }
 
 // copyRouteStopsSQL traslada los puntos de la ruta base a las paradas operativas
@@ -293,6 +331,7 @@ type driverTripRow struct {
 	OrigenNombre          string
 	DestinoNombre         string
 	SalidaProgramadaAt    time.Time
+	InicioRealAt          *time.Time
 	CapacidadTotal        int
 	AsientosOcupados      int
 	TipoTarifa            string
@@ -303,6 +342,12 @@ type driverTripRow struct {
 	AceptacionAutomatica  bool
 	GPSConfiable          bool
 	SolicitudesPendientes int
+	ConductorLat          *float64
+	ConductorLng          *float64
+	OrigenLat             *float64
+	OrigenLng             *float64
+	DestinoLat            *float64
+	DestinoLng            *float64
 	CreatedAt             time.Time
 }
 
@@ -311,7 +356,7 @@ type driverTripRow struct {
 // lo cual esta permitido por la regla anti-conflictos.
 const listDriverTripsSQL = `
 SELECT v.id, v.codigo, v.estado, v.ruta_id, r.nombre, r.origen_nombre, r.destino_nombre,
-       v.salida_programada_at, v.capacidad_total,
+       v.salida_programada_at, v.inicio_real_at, v.capacidad_total,
        COALESCE((
            SELECT SUM(res.asientos_reservados)::int FROM reserva res
            WHERE res.viaje_id = v.id AND res.estado IN ('confirmada', 'en_curso')
@@ -323,6 +368,12 @@ SELECT v.id, v.codigo, v.estado, v.ruta_id, r.nombre, r.origen_nombre, r.destino
            SELECT COUNT(*)::int FROM solicitud_reserva s
            WHERE s.viaje_id = v.id AND s.estado = 'pendiente' AND s.expira_at > NOW()
        ), 0),
+       ST_Y(v.ultima_ubicacion::geometry)::double precision,
+       ST_X(v.ultima_ubicacion::geometry)::double precision,
+       ST_Y(ST_StartPoint(COALESCE(v.ruta_operativa, r.geometria)::geometry))::double precision,
+       ST_X(ST_StartPoint(COALESCE(v.ruta_operativa, r.geometria)::geometry))::double precision,
+       ST_Y(ST_EndPoint(COALESCE(v.ruta_operativa, r.geometria)::geometry))::double precision,
+       ST_X(ST_EndPoint(COALESCE(v.ruta_operativa, r.geometria)::geometry))::double precision,
        v.created_at
 FROM viaje v
 JOIN ruta r ON r.id = v.ruta_id
@@ -348,11 +399,15 @@ func (r *Repository) ListDriverTrips(ctx context.Context, conductorID uuid.UUID,
 		var row driverTripRow
 		if err := rows.Scan(
 			&row.ID, &row.Codigo, &row.Estado, &row.RutaID, &row.RutaNombre,
-			&row.OrigenNombre, &row.DestinoNombre, &row.SalidaProgramadaAt,
+			&row.OrigenNombre, &row.DestinoNombre, &row.SalidaProgramadaAt, &row.InicioRealAt,
 			&row.CapacidadTotal, &row.AsientosOcupados, &row.TipoTarifa,
 			&row.PrecioAsiento, &row.TarifaKm, &row.DistanciaOperativaKm,
 			&row.AceptaReservas, &row.AceptacionAutomatica, &row.GPSConfiable,
-			&row.SolicitudesPendientes, &row.CreatedAt,
+			&row.SolicitudesPendientes,
+			&row.ConductorLat, &row.ConductorLng,
+			&row.OrigenLat, &row.OrigenLng,
+			&row.DestinoLat, &row.DestinoLng,
+			&row.CreatedAt,
 		); err != nil {
 			return nil, db.MapPgError(err)
 		}

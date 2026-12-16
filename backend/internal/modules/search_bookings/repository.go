@@ -1551,8 +1551,40 @@ func (r *Repository) FindCompletedDigitalPayment(ctx context.Context, tx pgx.Tx,
 	return &out, nil
 }
 
-func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUID) ([]ReservationItemDTO, error) {
-	const sql = `
+type myReservationRow struct {
+	ID                  string
+	SolicitudID         *string
+	Codigo              string
+	ViajeID             string
+	CodigoViaje         string
+	Estado              string
+	EstadoViaje         string
+	SalidaProgramadaAt  time.Time
+	InicioRealAt        *time.Time
+	ConductorLat        *float64
+	ConductorLng        *float64
+	NombreRecogida      string
+	NombreDestino       string
+	RecogidaLat         *float64
+	RecogidaLng         *float64
+	DestinoLat          *float64
+	DestinoLng          *float64
+	DistanciaKm         float64
+	AsientosReservados  int
+	PrecioTotal         float64
+	MetodoPago          string
+	HoldExpiraAt        *time.Time
+	CambiosRecogida     int
+	CambiosDestino      int
+	ConductorID         string
+	ConductorNombre     string
+	ConductorRating     float64
+	ConductorViajes     int
+	ConductorVerificado bool
+	VehiculoResumen     string
+}
+
+const listMyReservationsSQL = `
 		SELECT
 			res.id::text,
 			res.solicitud_id::text,
@@ -1562,8 +1594,15 @@ func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUI
 			res.estado,
 			v.estado,
 			v.salida_programada_at,
+			v.inicio_real_at,
+			ST_Y(v.ultima_ubicacion::geometry)::double precision,
+			ST_X(v.ultima_ubicacion::geometry)::double precision,
 			COALESCE(res.nombre_recogida, rt.origen_nombre),
 			COALESCE(res.nombre_destino, rt.destino_nombre),
+			ST_Y(res.punto_recogida::geometry)::double precision,
+			ST_X(res.punto_recogida::geometry)::double precision,
+			ST_Y(res.punto_destino::geometry)::double precision,
+			ST_X(res.punto_destino::geometry)::double precision,
 			res.distancia_reservada_km::double precision,
 			res.asientos_reservados::int,
 			res.precio_total::double precision,
@@ -1587,39 +1626,32 @@ func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUI
 		ORDER BY res.created_at DESC
 		LIMIT 50;`
 
-	rows, err := r.pool.Query(ctx, sql, pasajeroID)
+func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUID) ([]myReservationRow, error) {
+	rows, err := r.pool.Query(ctx, listMyReservationsSQL, pasajeroID)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
 	defer rows.Close()
 
-	out := []ReservationItemDTO{}
+	out := []myReservationRow{}
 	for rows.Next() {
-		var (
-			item     ReservationItemDTO
-			salidaAt time.Time
-			holdAt   *time.Time
-		)
+		var row myReservationRow
 		if err := rows.Scan(
-			&item.ID, &item.SolicitudID, &item.Codigo, &item.ViajeID, &item.CodigoViaje,
-			&item.Estado, &item.EstadoViaje, &salidaAt,
-			&item.NombreRecogida, &item.NombreDestino,
-			&item.DistanciaKm, &item.AsientosReservados, &item.PrecioTotal,
-			&item.MetodoPago,
-			&holdAt, &item.CambiosRecogida, &item.CambiosDestino,
-			&item.Conductor.ID, &item.Conductor.Nombre, &item.Conductor.Rating,
-			&item.Conductor.TotalTrips, &item.Conductor.Verificado,
-			&item.VehiculoResumen,
+			&row.ID, &row.SolicitudID, &row.Codigo, &row.ViajeID, &row.CodigoViaje,
+			&row.Estado, &row.EstadoViaje, &row.SalidaProgramadaAt, &row.InicioRealAt,
+			&row.ConductorLat, &row.ConductorLng,
+			&row.NombreRecogida, &row.NombreDestino,
+			&row.RecogidaLat, &row.RecogidaLng, &row.DestinoLat, &row.DestinoLng,
+			&row.DistanciaKm, &row.AsientosReservados, &row.PrecioTotal,
+			&row.MetodoPago,
+			&row.HoldExpiraAt, &row.CambiosRecogida, &row.CambiosDestino,
+			&row.ConductorID, &row.ConductorNombre, &row.ConductorRating,
+			&row.ConductorViajes, &row.ConductorVerificado,
+			&row.VehiculoResumen,
 		); err != nil {
 			return nil, db.MapPgError(err)
 		}
-		item.SalidaProgramadaAt = salidaAt.Format(time.RFC3339)
-		if holdAt != nil {
-			formatted := holdAt.Format(time.RFC3339)
-			item.HoldExpiraAt = &formatted
-			item.SegundosRestantes = secondsUntil(*holdAt)
-		}
-		out = append(out, item)
+		out = append(out, row)
 	}
 	return out, db.MapPgError(rows.Err())
 }

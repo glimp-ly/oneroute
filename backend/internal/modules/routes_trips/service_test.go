@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -303,4 +305,188 @@ func TestBuildRejectNotificationAndNotifyDelivery(t *testing.T) {
 	if len(spy.cmds) != 1 || spy.cmds[0].UserID != pasajeroID {
 		t.Fatalf("expected 1 notification sent, got %+v", spy.cmds)
 	}
+}
+
+func TestCreateTripRequestValidateImmediateAndScheduled(t *testing.T) {
+	now := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+	tarifa := 2.0
+	baseReq := CreateTripRequest{
+		RutaID:         uuid.NewString(),
+		VehiculoID:     uuid.NewString(),
+		CapacidadTotal: 3,
+		TipoTarifa:     tarifaPorKm,
+		TarifaKm:       &tarifa,
+	}
+
+	t.Run("salida inmediata con bandera true y sin hora es valida", func(t *testing.T) {
+		req := baseReq
+		req.SalidaInmediata = true
+		req.UbicacionConductor = &chiclayo
+		if err := req.Validate(now); err != nil {
+			t.Fatalf("Validate immediate failed: %v", err)
+		}
+	})
+
+	t.Run("salida sin hora programada es valida como salida inmediata", func(t *testing.T) {
+		req := baseReq
+		req.SalidaProgramadaAt = "   "
+		if err := req.Validate(now); err != nil {
+			t.Fatalf("Validate blank salida failed: %v", err)
+		}
+	})
+
+	t.Run("salida inmediata true ignora hora vacia o pasada", func(t *testing.T) {
+		req := baseReq
+		req.SalidaInmediata = true
+		req.SalidaProgramadaAt = now.Add(-10 * time.Minute).Format(time.RFC3339)
+		if err := req.Validate(now); err != nil {
+			t.Fatalf("Validate immediate with past timestamp failed: %v", err)
+		}
+	})
+
+	t.Run("salida programada futura es valida", func(t *testing.T) {
+		req := baseReq
+		req.SalidaProgramadaAt = now.Add(30 * time.Minute).Format(time.RFC3339)
+		if err := req.Validate(now); err != nil {
+			t.Fatalf("Validate scheduled failed: %v", err)
+		}
+	})
+
+	t.Run("salida programada pasada o invalida falla con 422", func(t *testing.T) {
+		for _, badSalida := range []string{
+			"no-es-rfc3339",
+			now.Add(-1 * time.Minute).Format(time.RFC3339),
+			now.Add(31 * 24 * time.Hour).Format(time.RFC3339),
+		} {
+			req := baseReq
+			req.SalidaProgramadaAt = badSalida
+			err := req.Validate(now)
+			var appErr *httpx.AppError
+			if !errors.As(err, &appErr) || appErr.Status != http.StatusUnprocessableEntity {
+				t.Errorf("salida %q: expected 422 AppError, got %v", badSalida, err)
+			}
+		}
+	})
+
+	t.Run("ubicacion_conductor invalida falla con 422", func(t *testing.T) {
+		for _, pt := range []PointDTO{
+			{Lat: math.NaN(), Lng: -79.84},
+			{Lat: -6.77, Lng: -181},
+			{Lat: 0, Lng: 0},
+		} {
+			req := baseReq
+			req.SalidaInmediata = true
+			p := pt
+			req.UbicacionConductor = &p
+			err := req.Validate(now)
+			var appErr *httpx.AppError
+			if !errors.As(err, &appErr) || appErr.Status != http.StatusUnprocessableEntity {
+				t.Errorf("ubicacion %+v: expected 422 AppError, got %v", pt, err)
+			}
+		}
+	})
+}
+
+func TestResolveCreateTripScheduleAndDriverTripMapping(t *testing.T) {
+	now := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+
+	t.Run("resolveCreateTripSchedule inmediata vs programada", func(t *testing.T) {
+		salida, estado, inicioReal, ubicacion, err := resolveCreateTripSchedule(now, CreateTripRequest{
+			SalidaInmediata:    true,
+			UbicacionConductor: &chiclayo,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if estado != "en_curso" || !inicioReal || !salida.Equal(now) || ubicacion == nil || ubicacion.Lat != chiclayo.Lat {
+			t.Fatalf("unexpected immediate schedule: salida=%v estado=%q inicioReal=%v ubic=%+v", salida, estado, inicioReal, ubicacion)
+		}
+
+		future := now.Add(2 * time.Hour)
+		salida2, estado2, inicioReal2, ubicacion2, err2 := resolveCreateTripSchedule(now, CreateTripRequest{
+			SalidaProgramadaAt: future.Format(time.RFC3339),
+		})
+		if err2 != nil {
+			t.Fatalf("unexpected error: %v", err2)
+		}
+		if estado2 != "publicado" || inicioReal2 || !salida2.Equal(future) || ubicacion2 != nil {
+			t.Fatalf("unexpected scheduled result: salida=%v estado=%q inicioReal=%v ubic=%+v", salida2, estado2, inicioReal2, ubicacion2)
+		}
+	})
+
+	t.Run("mapDriverTripResponse incluye inicio_real_at y coordenadas", func(t *testing.T) {
+		tripID := uuid.New()
+		rutaID := uuid.New()
+		inicio := now.Add(5 * time.Minute)
+		cLat, cLng := -6.78, -79.85
+		oLat, oLng := -6.77, -79.84
+		dLat, dLng := -6.83, -79.93
+
+		dto := mapDriverTripResponse(driverTripRow{
+			ID:                   tripID,
+			Codigo:               "VJ-200",
+			Estado:               "en_curso",
+			RutaID:               rutaID,
+			RutaNombre:           "Chiclayo - Pimentel",
+			OrigenNombre:         "Chiclayo",
+			DestinoNombre:        "Pimentel",
+			SalidaProgramadaAt:   now,
+			InicioRealAt:         &inicio,
+			CapacidadTotal:       4,
+			AsientosOcupados:     1,
+			TipoTarifa:           tarifaPorKm,
+			TarifaKm:             2.0,
+			DistanciaOperativaKm: 12.5,
+			ConductorLat:         &cLat,
+			ConductorLng:         &cLng,
+			OrigenLat:            &oLat,
+			OrigenLng:            &oLng,
+			DestinoLat:           &dLat,
+			DestinoLng:           &dLng,
+			CreatedAt:            now,
+		})
+
+		if dto.InicioRealAt == nil || *dto.InicioRealAt != inicio.Format(time.RFC3339) {
+			t.Fatalf("InicioRealAt = %v, want %s", dto.InicioRealAt, inicio.Format(time.RFC3339))
+		}
+		if dto.AsientosDisponibles != 3 {
+			t.Fatalf("AsientosDisponibles = %d, want 3", dto.AsientosDisponibles)
+		}
+		if dto.ConductorLat == nil || *dto.ConductorLat != cLat || dto.ConductorLng == nil || *dto.ConductorLng != cLng {
+			t.Fatalf("unexpected conductor coords: (%v, %v)", dto.ConductorLat, dto.ConductorLng)
+		}
+		if dto.OrigenLat == nil || *dto.OrigenLat != oLat || dto.OrigenLng == nil || *dto.OrigenLng != oLng {
+			t.Fatalf("unexpected origen coords: (%v, %v)", dto.OrigenLat, dto.OrigenLng)
+		}
+		if dto.DestinoLat == nil || *dto.DestinoLat != dLat || dto.DestinoLng == nil || *dto.DestinoLng != dLng {
+			t.Fatalf("unexpected destino coords: (%v, %v)", dto.DestinoLat, dto.DestinoLng)
+		}
+
+		raw, err := json.Marshal(dto)
+		if err != nil {
+			t.Fatalf("marshal failed: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("unmarshal failed: %v", err)
+		}
+		for _, key := range []string{"inicio_real_at", "conductor_lat", "conductor_lng", "origen_lat", "origen_lng", "destino_lat", "destino_lng"} {
+			if _, ok := payload[key]; !ok {
+				t.Errorf("missing JSON key %q in DriverTripResponse: %s", key, raw)
+			}
+		}
+	})
+
+	t.Run("SQL de insertTrip y listDriverTrips incluye columnas nuevas", func(t *testing.T) {
+		for _, frag := range []string{"estado", "inicio_real_at", "ultima_ubicacion", "ultima_ubicacion_at", "ST_StartPoint(r.geometria::geometry)"} {
+			if !strings.Contains(insertTripSQL, frag) {
+				t.Errorf("insertTripSQL missing %q", frag)
+			}
+		}
+		for _, frag := range []string{"v.inicio_real_at", "ST_Y(v.ultima_ubicacion::geometry)", "ST_X(v.ultima_ubicacion::geometry)", "ST_StartPoint(COALESCE(v.ruta_operativa, r.geometria)::geometry)", "ST_EndPoint(COALESCE(v.ruta_operativa, r.geometria)::geometry)"} {
+			if !strings.Contains(listDriverTripsSQL, frag) {
+				t.Errorf("listDriverTripsSQL missing %q", frag)
+			}
+		}
+	})
 }
