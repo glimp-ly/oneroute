@@ -150,9 +150,6 @@ func (s *Service) AcceptRequest(ctx context.Context, conductorID, solicitudID uu
 		return nil, httpx.Internal(errors.New("routes_trips: el modulo de reservas no devolvio la retencion"))
 	}
 
-	// Recalcular la ruta operativa con las nuevas paradas (best-effort; no revierte el hold aceptado).
-	_ = s.RebuildOperationalRoute(ctx, hold.ViajeID)
-
 	// 8. Avisar al pasajero que tiene 60 segundos para confirmar.
 	if s.hub != nil {
 		s.hub.Publish("user:"+hold.PasajeroID.String(), "request.accepted_hold", map[string]any{

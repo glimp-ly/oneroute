@@ -32,7 +32,7 @@ const (
 	routeRequestPassengerAceptado  = "aceptado"
 	routeRequestPassengerCancelado = "cancelado"
 
-	defaultRouteRequestRadiusKm = 5.0
+	defaultRouteRequestRadiusKm = 1.5
 	maxRouteRequestRadiusKm     = 50.0
 	maxEquipajeLen              = 60
 	maxObservacionesLen         = 500
@@ -232,14 +232,15 @@ func (r *AcceptRouteRequestDTO) Validate(ahora time.Time) error {
 
 // ListRouteRequestsQuery agrupa los filtros de GET /route-requests.
 type ListRouteRequestsQuery struct {
-	Mine      bool
-	OriginLat *float64
-	OriginLng *float64
-	DestLat   *float64
-	DestLng   *float64
-	RadiusKm  float64
-	Page      int
-	Limit     int
+	Mine           bool
+	OriginLat      *float64
+	OriginLng      *float64
+	DestLat        *float64
+	DestLng        *float64
+	DriverPathEWKT string
+	RadiusKm       float64
+	Page           int
+	Limit          int
 }
 
 // Validate comprueba las coordenadas opcionales y normaliza paginacion y radio.

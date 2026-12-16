@@ -791,8 +791,7 @@ func mapRoutingError(err error) error {
 
 const operationalDedupKm = 0.02
 
-// RebuildOperationalRoute recalcula la polilinea operativa del viaje a partir de
-// sus paradas activas (pendiente o en_camino) y notifica a la sala del viaje.
+// RebuildOperationalRoute serializa el recálculo con la confirmación de otras reservas.
 func (s *Service) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error {
 	if s.pool == nil {
 		return httpx.Internal(errors.New("routes_trips: pool de base de datos no configurado"))
@@ -800,52 +799,62 @@ func (s *Service) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID
 	if viajeID == uuid.Nil {
 		return httpx.BadRequest("El identificador del viaje es obligatorio.")
 	}
-
-	stops, err := s.repo.ListActiveTripStops(ctx, s.pool, viajeID)
-	if err != nil {
+	var publish func()
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT id FROM viaje WHERE id = $1 FOR UPDATE", viajeID); err != nil {
+			return db.MapPgError(err)
+		}
+		var err error
+		publish, err = s.rebuildOperationalRouteTx(ctx, tx, viajeID)
 		return err
+	})
+	if err == nil && publish != nil {
+		publish()
+	}
+	return err
+}
+
+func (s *Service) rebuildOperationalRouteTx(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID) (func(), error) {
+	stops, err := s.repo.ListActiveTripStops(ctx, tx, viajeID)
+	if err != nil {
+		return nil, err
 	}
 	if len(stops) < 2 {
-		return nil
+		return nil, httpx.Conflict("ROUTE_UNAVAILABLE", "No se encontraron los extremos del viaje.")
 	}
 
 	origin, dest, waypoints := orderOperationalStops(stops)
 	route, err := s.computeRoadRoute(ctx, origin, dest, waypoints)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
 	geoJSON, err := cloneValidGeoJSON(route.GeoJSON)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ewkt, err := geoJSONToLineStringEWKT(geoJSON)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	distKm := round2(route.DistanceKm)
-	if distKm <= 0 {
-		distKm = 0.01
+	distKm := math.Max(0.01, round2(route.DistanceKm))
+	updated, err := s.repo.UpdateTripOperationalRoute(ctx, tx, viajeID, ewkt, distKm)
+	if err != nil {
+		return nil, err
 	}
-
-	var updated bool
-	if txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var txErr error
-		updated, txErr = s.repo.UpdateTripOperationalRoute(ctx, tx, viajeID, ewkt, distKm)
-		return txErr
-	}); txErr != nil {
-		return txErr
+	if !updated {
+		return nil, httpx.Conflict("TRIP_NOT_BOOKABLE", "El viaje ya no admite reservas.")
 	}
-
-	if updated && s.hub != nil {
+	if s.hub == nil {
+		return nil, nil
+	}
+	return func() {
 		s.hub.Publish(realtime.TripRoom(viajeID), "trip.route_updated", map[string]any{
 			"viaje_id":               viajeID.String(),
 			"distancia_operativa_km": distKm,
 			"geojson":                geoJSON,
 		})
-	}
-	return nil
+	}, nil
 }
 
 // Si el motor falla, no sobrescribir la geometría vial con una línea simulada.

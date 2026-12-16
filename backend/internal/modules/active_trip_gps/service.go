@@ -253,6 +253,23 @@ func (s *Service) publishTrip(viajeID uuid.UUID, event string, payload map[strin
 	s.publish(realtime.TripRoom(viajeID), event, payload)
 }
 
+func (s *Service) rebuildTripRoute(ctx context.Context, viajeID uuid.UUID) {
+	if s.trip == nil || viajeID == uuid.Nil {
+		return
+	}
+	rebuilder, ok := s.trip.(interface {
+		RebuildOperationalRoute(context.Context, uuid.UUID) error
+	})
+	if !ok {
+		return
+	}
+	// routes_trips.RebuildOperationalRoute ya publica trip.route_updated al confirmar.
+	if err := rebuilder.RebuildOperationalRoute(ctx, viajeID); err != nil && s.logger != nil {
+		s.logger.Warn("active_trip_gps: error al reconstruir ruta operativa",
+			"viaje_id", viajeID, "error", err)
+	}
+}
+
 func (s *Service) notify(ctx context.Context, userID uuid.UUID, categoria, titulo, mensaje string, datos map[string]any) {
 	if s.notification == nil || userID == uuid.Nil {
 		return
@@ -726,7 +743,7 @@ func (s *Service) DeclareNoShow(ctx context.Context, userID, reservaID uuid.UUID
 	}
 
 	var marcadoAt time.Time
-	var pasajeroID uuid.UUID
+	var pasajeroID, viajeID uuid.UUID
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		reserva, err := s.repo.GetReservation(ctx, tx, reservaID)
 		if err != nil {
@@ -736,6 +753,7 @@ func (s *Service) DeclareNoShow(ctx context.Context, userID, reservaID uuid.UUID
 			return httpx.NotFound("La reserva no existe.")
 		}
 		pasajeroID = reserva.PasajeroID
+		viajeID = reserva.ViajeID
 		if reserva.ViajeConductorID != userID {
 			return httpx.Forbidden("Solo el conductor del viaje puede declarar el no-show.")
 		}
@@ -771,6 +789,7 @@ func (s *Service) DeclareNoShow(ctx context.Context, userID, reservaID uuid.UUID
 		return nil, err
 	}
 
+	s.rebuildTripRoute(ctx, viajeID)
 	s.notify(ctx, pasajeroID, categoriaReserva,
 		"Reserva marcada como no show", "La reserva se cerro por no show sin cobro digital.",
 		map[string]any{"reserva_id": reservaID})
@@ -913,7 +932,7 @@ func (s *Service) EarlyFinish(ctx context.Context, userID, reservaID uuid.UUID, 
 
 	punto := req.Punto.ToGeo()
 	var respuesta *EarlyFinishResponse
-	var conductorID uuid.UUID
+	var conductorID, viajeID uuid.UUID
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		reserva, err := s.repo.GetReservation(ctx, tx, reservaID)
 		if err != nil {
@@ -923,6 +942,7 @@ func (s *Service) EarlyFinish(ctx context.Context, userID, reservaID uuid.UUID, 
 			return httpx.NotFound("La reserva no existe.")
 		}
 		conductorID = reserva.ViajeConductorID
+		viajeID = reserva.ViajeID
 		if reserva.PasajeroID != userID {
 			return httpx.Forbidden("Solo el pasajero de la reserva puede finalizar el recorrido.")
 		}
@@ -1018,6 +1038,7 @@ func (s *Service) EarlyFinish(ctx context.Context, userID, reservaID uuid.UUID, 
 		return nil, err
 	}
 
+	s.rebuildTripRoute(ctx, viajeID)
 	s.notify(ctx, conductorID, categoriaReserva,
 		"Recorrido finalizado", "El pasajero finalizo el recorrido de forma anticipada.",
 		map[string]any{"reserva_id": reservaID})
@@ -1038,7 +1059,7 @@ func (s *Service) CancelReservation(ctx context.Context, userID, reservaID uuid.
 	}
 
 	var respuesta *CancelReservationResponse
-	var pasajeroID, conductorID uuid.UUID
+	var pasajeroID, conductorID, viajeID uuid.UUID
 	err := s.withTx(ctx, func(tx pgx.Tx) error {
 		reserva, err := s.repo.GetReservation(ctx, tx, reservaID)
 		if err != nil {
@@ -1049,6 +1070,7 @@ func (s *Service) CancelReservation(ctx context.Context, userID, reservaID uuid.
 		}
 		pasajeroID = reserva.PasajeroID
 		conductorID = reserva.ViajeConductorID
+		viajeID = reserva.ViajeID
 
 		actorTipo := ""
 		switch {
@@ -1140,6 +1162,7 @@ func (s *Service) CancelReservation(ctx context.Context, userID, reservaID uuid.
 		return nil, err
 	}
 
+	s.rebuildTripRoute(ctx, viajeID)
 	destino := conductorID
 	if userID == destino {
 		destino = pasajeroID

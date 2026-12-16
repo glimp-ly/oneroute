@@ -33,9 +33,16 @@ func (s *Service) Port() contracts.TripPort {
 	return NewTripAdapter(s)
 }
 
-// RebuildOperationalRoute recalcula la ruta operativa del viaje a partir de sus
-// paradas activas (pendiente o en_camino) para reflejar recogidas, descensos y
-// extensiones aceptadas.
+// RebuildOperationalRouteTx usa el bloqueo del viaje de la reserva. La
+// notificación devuelta solo debe ejecutarse después del commit.
+func (a *TripAdapter) RebuildOperationalRouteTx(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID) (func(), error) {
+	if a.svc == nil || tx == nil {
+		return nil, httpx.Internal(errors.New("routes_trips: falta la transacción del viaje"))
+	}
+	return a.svc.rebuildOperationalRouteTx(ctx, tx, viajeID)
+}
+
+// RebuildOperationalRoute recalcula el recorrido en una transacción propia.
 func (a *TripAdapter) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error {
 	if a.svc == nil {
 		return httpx.Internal(errors.New("routes_trips: servicio no configurado"))

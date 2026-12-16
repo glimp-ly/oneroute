@@ -1,11 +1,14 @@
 package routestrips
 
 import (
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/glimp-ly/oneroute/backend/internal/shared/auth"
+	"github.com/glimp-ly/oneroute/backend/internal/shared/geo"
 	"github.com/glimp-ly/oneroute/backend/internal/shared/httpx"
 )
 
@@ -197,6 +200,13 @@ func parseListRouteRequestsQuery(r *http.Request) (ListRouteRequestsQuery, error
 	q.DestLat = parseOptionalFloat(values.Get("dest_lat"), "dest_lat", details)
 	q.DestLng = parseOptionalFloat(values.Get("dest_lng"), "dest_lng", details)
 
+	if raw := trimSpace(values.Get("driver_path")); raw != "" {
+		q.DriverPathEWKT = driverPathEWKT(raw)
+		if q.DriverPathEWKT == "" {
+			details["driver_path"] = "Usa de 2 a 80 puntos distintos en formato longitud,latitud separados por punto y coma."
+		}
+	}
+
 	if radiusPtr := parseOptionalFloat(values.Get("radius_km"), "radius_km", details); radiusPtr != nil {
 		q.RadiusKm = *radiusPtr
 	}
@@ -213,9 +223,38 @@ func parseOptionalFloat(raw, field string, details map[string]string) *float64 {
 		return nil
 	}
 	val, err := strconv.ParseFloat(trimmed, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
 		details[field] = "Debe ser un numero valido."
 		return nil
 	}
 	return &val
+}
+
+// driverPathEWKT acepta únicamente pares numéricos, nunca geometría SQL del cliente.
+func driverPathEWKT(raw string) string {
+	const maxPathPoints = 80
+	if len(raw) > 4096 || strings.Count(raw, ";") >= maxPathPoints {
+		return ""
+	}
+	points := make([]geo.Point, 0, maxPathPoints)
+	for _, pair := range strings.Split(raw, ";") {
+		lngText, latText, ok := strings.Cut(pair, ",")
+		if !ok {
+			return ""
+		}
+		lng, errLng := strconv.ParseFloat(lngText, 64)
+		lat, errLat := strconv.ParseFloat(latText, 64)
+		if errLng != nil || errLat != nil || math.IsNaN(lng) || math.IsNaN(lat) || validateCoordinate(PointDTO{Lat: lat, Lng: lng}) != nil {
+			return ""
+		}
+		pt := geo.Point{Lat: lat, Lng: lng}
+		if len(points) == 0 || points[len(points)-1] != pt {
+			points = append(points, pt)
+		}
+	}
+	line, err := geo.PointsToLineStringEWKT(points)
+	if err != nil {
+		return ""
+	}
+	return line
 }

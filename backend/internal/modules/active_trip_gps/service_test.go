@@ -190,6 +190,9 @@ type fakeTrip struct {
 	snap            *contracts.TripSnapshot
 	transiciones    int
 	progresos       int
+	rebuilds        int
+	rebuildTripID   uuid.UUID
+	rebuildErr      error
 	ultimoEWKT      string
 	ultimaFraccion  float64
 	ultimoConfiable bool
@@ -227,8 +230,10 @@ func (f *fakeTrip) UpdateGPSProgress(_ context.Context, _ pgx.Tx, _ uuid.UUID, e
 	return nil
 }
 
-func (f *fakeTrip) RebuildOperationalRoute(context.Context, uuid.UUID) error {
-	return nil
+func (f *fakeTrip) RebuildOperationalRoute(_ context.Context, viajeID uuid.UUID) error {
+	f.rebuilds++
+	f.rebuildTripID = viajeID
+	return f.rebuildErr
 }
 
 // fakeBooking implementa BookingPort con contadores de las transiciones usadas.
@@ -1279,5 +1284,99 @@ func TestRepositoryBatchAndDirectProjectionSQL(t *testing.T) {
 		if ins != 2 || dup != 1 {
 			t.Fatalf("conteos esperados (2, 1), obtenidos (%d, %d)", ins, dup)
 		}
+	})
+}
+
+type tripPortNilRebuild struct {
+	snap *contracts.TripSnapshot
+}
+
+func (t *tripPortNilRebuild) GetTripForBooking(_ context.Context, viajeID uuid.UUID) (*contracts.TripSnapshot, error) {
+	cp := *t.snap
+	cp.ViajeID = viajeID
+	return &cp, nil
+}
+func (t *tripPortNilRebuild) UpdateOperationalRoute(context.Context, pgx.Tx, uuid.UUID, string, float64) error {
+	return nil
+}
+func (t *tripPortNilRebuild) AddOperationalStop(context.Context, pgx.Tx, contracts.AddStopCmd) (uuid.UUID, error) {
+	return uuid.New(), nil
+}
+func (t *tripPortNilRebuild) CancelAllTripBookingsTrigger(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, string) error {
+	return nil
+}
+func (t *tripPortNilRebuild) TransitionTripState(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, []string, string) error {
+	return nil
+}
+func (t *tripPortNilRebuild) UpdateGPSProgress(context.Context, pgx.Tx, uuid.UUID, string, float64, bool) error {
+	return nil
+}
+func (t *tripPortNilRebuild) RebuildOperationalRoute(context.Context, uuid.UUID) error {
+	return nil
+}
+
+func TestRebuildTripRouteEnNoShowEarlyFinishYCancelacion(t *testing.T) {
+	t.Run("invoca RebuildOperationalRoute tras commit en NoShow, EarlyFinish y CancelReservation", func(t *testing.T) {
+		vencimiento := time.Now().UTC().Add(-time.Minute)
+		repoNoShow := &fakeRepo{
+			reserva: reservaDePrueba("confirmada"),
+			noShow:  &noShowRow{ID: uuid.New(), VencimientoEsperaAt: &vencimiento},
+		}
+		svc, trip, _, _, _, _, _ := servicioDePrueba(repoNoShow)
+		if _, err := svc.DeclareNoShow(context.Background(), idConductorPrueba, idReservaPrueba, NoShowRequest{}); err != nil {
+			t.Fatalf("DeclareNoShow error: %v", err)
+		}
+		if trip.rebuilds != 1 || trip.rebuildTripID != idViajePrueba {
+			t.Fatalf("DeclareNoShow esperaba rebuild=1 en %s, obtuvo %d (%s)", idViajePrueba, trip.rebuilds, trip.rebuildTripID)
+		}
+
+		repoEarly := &fakeRepo{reserva: reservaDePrueba("en_curso")}
+		svcEarly, tripEarly, _, _, _, _, _ := servicioDePrueba(repoEarly)
+		if _, err := svcEarly.EarlyFinish(context.Background(), idPasajeroPrueba, idReservaPrueba, EarlyFinishRequest{
+			Punto: PointInput{Lat: -12.11, Lng: -77.03},
+		}); err != nil {
+			t.Fatalf("EarlyFinish error: %v", err)
+		}
+		if tripEarly.rebuilds != 1 || tripEarly.rebuildTripID != idViajePrueba {
+			t.Fatalf("EarlyFinish esperaba rebuild=1 en %s, obtuvo %d (%s)", idViajePrueba, tripEarly.rebuilds, tripEarly.rebuildTripID)
+		}
+
+		repoCancel := &fakeRepo{reserva: reservaDePrueba("confirmada")}
+		svcCancel, tripCancel, _, _, _, _, _ := servicioDePrueba(repoCancel)
+		if _, err := svcCancel.CancelReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, CancelReservationRequest{Motivo: "Cambio"}); err != nil {
+			t.Fatalf("CancelReservation error: %v", err)
+		}
+		if tripCancel.rebuilds != 1 || tripCancel.rebuildTripID != idViajePrueba {
+			t.Fatalf("CancelReservation esperaba rebuild=1 en %s, obtuvo %d (%s)", idViajePrueba, tripCancel.rebuilds, tripCancel.rebuildTripID)
+		}
+	})
+
+	t.Run("error en RebuildOperationalRoute no revierte operacion ni falla respuesta", func(t *testing.T) {
+		repo := &fakeRepo{reserva: reservaDePrueba("confirmada")}
+		svc, trip, booking, _, _, _, _ := servicioDePrueba(repo)
+		trip.rebuildErr = errors.New("routing caido")
+
+		resp, err := svc.CancelReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, CancelReservationRequest{Motivo: "Cambio"})
+		if err != nil {
+			t.Fatalf("CancelReservation no debia fallar si falla RebuildOperationalRoute: %v", err)
+		}
+		if resp.Estado != "cancelada" || booking.cancelaciones != 1 || trip.rebuilds != 1 {
+			t.Fatalf("estado inesperado: resp=%+v cancelaciones=%d rebuilds=%d", resp, booking.cancelaciones, trip.rebuilds)
+		}
+	})
+
+	t.Run("TripPort estandar y trip nil no fallan", func(t *testing.T) {
+		repo := &fakeRepo{reserva: reservaDePrueba("confirmada")}
+		svc := NewService(nil, Dependencies{
+			Booking: &fakeBooking{},
+			Trip:    &tripPortNilRebuild{snap: &contracts.TripSnapshot{ViajeID: idViajePrueba, ConductorID: idConductorPrueba, Estado: "en_curso"}},
+		})
+		svc.repo = repo
+		if _, err := svc.CancelReservation(context.Background(), idPasajeroPrueba, idReservaPrueba, CancelReservationRequest{Motivo: "Cambio"}); err != nil {
+			t.Fatalf("CancelReservation con stub estandar fallo: %v", err)
+		}
+		svc.rebuildTripRoute(context.Background(), idViajePrueba)
+		svcNil := NewService(nil, Dependencies{Booking: &fakeBooking{}})
+		svcNil.rebuildTripRoute(context.Background(), idViajePrueba)
 	})
 }

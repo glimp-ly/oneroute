@@ -67,40 +67,40 @@ func parseLimaDateRange(raw string) (*time.Time, *time.Time, error) {
 }
 
 type tripSearchRow struct {
-	ViajeID               uuid.UUID
-	Codigo                string
-	Estado                string
-	OrigenNombre          string
-	DestinoNombre         string
-	SalidaProgramadaAt    time.Time
-	CapacidadTotal        int
-	AsientosDisponibles   int
-	TipoTarifa            string
-	TarifaKm              float64
-	PrecioAsientoCompleto float64
-	DistanciaTotalKm      float64
-	DistanciaTramoKm      float64
-	FraccionRecogida      float64
-	FraccionDestino       float64
-	DesvioRecogidaKm      float64
-	DesvioDestinoKm       float64
-	DesvioMaximoKm        float64
-	AceptaReservas        bool
-	AceptacionAutomatica  bool
-	GPSConfiable          bool
-	EquipajePermitido     string
-	ConductorID           uuid.UUID
-	ConductorNombre       string
-	ConductorRating       float64
-	ConductorViajes       int
-	ConductorVerificado   bool
-	VehiculoMarca         string
-	VehiculoModelo        string
-	VehiculoAnio          *int
-	VehiculoColor         string
-	VehiculoPlaca         string
-	VehiculoCapacidad     int
-	ComodidadesJSON       []byte
+	ViajeID                 uuid.UUID
+	Codigo                  string
+	Estado                  string
+	OrigenNombre            string
+	DestinoNombre           string
+	SalidaProgramadaAt      time.Time
+	CapacidadTotal          int
+	AsientosDisponibles     int
+	TipoTarifa              string
+	TarifaKm                float64
+	PrecioAsientoCompleto   float64
+	DistanciaTotalKm        float64
+	DistanciaTramoKm        float64
+	FraccionRecogida        float64
+	FraccionDestino         float64
+	DesvioRecogidaKm        float64
+	DesvioDestinoKm         float64
+	DesvioMaximoKm          float64
+	AceptaReservas          bool
+	AceptacionAutomatica    bool
+	GPSConfiable            bool
+	EquipajePermitido       string
+	ConductorID             uuid.UUID
+	ConductorNombre         string
+	ConductorRating         float64
+	ConductorViajes         int
+	ConductorVerificado     bool
+	VehiculoMarca           string
+	VehiculoModelo          string
+	VehiculoAnio            *int
+	VehiculoColor           string
+	VehiculoPlaca           string
+	VehiculoCapacidad       int
+	ComodidadesJSON         []byte
 	RutaOperativaGeoJSONStr string
 }
 
@@ -137,7 +137,7 @@ geo_matched AS (
 		v.gps_confiable,
 		COALESCE(v.equipaje_permitido, '') AS equipaje_permitido,
 		v.conductor_id,
-		TRIM(u.nombres || ' ' || u.apellidos) AS conductor_nombre,
+		TRIM(concat_ws(' ', u.nombres, u.apellidos)) AS conductor_nombre,
 		COALESCE(pc.calificacion_promedio, 5.0)::double precision AS conductor_rating,
 		COALESCE(pc.total_viajes, 0)::int AS conductor_viajes,
 		u.identidad_verificada,
@@ -283,7 +283,7 @@ SELECT
 	COUNT(*) OVER()::int AS total_count
 FROM scored s
 WHERE s.asientos_disponibles >= $5
-ORDER BY (s.p_detour_km + s.d_detour_km) ASC, s.salida_programada_at ASC
+ORDER BY (s.p_detour_km + s.d_detour_km) ASC, s.salida_programada_at ASC, s.id
 LIMIT $8 OFFSET $9;`
 
 func (r *Repository) searchTripsSpatial(ctx context.Context, q SearchTripsQuery) ([]tripSearchRow, int, error) {
@@ -350,7 +350,7 @@ WITH candidates AS (
 		v.gps_confiable,
 		COALESCE(v.equipaje_permitido, '') AS equipaje_permitido,
 		v.conductor_id,
-		TRIM(u.nombres || ' ' || u.apellidos) AS conductor_nombre,
+		TRIM(concat_ws(' ', u.nombres, u.apellidos)) AS conductor_nombre,
 		COALESCE(pc.calificacion_promedio, 5.0)::double precision AS conductor_rating,
 		COALESCE(pc.total_viajes, 0)::int AS conductor_viajes,
 		u.identidad_verificada,
@@ -410,7 +410,7 @@ SELECT
 	COUNT(*) OVER()::int AS total_count
 FROM candidates c
 WHERE c.asientos_disponibles >= $1
-ORDER BY c.salida_programada_at ASC
+ORDER BY c.salida_programada_at ASC, c.id
 LIMIT $4 OFFSET $5;`
 
 func (r *Repository) searchTripsOpen(ctx context.Context, q SearchTripsQuery) ([]tripSearchRow, int, error) {
@@ -463,37 +463,37 @@ func scanTripSearchRows(rows pgx.Rows) ([]tripSearchRow, int, error) {
 }
 
 type tripDetailRow struct {
-	ViajeID               uuid.UUID
-	Codigo                string
-	Estado                string
-	OrigenNombre          string
-	DestinoNombre         string
-	SalidaProgramadaAt    time.Time
-	CapacidadTotal        int
-	TipoTarifa            string
-	TarifaKm              float64
-	PrecioAsientoCompleto float64
-	DesvioMaximoKm        float64
-	DistanciaOperativaKm  float64
-	AceptaReservas        bool
-	AceptacionAutomatica  bool
-	GPSConfiable          bool
-	FraccionAvanceRuta    float64
-	EquipajePermitido     string
-	ReglasAbordoJSON      []byte
-	Observaciones         string
-	ConductorID           uuid.UUID
-	ConductorNombre       string
-	ConductorRating       float64
-	ConductorViajes       int
-	ConductorVerificado   bool
-	VehiculoMarca         string
-	VehiculoModelo        string
-	VehiculoAnio          *int
-	VehiculoColor         string
-	VehiculoPlaca         string
-	VehiculoCapacidad     int
-	ComodidadesJSON       []byte
+	ViajeID                 uuid.UUID
+	Codigo                  string
+	Estado                  string
+	OrigenNombre            string
+	DestinoNombre           string
+	SalidaProgramadaAt      time.Time
+	CapacidadTotal          int
+	TipoTarifa              string
+	TarifaKm                float64
+	PrecioAsientoCompleto   float64
+	DesvioMaximoKm          float64
+	DistanciaOperativaKm    float64
+	AceptaReservas          bool
+	AceptacionAutomatica    bool
+	GPSConfiable            bool
+	FraccionAvanceRuta      float64
+	EquipajePermitido       string
+	ReglasAbordoJSON        []byte
+	Observaciones           string
+	ConductorID             uuid.UUID
+	ConductorNombre         string
+	ConductorRating         float64
+	ConductorViajes         int
+	ConductorVerificado     bool
+	VehiculoMarca           string
+	VehiculoModelo          string
+	VehiculoAnio            *int
+	VehiculoColor           string
+	VehiculoPlaca           string
+	VehiculoCapacidad       int
+	ComodidadesJSON         []byte
 	RutaOperativaGeoJSONStr string
 }
 
@@ -509,7 +509,7 @@ func (r *Repository) GetTripDetailHeader(ctx context.Context, viajeID uuid.UUID)
 			v.acepta_reservas, v.aceptacion_automatica, v.gps_confiable,
 			v.fraccion_avance_ruta::double precision,
 			COALESCE(v.equipaje_permitido, ''), v.reglas_abordo, COALESCE(v.observaciones, ''),
-			v.conductor_id, TRIM(u.nombres || ' ' || u.apellidos),
+			v.conductor_id, TRIM(concat_ws(' ', u.nombres, u.apellidos)),
 			COALESCE(pc.calificacion_promedio, 5.0)::double precision,
 			COALESCE(pc.total_viajes, 0)::int, u.identidad_verificada,
 			veh.marca, veh.modelo, veh.anio, COALESCE(veh.color, ''),
@@ -541,23 +541,37 @@ func (r *Repository) GetTripDetailHeader(ctx context.Context, viajeID uuid.UUID)
 	return &row, nil
 }
 
-func (r *Repository) ListTripStops(ctx context.Context, viajeID uuid.UUID) ([]TripStopDTO, error) {
-	const sql = `
+const listTripStopsSQL = `
 		SELECT
-			id::text,
-			orden,
-			tipo,
-			COALESCE(nombre, ''),
-			ST_Y(ubicacion::geometry)::double precision AS lat,
-			ST_X(ubicacion::geometry)::double precision AS lng,
-			fraccion_ruta::double precision,
-			distancia_acumulada_km::double precision,
-			desvio_km::double precision
-		FROM viaje_parada
-		WHERE viaje_id = $1
-		ORDER BY orden ASC;`
+			vp.id::text,
+			vp.orden,
+			vp.tipo,
+			COALESCE(vp.nombre, ''),
+			ST_Y(vp.ubicacion::geometry)::double precision AS lat,
+			ST_X(vp.ubicacion::geometry)::double precision AS lng,
+			COALESCE(ST_LineLocatePoint(v.ruta_operativa::geometry, vp.ubicacion::geometry), vp.fraccion_ruta)::double precision,
+			vp.distancia_acumulada_km::double precision,
+			vp.desvio_km::double precision
+		FROM viaje_parada vp
+		JOIN viaje v ON v.id = vp.viaje_id
+		WHERE vp.viaje_id = $1
+		  AND vp.estado <> 'omitida'
+		  AND (
+		      vp.tipo IN ('origen', 'destino', 'parada_base')
+		      OR EXISTS (
+		          SELECT 1 FROM reserva r
+		          WHERE r.viaje_id = vp.viaje_id
+		            AND r.estado IN ('confirmada', 'en_curso', 'completada')
+		            AND (
+		                r.parada_recogida_id = vp.id
+		                OR (r.parada_destino_id = vp.id AND r.finalizacion_anticipada = FALSE)
+		            )
+		      )
+		  )
+		ORDER BY CASE vp.tipo WHEN 'origen' THEN 0 WHEN 'destino' THEN 2 ELSE 1 END, COALESCE(vp.fraccion_ruta, 0) ASC, vp.orden ASC;`
 
-	rows, err := r.pool.Query(ctx, sql, viajeID)
+func (r *Repository) ListTripStops(ctx context.Context, viajeID uuid.UUID) ([]TripStopDTO, error) {
+	rows, err := r.pool.Query(ctx, listTripStopsSQL, viajeID)
 	if err != nil {
 		return nil, db.MapPgError(err)
 	}
@@ -1428,6 +1442,23 @@ func (r *Repository) InsertReservaModificacion(
 	return id, nil
 }
 
+func (r *Repository) UpdateReservaFracciones(
+	ctx context.Context,
+	tx pgx.Tx,
+	reservaID uuid.UUID,
+	fracRecogida, fracDestino, distKm float64,
+) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE reserva
+		SET fraccion_recogida = $2,
+		    fraccion_destino = $3,
+		    distancia_reservada_km = $4,
+		    updated_at = NOW()
+		WHERE id = $1`,
+		reservaID, fracRecogida, fracDestino, distKm)
+	return db.MapPgError(err)
+}
+
 func (r *Repository) UpdateReservaPickup(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -1435,7 +1466,7 @@ func (r *Repository) UpdateReservaPickup(
 	paradaID *uuid.UUID,
 	pickup geo.Point,
 	nombre string,
-	fracRecogida, distKm, precioTotal float64,
+	fracRecogida, fracDestino, distKm, precioTotal float64,
 ) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE reserva
@@ -1443,12 +1474,13 @@ func (r *Repository) UpdateReservaPickup(
 		    punto_recogida = ST_SetSRID(ST_MakePoint($3::double precision, $4::double precision), 4326)::geography,
 		    nombre_recogida = NULLIF($5, ''),
 		    fraccion_recogida = $6,
-		    distancia_reservada_km = $7,
-		    precio_total = $8,
+		    fraccion_destino = $7,
+		    distancia_reservada_km = $8,
+		    precio_total = $9,
 		    updated_at = NOW()
 		WHERE id = $1`,
 		reservaID, paradaID, pickup.Lng, pickup.Lat, strings.TrimSpace(nombre),
-		fracRecogida, distKm, precioTotal)
+		fracRecogida, fracDestino, distKm, precioTotal)
 	return db.MapPgError(err)
 }
 
@@ -1459,20 +1491,21 @@ func (r *Repository) UpdateReservaDestination(
 	paradaID *uuid.UUID,
 	dropoff geo.Point,
 	nombre string,
-	fracDestino, distKm, precioTotal float64,
+	fracRecogida, fracDestino, distKm, precioTotal float64,
 ) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE reserva
 		SET parada_destino_id = COALESCE($2, parada_destino_id),
 		    punto_destino = ST_SetSRID(ST_MakePoint($3::double precision, $4::double precision), 4326)::geography,
 		    nombre_destino = NULLIF($5, ''),
-		    fraccion_destino = $6,
-		    distancia_reservada_km = $7,
-		    precio_total = $8,
+		    fraccion_recogida = $6,
+		    fraccion_destino = $7,
+		    distancia_reservada_km = $8,
+		    precio_total = $9,
 		    updated_at = NOW()
 		WHERE id = $1`,
 		reservaID, paradaID, dropoff.Lng, dropoff.Lat, strings.TrimSpace(nombre),
-		fracDestino, distKm, precioTotal)
+		fracRecogida, fracDestino, distKm, precioTotal)
 	return db.MapPgError(err)
 }
 
@@ -1539,7 +1572,7 @@ func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUI
 			(SELECT COUNT(*)::int FROM reserva_modificacion rm WHERE rm.reserva_id = res.id AND rm.tipo = 'recogida' AND rm.estado = 'aprobada'),
 			(SELECT COUNT(*)::int FROM reserva_modificacion rm WHERE rm.reserva_id = res.id AND rm.tipo = 'destino' AND rm.estado = 'aprobada'),
 			v.conductor_id::text,
-			TRIM(u.nombres || ' ' || u.apellidos),
+			TRIM(concat_ws(' ', u.nombres, u.apellidos)),
 			COALESCE(pc.calificacion_promedio, 5.0)::double precision,
 			COALESCE(pc.total_viajes, 0)::int,
 			u.identidad_verificada,
@@ -1563,9 +1596,9 @@ func (r *Repository) ListMyReservations(ctx context.Context, pasajeroID uuid.UUI
 	out := []ReservationItemDTO{}
 	for rows.Next() {
 		var (
-			item      ReservationItemDTO
-			salidaAt  time.Time
-			holdAt    *time.Time
+			item     ReservationItemDTO
+			salidaAt time.Time
+			holdAt   *time.Time
 		)
 		if err := rows.Scan(
 			&item.ID, &item.SolicitudID, &item.Codigo, &item.ViajeID, &item.CodigoViaje,
@@ -1597,7 +1630,7 @@ func (r *Repository) ListMyPendingRequests(ctx context.Context, pasajeroID uuid.
 			sr.id::text,
 			sr.viaje_id::text,
 			v.codigo,
-			TRIM(u.nombres || ' ' || u.apellidos),
+			TRIM(concat_ws(' ', u.nombres, u.apellidos)),
 			rt.origen_nombre,
 			rt.destino_nombre,
 			COALESCE(sr.nombre_recogida, rt.origen_nombre),

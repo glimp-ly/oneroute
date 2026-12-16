@@ -242,8 +242,17 @@ func TestRepositorySQLFixes(t *testing.T) {
 	if !strings.Contains(listSearchOpenSQL, "($2::timestamptz IS NULL OR (v.salida_programada_at >= $2 AND v.salida_programada_at < $3))") {
 		t.Errorf("listSearchOpenSQL missing SARGable timestamptz range predicate")
 	}
+	if !strings.Contains(listSearchOpenSQL, "ORDER BY c.salida_programada_at ASC, c.id") {
+		t.Errorf("listSearchOpenSQL must include deterministic tie-breaker c.id")
+	}
 	if !strings.Contains(listSearchOpenSQL, "LIMIT $4 OFFSET $5;") {
 		t.Errorf("listSearchOpenSQL must use LIMIT $4 OFFSET $5")
+	}
+	if !strings.Contains(listTripStopsSQL, "r.finalizacion_anticipada = FALSE") {
+		t.Errorf("listTripStopsSQL must exclude destination stop of early-finished reservation")
+	}
+	if !strings.Contains(listTripStopsSQL, "ORDER BY CASE vp.tipo WHEN 'origen' THEN 0 WHEN 'destino' THEN 2 ELSE 1 END, COALESCE(vp.fraccion_ruta, 0) ASC, vp.orden ASC;") {
+		t.Errorf("listTripStopsSQL must order stops along polyline")
 	}
 
 	if strings.Contains(getTripForQuoteSQL, "FOR UPDATE") {
@@ -576,4 +585,110 @@ func TestNormalizeAgreedPaymentMethod(t *testing.T) {
 			t.Fatalf("NormalizeAgreedPaymentMethod(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
 		}
 	}
+}
+
+type tripPortStubOnly struct {
+	rebuilt int
+}
+
+func (s *tripPortStubOnly) GetTripForBooking(context.Context, uuid.UUID) (*contracts.TripSnapshot, error) {
+	return nil, nil
+}
+func (s *tripPortStubOnly) UpdateOperationalRoute(context.Context, pgx.Tx, uuid.UUID, string, float64) error {
+	return nil
+}
+func (s *tripPortStubOnly) AddOperationalStop(context.Context, pgx.Tx, contracts.AddStopCmd) (uuid.UUID, error) {
+	return uuid.New(), nil
+}
+func (s *tripPortStubOnly) CancelAllTripBookingsTrigger(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, string) error {
+	return nil
+}
+func (s *tripPortStubOnly) TransitionTripState(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, []string, string) error {
+	return nil
+}
+func (s *tripPortStubOnly) UpdateGPSProgress(context.Context, pgx.Tx, uuid.UUID, string, float64, bool) error {
+	return nil
+}
+func (s *tripPortStubOnly) RebuildOperationalRoute(context.Context, uuid.UUID) error {
+	s.rebuilt++
+	return nil
+}
+
+type tripPortRebuilderOnly struct {
+	contracts.TripPort
+	called   int
+	viajeID  uuid.UUID
+	ctxErr   error
+	hasDeadl bool
+}
+
+func (r *tripPortRebuilderOnly) RebuildOperationalRoute(ctx context.Context, viajeID uuid.UUID) error {
+	r.called++
+	r.viajeID = viajeID
+	r.ctxErr = ctx.Err()
+	_, r.hasDeadl = ctx.Deadline()
+	return nil
+}
+
+type tripPortTxPlanner struct {
+	contracts.TripPort
+	called  int
+	viajeID uuid.UUID
+}
+
+func (p *tripPortTxPlanner) RebuildOperationalRouteTx(_ context.Context, _ pgx.Tx, viajeID uuid.UUID) (func(), error) {
+	p.called++
+	p.viajeID = viajeID
+	return func() {}, nil
+}
+
+func TestPlanConfirmedRoutePortVariants(t *testing.T) {
+	viajeID := uuid.New()
+
+	t.Run("nil TripPort devuelve nil sin error", func(t *testing.T) {
+		svc := NewService(nil, Dependencies{})
+		pub, err := svc.planConfirmedRoute(context.Background(), nil, viajeID)
+		if err != nil || pub != nil {
+			t.Fatalf("se esperaba (nil, nil), se obtuvo (%v, %v)", pub != nil, err)
+		}
+	})
+
+	t.Run("stub estandar de contracts.TripPort no devuelve HTTP 500", func(t *testing.T) {
+		stub := &tripPortStubOnly{}
+		svc := NewService(nil, Dependencies{Trip: stub})
+		pub, err := svc.planConfirmedRoute(context.Background(), nil, viajeID)
+		if err != nil {
+			t.Fatalf("no se esperaba error con stub estandar, se obtuvo: %v", err)
+		}
+		if pub != nil {
+			pub()
+		}
+		if stub.rebuilt != 1 {
+			t.Fatalf("se esperaba 1 invocacion post-commit a RebuildOperationalRoute, se obtuvo %d", stub.rebuilt)
+		}
+	})
+
+	t.Run("puerto con RebuildOperationalRoute devuelve callback post-commit sin cancelacion prematura", func(t *testing.T) {
+		rebuilder := &tripPortRebuilderOnly{}
+		svc := NewService(nil, Dependencies{Trip: rebuilder})
+		parentCtx, cancel := context.WithCancel(context.Background())
+		pub, err := svc.planConfirmedRoute(parentCtx, nil, viajeID)
+		if err != nil || pub == nil {
+			t.Fatalf("se esperaba callback no nulo sin error, obtuvo err=%v", err)
+		}
+		cancel()
+		pub()
+		if rebuilder.called != 1 || rebuilder.viajeID != viajeID || rebuilder.ctxErr != nil || !rebuilder.hasDeadl {
+			t.Fatalf("invocacion post-commit inesperada: %+v", rebuilder)
+		}
+	})
+
+	t.Run("puerto transaccional invoca RebuildOperationalRouteTx dentro de tx", func(t *testing.T) {
+		planner := &tripPortTxPlanner{}
+		svc := NewService(nil, Dependencies{Trip: planner})
+		pub, err := svc.planConfirmedRoute(context.Background(), nil, viajeID)
+		if err != nil || pub == nil || planner.called != 1 || planner.viajeID != viajeID {
+			t.Fatalf("invocacion transaccional inesperada: err=%v pub=%v planner=%+v", err, pub != nil, planner)
+		}
+	})
 }

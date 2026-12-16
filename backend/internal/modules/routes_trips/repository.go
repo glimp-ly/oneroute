@@ -424,7 +424,7 @@ type pendingRequestRow struct {
 // segundos_restantes se calcula en el servidor para que la cuenta regresiva de
 // 60 segundos de la app no dependa del reloj del telefono.
 const listPendingRequestsSQL = `
-SELECT s.id, s.pasajero_id, (u.nombres || ' ' || u.apellidos),
+SELECT s.id, s.pasajero_id, concat_ws(' ', u.nombres, u.apellidos),
        s.asientos_solicitados, COALESCE(s.metodo_pago, 'efectivo'),
        s.nombre_recogida, s.nombre_destino,
        s.intentos_consumidos, s.expira_at,
@@ -710,18 +710,32 @@ type operationalStopPoint struct {
 }
 
 const listActiveTripStopsSQL = `
-SELECT tipo,
-       ST_Y(ubicacion::geometry)::double precision,
-       ST_X(ubicacion::geometry)::double precision,
-       COALESCE(fraccion_ruta, 0)::double precision,
-       COALESCE(desvio_km, 0)::double precision,
-       orden
-FROM viaje_parada
-WHERE viaje_id = $1
-  AND estado IN ('pendiente', 'en_camino')
-ORDER BY orden ASC;`
+SELECT vp.tipo,
+       ST_Y(vp.ubicacion::geometry)::double precision,
+       ST_X(vp.ubicacion::geometry)::double precision,
+       COALESCE(ST_LineLocatePoint(v.ruta_operativa::geometry, vp.ubicacion::geometry), vp.fraccion_ruta)::double precision,
+       vp.desvio_km::double precision,
+       vp.orden
+FROM viaje_parada vp
+JOIN viaje v ON v.id = vp.viaje_id
+WHERE vp.viaje_id = $1
+  AND vp.estado <> 'omitida'
+  AND (
+      vp.tipo IN ('origen', 'destino', 'parada_base')
+      OR EXISTS (
+          SELECT 1 FROM reserva r
+          WHERE r.viaje_id = vp.viaje_id
+            AND r.estado IN ('confirmada', 'en_curso', 'completada')
+            AND (
+                r.parada_recogida_id = vp.id
+                OR (r.parada_destino_id = vp.id AND r.finalizacion_anticipada = FALSE)
+            )
+      )
+  )
+ORDER BY vp.orden ASC;`
 
-// ListActiveTripStops devuelve las paradas pendientes o en camino del viaje.
+// Conserva las anclas y lo ya recorrido. Las retenciones pendientes, las
+// reservas canceladas y los puntos reemplazados no alteran el trazado.
 func (r *Repository) ListActiveTripStops(ctx context.Context, q db.DBTX, viajeID uuid.UUID) ([]operationalStopPoint, error) {
 	rows, err := q.Query(ctx, listActiveTripStopsSQL, viajeID)
 	if err != nil {

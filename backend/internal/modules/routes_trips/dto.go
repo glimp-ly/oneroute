@@ -17,10 +17,11 @@ import (
 func trimSpace(s string) string { return strings.TrimSpace(s) }
 
 const (
-	maxWaypoints       = 8
-	minDeviationKm     = 0.0
-	maxDeviationKm     = 10.0
-	maxPointNameLength = 180
+	maxWaypoints        = 8
+	maxPreviewWaypoints = 32
+	minDeviationKm      = 0.0
+	maxDeviationKm      = 10.0
+	maxPointNameLength  = 180
 
 	defaultPage  = 1
 	defaultLimit = 20
@@ -88,8 +89,8 @@ func (r PreviewRouteRequest) Validate() error {
 	if err := validateCoordinate(r.Destino); err != nil {
 		details["destino"] = err.Error()
 	}
-	if len(r.Waypoints) > maxWaypoints {
-		details["waypoints"] = "No se permiten mas de 8 puntos intermedios."
+	if len(r.Waypoints) > maxPreviewWaypoints {
+		details["waypoints"] = "No se permiten más de 32 puntos intermedios."
 	}
 	for i, wp := range r.Waypoints {
 		if err := validateCoordinate(wp); err != nil {

@@ -77,9 +77,9 @@ type routeRequestPassengerRow struct {
 	CreatedAt           time.Time
 
 	// Campos auxiliares calculados en consulta para seleccion de cola.
-	MaxPointDetourKm    float64
-	FraccionRecogida    float64
-	FraccionDestino     float64
+	MaxPointDetourKm     float64
+	FraccionRecogida     float64
+	FraccionDestino      float64
 	FraccionModificacion float64
 }
 
@@ -517,7 +517,7 @@ func (r *Repository) GetRouteRequestByID(ctx context.Context, q db.DBTX, solicit
 	return &row, nil
 }
 
-func buildListRouteRequestsFilter(viewerID uuid.UUID, q ListRouteRequestsQuery, initialArgs []any) (string, []any) {
+func buildListRouteRequestsFilter(viewerID uuid.UUID, q ListRouteRequestsQuery, initialArgs []any) (string, string, []any) {
 	args := make([]any, len(initialArgs))
 	copy(args, initialArgs)
 	clauses := make([]string, 0, 4)
@@ -533,33 +533,49 @@ func buildListRouteRequestsFilter(viewerID uuid.UUID, q ListRouteRequestsQuery, 
 		clauses = append(clauses, `sr.estado = 'abierta' AND sr.total_esperando > 0`)
 	}
 
-	radiusMeters := q.RadiusKm * 1000.0
-	if q.OriginLat != nil && q.OriginLng != nil {
-		lngIdx := len(args) + 1
-		latIdx := len(args) + 2
-		radIdx := len(args) + 3
-		args = append(args, *q.OriginLng, *q.OriginLat, radiusMeters)
-		clauses = append(clauses, fmt.Sprintf(
-			`ST_DWithin(sr.ruta_actual, ST_SetSRID(ST_MakePoint($%d::double precision, $%d::double precision), 4326)::geography, $%d::double precision)`,
-			lngIdx, latIdx, radIdx,
-		))
-	}
-	if q.DestLat != nil && q.DestLng != nil {
-		lngIdx := len(args) + 1
-		latIdx := len(args) + 2
-		radIdx := len(args) + 3
-		args = append(args, *q.DestLng, *q.DestLat, radiusMeters)
-		clauses = append(clauses, fmt.Sprintf(
-			`ST_DWithin(sr.ruta_actual, ST_SetSRID(ST_MakePoint($%d::double precision, $%d::double precision), 4326)::geography, $%d::double precision)`,
-			lngIdx, latIdx, radIdx,
-		))
+	// Con un trayecto de conductor se proyectan los extremos de la solicitud
+	// sobre él. Un trayecto más largo también puede servir un tramo intermedio.
+	line, origin, dest := "sr.ruta_actual", "", ""
+	if q.DriverPathEWKT != "" {
+		args = append(args, q.DriverPathEWKT)
+		line = fmt.Sprintf("ST_GeogFromText($%d::text)", len(args))
+		origin, dest = "sr.origen_ubicacion", "sr.destino_ubicacion"
+	} else {
+		// En una búsqueda por puntos, el recorrido de referencia es la solicitud.
+		point := func(lat, lng *float64) string {
+			if lat == nil || lng == nil {
+				return ""
+			}
+			args = append(args, *lng, *lat)
+			return fmt.Sprintf("ST_SetSRID(ST_MakePoint($%d::double precision, $%d::double precision), 4326)::geography", len(args)-1, len(args))
+		}
+		origin, dest = point(q.OriginLat, q.OriginLng), point(q.DestLat, q.DestLng)
 	}
 
-	return strings.Join(clauses, " AND "), args
+	order := "sr.created_at DESC, sr.id"
+	if origin != "" || dest != "" {
+		args = append(args, q.RadiusKm*1000.0)
+		radiusIdx := len(args)
+		if q.DriverPathEWKT != "" {
+			clauses = append(clauses, fmt.Sprintf("ST_DWithin(sr.ruta_actual, %s, $%d::double precision)", line, radiusIdx))
+		}
+		var distances []string
+		for _, point := range []string{origin, dest} {
+			if point != "" {
+				clauses = append(clauses, fmt.Sprintf("ST_DWithin(%s, %s, $%d::double precision)", line, point, radiusIdx))
+				distances = append(distances, fmt.Sprintf("ST_Distance(%s, %s)", line, point))
+			}
+		}
+		if origin != "" && dest != "" {
+			clauses = append(clauses, fmt.Sprintf("ST_LineLocatePoint(%[1]s::geometry, %[2]s::geometry) < ST_LineLocatePoint(%[1]s::geometry, %[3]s::geometry)", line, origin, dest))
+		}
+		order = strings.Join(distances, " + ") + " ASC, " + order
+	}
+	return strings.Join(clauses, " AND "), order, args
 }
 
 func (r *Repository) CountRouteRequests(ctx context.Context, viewerID uuid.UUID, q ListRouteRequestsQuery) (int, error) {
-	whereClause, args := buildListRouteRequestsFilter(viewerID, q, nil)
+	whereClause, _, args := buildListRouteRequestsFilter(viewerID, q, nil)
 	sql := `SELECT COUNT(*)::int FROM solicitud_ruta sr WHERE ` + whereClause + `;`
 	var total int
 	if err := r.pool.QueryRow(ctx, sql, args...).Scan(&total); err != nil {
@@ -569,7 +585,7 @@ func (r *Repository) CountRouteRequests(ctx context.Context, viewerID uuid.UUID,
 }
 
 func (r *Repository) ListRouteRequests(ctx context.Context, viewerID uuid.UUID, q ListRouteRequestsQuery) ([]routeRequestRow, error) {
-	whereClause, args := buildListRouteRequestsFilter(viewerID, q, []any{viewerID})
+	whereClause, order, args := buildListRouteRequestsFilter(viewerID, q, []any{viewerID})
 	limitIdx := len(args) + 1
 	offsetIdx := len(args) + 2
 	args = append(args, q.Limit, q.Offset())
@@ -607,8 +623,8 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) mi ON TRUE
 WHERE %s
-ORDER BY sr.created_at DESC
-LIMIT $%d OFFSET $%d;`, whereClause, limitIdx, offsetIdx)
+ORDER BY %s
+LIMIT $%d OFFSET $%d;`, whereClause, order, limitIdx, offsetIdx)
 
 	rows, err := r.pool.Query(ctx, sql, args...)
 	if err != nil {

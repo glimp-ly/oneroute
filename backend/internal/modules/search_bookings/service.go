@@ -107,7 +107,7 @@ func (s *Service) SearchTrips(ctx context.Context, q SearchTripsQuery) ([]Search
 			q.Seats,
 		)
 		out = append(out, SearchTripItem{
-			RutaOperativaGeoJSON: parseOptionalGeoJSON(row.RutaOperativaGeoJSONStr),
+			RutaOperativaGeoJSON:  parseOptionalGeoJSON(row.RutaOperativaGeoJSONStr),
 			ViajeID:               row.ViajeID.String(),
 			Codigo:                row.Codigo,
 			Estado:                row.Estado,
@@ -329,7 +329,6 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 		resp           CreateRequestResponse
 		driverID       uuid.UUID
 		autoAccept     bool
-		stopCreated    bool
 		maxAttemptsHit bool
 		reservaCode    string
 		reservaID      uuid.UUID
@@ -491,7 +490,6 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 				}
 				paradaRecogidaID = &recID
 				paradaDestinoID = &destID
-				stopCreated = true
 			}
 
 			res, err := s.repo.InsertReserva(ctx, tx, insertReservaParams{
@@ -600,12 +598,6 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 		return nil, httpx.MaxAttemptsReached("")
 	}
 
-	if autoAccept && stopCreated && resp.EstadoReserva != nil && *resp.EstadoReserva == "esperando_pasajero" {
-		if tp := s.tripPort(); tp != nil {
-			_ = tp.RebuildOperationalRoute(ctx, viajeID)
-		}
-	}
-
 	if autoAccept {
 		if s.hub != nil {
 			s.hub.Publish(realtime.UserRoom(pasajeroID), "request.accepted_hold", map[string]any{
@@ -619,15 +611,15 @@ func (s *Service) CreateRequest(ctx context.Context, pasajeroID, viajeID uuid.UU
 	} else {
 		if s.hub != nil {
 			s.hub.Publish(realtime.UserRoom(driverID), "request.incoming", map[string]any{
-				"solicitud_id":     solicitudID.String(),
-				"viaje_id":         viajeID.String(),
-				"pasajero_id":      pasajeroID.String(),
-				"asientos":         req.Asientos,
-				"metodo_pago":      metodoPago,
-				"nombre_recogida":  pickupName,
-				"nombre_destino":   dropoffName,
-				"precio_estimado":  totalPrice,
-				"expira_at":        expiraAt.Format(time.RFC3339),
+				"solicitud_id":    solicitudID.String(),
+				"viaje_id":        viajeID.String(),
+				"pasajero_id":     pasajeroID.String(),
+				"asientos":        req.Asientos,
+				"metodo_pago":     metodoPago,
+				"nombre_recogida": pickupName,
+				"nombre_destino":  dropoffName,
+				"precio_estimado": totalPrice,
+				"expira_at":       expiraAt.Format(time.RFC3339),
 			})
 		}
 		s.notify(ctx, contracts.NotifyCmd{
@@ -777,6 +769,38 @@ func (s *Service) CancelRequest(ctx context.Context, pasajeroID, targetID uuid.U
 	return &resp, nil
 }
 
+// El adaptador de rutas puede recalcular dentro de la transacción que mantiene
+// bloqueado el viaje. Nunca se debe emitir el evento antes de confirmar cambios.
+type transactionalRoutePlanner interface {
+	RebuildOperationalRouteTx(context.Context, pgx.Tx, uuid.UUID) (func(), error)
+}
+
+type operationalRouteRebuilder interface {
+	RebuildOperationalRoute(context.Context, uuid.UUID) error
+}
+
+func (s *Service) planConfirmedRoute(ctx context.Context, tx pgx.Tx, viajeID uuid.UUID) (func(), error) {
+	port := s.tripPort()
+	if port == nil {
+		return nil, nil
+	}
+	if planner, ok := port.(transactionalRoutePlanner); ok {
+		return planner.RebuildOperationalRouteTx(ctx, tx, viajeID)
+	}
+	if rebuilder, ok := port.(operationalRouteRebuilder); ok {
+		baseCtx := context.Background()
+		if ctx != nil {
+			baseCtx = context.WithoutCancel(ctx)
+		}
+		return func() {
+			postCtx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+			defer cancel()
+			_ = rebuilder.RebuildOperationalRoute(postCtx, viajeID)
+		}, nil
+	}
+	return nil, nil
+}
+
 // ConfirmReservation confirma la retencion de 60s, cancela otras solicitudes/holds y abre el chat privado.
 func (s *Service) ConfirmReservation(ctx context.Context, pasajeroID, reservaID uuid.UUID) (*ConfirmReservationResponse, error) {
 	if s.pool == nil {
@@ -784,11 +808,12 @@ func (s *Service) ConfirmReservation(ctx context.Context, pasajeroID, reservaID 
 	}
 
 	var (
-		resp        ConfirmReservationResponse
-		driverID    uuid.UUID
-		viajeID     uuid.UUID
-		codigo      string
-		holdExpired bool
+		resp         ConfirmReservationResponse
+		driverID     uuid.UUID
+		viajeID      uuid.UUID
+		codigo       string
+		holdExpired  bool
+		publishRoute func()
 	)
 
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
@@ -821,6 +846,39 @@ func (s *Service) ConfirmReservation(ctx context.Context, pasajeroID, reservaID 
 			return nil
 		}
 
+		if viaje.Estado != "publicado" && viaje.Estado != "en_curso" {
+			return httpx.Conflict("TRIP_NOT_BOOKABLE", "El viaje ya no admite reservas.")
+		}
+		// Otra confirmación o el avance del conductor pueden haber cambiado
+		// el recorrido durante los 60 segundos de la retención.
+		pickupProj, dropoffProj, segDistKm, err := projectAndValidateSegment(ctx, tx, viaje.RutaOperativaEWKT,
+			viaje.FraccionAvanceRuta, viaje.DesvioMaximoKm,
+			geo.Point{Lat: res.PickupLat, Lng: res.PickupLng},
+			geo.Point{Lat: res.DropoffLat, Lng: res.DropoffLng})
+		if err != nil {
+			return err
+		}
+		distKm := math.Max(Round3(segDistKm), minSegmentDistanceKm)
+		if pickupProj.Fraction != res.FraccionRecogida || dropoffProj.Fraction != res.FraccionDestino || distKm != res.DistanciaReservadaKm {
+			occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, tx, viaje.ViajeID, &res.ID, pickupProj.Fraction, dropoffProj.Fraction)
+			if err != nil {
+				return err
+			}
+			if occupied+res.AsientosReservados > viaje.CapacidadTotal {
+				return httpx.InsufficientCapacity("")
+			}
+			if err := s.repo.UpdateReservaFracciones(ctx, tx, res.ID, pickupProj.Fraction, dropoffProj.Fraction, distKm); err != nil {
+				return err
+			}
+			unitPrice := Round2(res.PrecioTotal)
+			if res.AsientosReservados > 0 {
+				unitPrice = Round2(res.PrecioTotal / float64(res.AsientosReservados))
+			}
+			if err := s.repo.SyncReservaSegmentos(ctx, tx, res.ID, viaje.ViajeID, pickupProj.Fraction, dropoffProj.Fraction, res.AsientosReservados, unitPrice); err != nil {
+				return err
+			}
+		}
+
 		driverID = viaje.ConductorID
 		viajeID = viaje.ViajeID
 		codigo = res.Codigo
@@ -848,6 +906,10 @@ func (s *Service) ConfirmReservation(ctx context.Context, pasajeroID, reservaID 
 			}
 		}
 
+		publishRoute, err = s.planConfirmedRoute(ctx, tx, viajeID)
+		if err != nil {
+			return err
+		}
 		resp = ConfirmReservationResponse{
 			ReservaID:           res.ID.String(),
 			Codigo:              res.Codigo,
@@ -869,6 +931,9 @@ func (s *Service) ConfirmReservation(ctx context.Context, pasajeroID, reservaID 
 		return nil, httpx.HoldExpired("")
 	}
 
+	if publishRoute != nil {
+		publishRoute()
+	}
 	if s.hub != nil {
 		s.hub.Publish(realtime.TripRoom(viajeID), "trip.status_changed", map[string]any{
 			"viaje_id":   viajeID.String(),
@@ -926,11 +991,12 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 	}
 
 	var (
-		resp        ModifyReservationResponse
-		viajeID     uuid.UUID
-		driverID    uuid.UUID
-		codigo      string
-		holdExpired bool
+		resp         ModifyReservationResponse
+		viajeID      uuid.UUID
+		driverID     uuid.UUID
+		codigo       string
+		holdExpired  bool
+		publishRoute func()
 	)
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		lockedViajeID, err := s.repo.GetReservaViajeID(ctx, tx, reservaID)
@@ -978,7 +1044,7 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 
 		newPickup := req.Punto.ToGeo()
 		existingDropoff := geo.Point{Lat: res.DropoffLat, Lng: res.DropoffLng}
-		pickupProj, _, segDistKm, err := projectAndValidateSegment(
+		pickupProj, dropoffProj, segDistKm, err := projectAndValidateSegment(
 			ctx, tx, viaje.RutaOperativaEWKT,
 			viaje.FraccionAvanceRuta, viaje.DesvioMaximoKm,
 			newPickup, existingDropoff,
@@ -988,7 +1054,7 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 		}
 		distKm := math.Max(Round3(segDistKm), minSegmentDistanceKm)
 
-		occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, tx, viaje.ViajeID, &res.ID, pickupProj.Fraction, res.FraccionDestino)
+		occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, tx, viaje.ViajeID, &res.ID, pickupProj.Fraction, dropoffProj.Fraction)
 		if err != nil {
 			return err
 		}
@@ -998,7 +1064,7 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 
 		unitPrice, newTotal := QuotePrice(
 			viaje.TipoTarifa, viaje.TarifaKm, viaje.PrecioAsientoCompleto,
-			distKm, pickupProj.Fraction, res.FraccionDestino, res.AsientosReservados,
+			distKm, pickupProj.Fraction, dropoffProj.Fraction, res.AsientosReservados,
 		)
 
 		newName := strings.TrimSpace(req.Punto.Nombre)
@@ -1036,10 +1102,10 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 		); err != nil {
 			return err
 		}
-		if err := s.repo.UpdateReservaPickup(ctx, tx, res.ID, paradaID, newPickup, newName, pickupProj.Fraction, distKm, newTotal); err != nil {
+		if err := s.repo.UpdateReservaPickup(ctx, tx, res.ID, paradaID, newPickup, newName, pickupProj.Fraction, dropoffProj.Fraction, distKm, newTotal); err != nil {
 			return err
 		}
-		if err := s.repo.SyncReservaSegmentos(ctx, tx, res.ID, viaje.ViajeID, pickupProj.Fraction, res.FraccionDestino, res.AsientosReservados, unitPrice); err != nil {
+		if err := s.repo.SyncReservaSegmentos(ctx, tx, res.ID, viaje.ViajeID, pickupProj.Fraction, dropoffProj.Fraction, res.AsientosReservados, unitPrice); err != nil {
 			return err
 		}
 
@@ -1047,6 +1113,12 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 			return err
 		}
 
+		if res.Estado == "confirmada" {
+			publishRoute, err = s.planConfirmedRoute(ctx, tx, viajeID)
+			if err != nil {
+				return err
+			}
+		}
 		resp = ModifyReservationResponse{
 			ReservaID:            res.ID.String(),
 			TipoModificacion:     "recogida",
@@ -1068,8 +1140,8 @@ func (s *Service) ModifyPickup(ctx context.Context, pasajeroID, reservaID uuid.U
 		return nil, httpx.HoldExpired("")
 	}
 
-	if tp := s.tripPort(); tp != nil {
-		_ = tp.RebuildOperationalRoute(ctx, viajeID)
+	if publishRoute != nil {
+		publishRoute()
 	}
 
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "recogida_modificada", "recogida", "Punto de recogida modificado", fmt.Sprintf("El pasajero modifico el punto de recogida de la reserva %s.", codigo))
@@ -1086,11 +1158,12 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 	}
 
 	var (
-		resp        ModifyReservationResponse
-		viajeID     uuid.UUID
-		driverID    uuid.UUID
-		codigo      string
-		holdExpired bool
+		resp         ModifyReservationResponse
+		viajeID      uuid.UUID
+		driverID     uuid.UUID
+		codigo       string
+		holdExpired  bool
+		publishRoute func()
 	)
 	txErr := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		lockedViajeID, err := s.repo.GetReservaViajeID(ctx, tx, reservaID)
@@ -1136,30 +1209,19 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 		driverID = viaje.ConductorID
 		codigo = res.Codigo
 
+		existingPickup := geo.Point{Lat: res.PickupLat, Lng: res.PickupLng}
 		newDropoff := req.Punto.ToGeo()
-		dropoffProj, err := geo.ProjectPointOnRoute(ctx, tx, viaje.RutaOperativaEWKT, newDropoff)
-		if err != nil {
-			return err
-		}
-		if dropoffProj.DetourKm > viaje.DesvioMaximoKm {
-			return httpx.Conflict(
-				"DEVIATION_EXCEEDED",
-				"El punto seleccionado supera el desvio maximo permitido por el conductor.",
-			)
-		}
-		if dropoffProj.Fraction < viaje.FraccionAvanceRuta || dropoffProj.Fraction <= res.FraccionRecogida {
-			return httpx.Conflict(
-				"INVALID_SEGMENT_ORDER",
-				"El destino debe quedar adelante del vehiculo y despues de la recogida.",
-			)
-		}
-		segDistKm, err := geo.SegmentDistanceKm(ctx, tx, viaje.RutaOperativaEWKT, res.FraccionRecogida, dropoffProj.Fraction)
+		pickupProj, dropoffProj, segDistKm, err := projectAndValidateSegment(
+			ctx, tx, viaje.RutaOperativaEWKT,
+			viaje.FraccionAvanceRuta, viaje.DesvioMaximoKm,
+			existingPickup, newDropoff,
+		)
 		if err != nil {
 			return err
 		}
 		distKm := math.Max(Round3(segDistKm), minSegmentDistanceKm)
 
-		occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, tx, viaje.ViajeID, &res.ID, res.FraccionRecogida, dropoffProj.Fraction)
+		occupied, err := s.repo.MaxOccupiedSeatsInInterval(ctx, tx, viaje.ViajeID, &res.ID, pickupProj.Fraction, dropoffProj.Fraction)
 		if err != nil {
 			return err
 		}
@@ -1169,7 +1231,7 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 
 		unitPrice, newTotal := QuotePrice(
 			viaje.TipoTarifa, viaje.TarifaKm, viaje.PrecioAsientoCompleto,
-			distKm, res.FraccionRecogida, dropoffProj.Fraction, res.AsientosReservados,
+			distKm, pickupProj.Fraction, dropoffProj.Fraction, res.AsientosReservados,
 		)
 
 		newName := strings.TrimSpace(req.Punto.Nombre)
@@ -1207,10 +1269,10 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 		); err != nil {
 			return err
 		}
-		if err := s.repo.UpdateReservaDestination(ctx, tx, res.ID, paradaID, newDropoff, newName, dropoffProj.Fraction, distKm, newTotal); err != nil {
+		if err := s.repo.UpdateReservaDestination(ctx, tx, res.ID, paradaID, newDropoff, newName, pickupProj.Fraction, dropoffProj.Fraction, distKm, newTotal); err != nil {
 			return err
 		}
-		if err := s.repo.SyncReservaSegmentos(ctx, tx, res.ID, viaje.ViajeID, res.FraccionRecogida, dropoffProj.Fraction, res.AsientosReservados, unitPrice); err != nil {
+		if err := s.repo.SyncReservaSegmentos(ctx, tx, res.ID, viaje.ViajeID, pickupProj.Fraction, dropoffProj.Fraction, res.AsientosReservados, unitPrice); err != nil {
 			return err
 		}
 
@@ -1218,6 +1280,12 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 			return err
 		}
 
+		if res.Estado == "confirmada" {
+			publishRoute, err = s.planConfirmedRoute(ctx, tx, viajeID)
+			if err != nil {
+				return err
+			}
+		}
 		resp = ModifyReservationResponse{
 			ReservaID:            res.ID.String(),
 			TipoModificacion:     "destino",
@@ -1239,8 +1307,8 @@ func (s *Service) ModifyDestination(ctx context.Context, pasajeroID, reservaID u
 		return nil, httpx.HoldExpired("")
 	}
 
-	if tp := s.tripPort(); tp != nil {
-		_ = tp.RebuildOperationalRoute(ctx, viajeID)
+	if publishRoute != nil {
+		publishRoute()
 	}
 
 	s.notifyReservationModified(ctx, viajeID, reservaID, driverID, "destino_modificado", "destino", "Destino modificado", fmt.Sprintf("El pasajero modifico el destino de la reserva %s.", codigo))
