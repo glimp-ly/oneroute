@@ -80,11 +80,14 @@ fun buildCreateTripRequest(
     draft: TripDraft,
     rutaId: String,
     vehiculoId: String,
-    salidaIso: String
+    salidaIso: String? = null,
+    ubicacionConductor: PointDto? = null
 ): CreateTripRequestDto = CreateTripRequestDto(
     rutaId = rutaId,
     vehiculoId = vehiculoId,
-    salidaProgramadaAt = salidaIso,
+    salidaProgramadaAt = if (draft.isScheduled) salidaIso?.takeIf { it.isNotBlank() } else null,
+    salidaInmediata = !draft.isScheduled,
+    ubicacionConductor = ubicacionConductor,
     capacidadTotal = draft.seats,
     desvioMaximoKm = draft.maxDetourKm,
     tipoTarifa = "por_asiento",
@@ -118,7 +121,10 @@ private fun parseSalida(iso: String): ZonedDateTime? = try {
 fun DriverTripDto.toScheduledTrip(): ScheduledTrip {
     val salida = parseSalida(salidaProgramadaAt)
     val hora = salida?.format(horaMinuto).orEmpty()
+    val duration = (distanciaOperativaKm * 3.0).roundToInt().coerceAtLeast(10)
+    val llegada = salida?.plusMinutes(duration.toLong())?.format(horaMinuto).orEmpty()
     val etiquetaDia = salida?.let { "%02d %s".format(it.dayOfMonth, mesesCortos[it.monthValue - 1]) }.orEmpty()
+    val immediate = (estado == "en_curso" || inicioRealAt != null)
 
     val precioAsiento = precioAsientoCompleto ?: (tarifaKm * distanciaOperativaKm)
     val proyectado = (precioAsiento * capacidadTotal).roundToInt()
@@ -130,41 +136,63 @@ fun DriverTripDto.toScheduledTrip(): ScheduledTrip {
         seatInfo = "$asientosOcupados de $capacidadTotal asientos ocupados",
         status = estadoLegible(estado),
         departure = hora,
-        // El listado no trae duracion: se muestra la salida en ambos extremos.
-        arrival = hora,
+        arrival = llegada,
         origin = shortPlaceName(origenNombre),
         originDetail = placeDetail(origenNombre),
         destination = shortPlaceName(destinoNombre),
         destinationDetail = placeDetail(destinoNombre),
-        durationMin = 0,
+        durationMin = duration,
         price = proyectado,
         seatsCount = capacidadTotal,
         acceptsNewBookings = aceptaReservas,
         autoAccept = aceptacionAutomatica,
-        tripCode = codigo.ifBlank { null }
+        tripCode = codigo.ifBlank { null },
+        departureIso = salidaProgramadaAt.ifBlank { null },
+        isImmediate = immediate,
+        tripStatus = estado,
+        pickupLat = origenLat,
+        pickupLng = origenLng,
+        dropoffLat = destinoLat,
+        dropoffLng = destinoLng,
+        driverLat = conductorLat,
+        driverLng = conductorLng
     )
 }
 
 /** Resultado de publicar, convertido al viaje que se muestra en la confirmacion. */
-fun PublishedTripResult.toScheduledTrip(draft: TripDraft): ScheduledTrip = ScheduledTrip(
-    id = trip.id,
-    role = TripRole.DRIVER,
-    dateTag = draft.dateLabel.uppercase(),
-    seatInfo = "0 de ${trip.capacidadTotal} asientos ocupados",
-    status = estadoLegible(trip.estado),
-    departure = draft.time,
-    arrival = draft.time,
-    origin = shortPlaceName(draft.origin),
-    originDetail = placeDetail(draft.origin).ifBlank { draft.pickupPoint },
-    destination = shortPlaceName(draft.destination),
-    destinationDetail = placeDetail(draft.destination),
-    durationMin = route.duracionMin,
-    price = draft.earnings,
-    seatsCount = trip.capacidadTotal,
-    acceptsNewBookings = trip.aceptaReservas,
-    autoAccept = trip.aceptacionAutomatica,
-    tripCode = trip.codigo.ifBlank { null }
-)
+fun PublishedTripResult.toScheduledTrip(draft: TripDraft): ScheduledTrip {
+    val duration = route.duracionMin.takeIf { it > 0 }
+        ?: (trip.distanciaOperativaKm * 3.0).roundToInt().coerceAtLeast(10)
+    val salida = parseSalida(trip.salidaProgramadaAt)
+    val hora = salida?.format(horaMinuto) ?: draft.time
+    val llegada = salida?.plusMinutes(duration.toLong())?.format(horaMinuto) ?: hora
+    return ScheduledTrip(
+        id = trip.id,
+        role = TripRole.DRIVER,
+        dateTag = if (!draft.isScheduled) "HOY" else draft.dateLabel.uppercase(),
+        seatInfo = "0 de ${trip.capacidadTotal} asientos ocupados",
+        status = estadoLegible(trip.estado),
+        departure = hora,
+        arrival = llegada,
+        origin = shortPlaceName(draft.origin),
+        originDetail = placeDetail(draft.origin).ifBlank { draft.pickupPoint },
+        destination = shortPlaceName(draft.destination),
+        destinationDetail = placeDetail(draft.destination),
+        durationMin = duration,
+        price = draft.earnings,
+        seatsCount = trip.capacidadTotal,
+        acceptsNewBookings = trip.aceptaReservas,
+        autoAccept = trip.aceptacionAutomatica,
+        tripCode = trip.codigo.ifBlank { null },
+        departureIso = trip.salidaProgramadaAt.ifBlank { null },
+        isImmediate = !draft.isScheduled || trip.estado == "en_curso",
+        tripStatus = trip.estado,
+        pickupLat = draft.originLat,
+        pickupLng = draft.originLng,
+        dropoffLat = draft.destinationLat,
+        dropoffLng = draft.destinationLng
+    )
+}
 
 /** Solicitud pendiente de GET /trips/{id}/requests, como solicitud entrante. */
 fun PendingRequestDto.toRideRequest(tripId: String, tripTitle: String, driverName: String): RideRequest = RideRequest(

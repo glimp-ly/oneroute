@@ -67,7 +67,12 @@ import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedQrCode
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.PublicMapsClient
 import com.oneroute.core.maps.TripRoadMap
+import com.oneroute.core.maps.estimateDriverEtaMinutes
+import com.oneroute.core.maps.formatApproxDistance
+import com.oneroute.core.maps.haversineKm
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -130,9 +135,15 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     }
 
     var lastGpsStatus by remember { mutableStateOf<String?>(null) }
+    var localDriverLocation by remember { mutableStateOf<MapLatLng?>(null) }
 
     // Bucle real de telemetria GPS cada 8 segundos para el conductor autenticado.
     LaunchedEffect(targetTripId, isDriver, state.isAuthenticated, hasLocationPermission, trackingController, lifecycleOwner) {
+        if (isDriver && DeviceLocationHelper.hasLocationPermission(context)) {
+            DeviceLocationHelper.getLastLocation(context)?.let { (lat, lng) ->
+                localDriverLocation = MapLatLng(lat, lng)
+            }
+        }
         if (isDriver && state.isAuthenticated && trackingController != null) {
             var lastSentLat: Double? = null
             var lastSentLng: Double? = null
@@ -143,6 +154,7 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     if (DeviceLocationHelper.hasLocationPermission(context)) {
                         val loc = DeviceLocationHelper.getFreshLocation(context)
                         if (loc != null) {
+                            localDriverLocation = MapLatLng(loc.first, loc.second)
                             val nowMs = SystemClock.elapsedRealtime()
                             val prevLat = lastSentLat
                             val prevLng = lastSentLng
@@ -203,6 +215,11 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     )
 
     val gpsSnapshot = state.gpsSnapshot(targetTripId)
+    val driverPt = gpsSnapshot?.let { MapLatLng(it.lat, it.lng) }
+        ?: (if (isDriver) localDriverLocation else null)
+        ?: if (trip?.driverLat != null && trip.driverLng != null) MapLatLng(trip.driverLat, trip.driverLng) else null
+    val pickupPt = if (trip?.pickupLat != null && trip.pickupLng != null) MapLatLng(trip.pickupLat, trip.pickupLng) else null
+    val dropoffPt = if (trip?.dropoffLat != null && trip.dropoffLng != null) MapLatLng(trip.dropoffLat, trip.dropoffLng) else null
     val liveProgress = gpsSnapshot?.fraccionAvance?.toFloat()?.coerceIn(0f, 1f) ?: 0f
     val progressPct = (liveProgress * 100).roundToInt().coerceIn(0, 100)
     val totalDurationMin = effectiveTrip.durationMin.coerceAtLeast(1)
@@ -210,6 +227,23 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val boardingCode = trip?.boardingCode?.takeIf { it.isNotBlank() }
         ?: trip?.tripCode?.takeIf { it.isNotBlank() }
         ?: "Sin codigo"
+
+    var navDistKm by remember(driverPt, dropoffPt) { mutableStateOf<Double?>(null) }
+    var navEtaMin by remember(driverPt, dropoffPt) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(driverPt, dropoffPt) {
+        if (driverPt != null && dropoffPt != null) {
+            navDistKm = haversineKm(driverPt, dropoffPt)
+            navEtaMin = estimateDriverEtaMinutes(driverPt, dropoffPt)
+            val res = runCatching { PublicMapsClient.shared.fetchRoute(driverPt, dropoffPt) }.getOrNull()
+            if (res != null && res.distanceKm > 0.0) {
+                navDistKm = res.distanceKm
+                navEtaMin = res.durationMin.coerceAtLeast(1)
+            }
+        } else {
+            navDistKm = null
+            navEtaMin = null
+        }
+    }
 
     if (showTracking) {
         TrackingLinkDialog(trip = effectiveTrip, state = state, onDismiss = { showTracking = false })
@@ -264,9 +298,9 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     showSos = false
                     coroutineScope.launch {
                         val loc = DeviceLocationHelper.getLastLocation(context)
-                        val fallback = LimaCoordinates.resolve(effectiveTrip.origin)
-                        val lat = loc?.first ?: gpsSnapshot?.lat ?: fallback.lat
-                        val lng = loc?.second ?: gpsSnapshot?.lng ?: fallback.lng
+                        val fallback = pickupPt ?: dropoffPt ?: LimaCoordinates.resolve(effectiveTrip.origin)
+                        val lat = loc?.first ?: driverPt?.lat ?: fallback.lat
+                        val lng = loc?.second ?: driverPt?.lng ?: fallback.lng
                         if (messagingController != null) {
                             messagingController.triggerSos(
                                 viajeId = targetTripId,
@@ -309,6 +343,10 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     authenticated = state.isAuthenticated,
                     demoOrigin = effectiveTrip.origin,
                     demoDestination = effectiveTrip.destination,
+                    driverLocation = driverPt,
+                    meetingPoint = pickupPt,
+                    destinationPoint = dropoffPt,
+                    centerTarget = driverPt ?: pickupPt ?: dropoffPt,
                     interactive = true,
                     recenterNonce = recenterNonce
                 )
@@ -397,12 +435,22 @@ fun LiveNavigationScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
+                            val titleText = when {
+                                navEtaMin != null && navDistKm != null -> "${navEtaMin} min est. • ${formatApproxDistance(navDistKm!!)}"
+                                gpsSnapshot != null -> "$remainingMin min est. • $progressPct%"
+                                else -> "${effectiveTrip.origin} -> ${effectiveTrip.destination}"
+                            }
                             Text(
-                                if (gpsSnapshot != null) "$remainingMin min est. • $progressPct%" else "${effectiveTrip.origin} -> ${effectiveTrip.destination}",
+                                titleText,
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = PrimaryBlue
                             )
-                            Text("Llegada estimada: ${effectiveTrip.arrival} hrs", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            val arrivalText = if (effectiveTrip.isImmediate || effectiveTrip.arrival == "--:--") {
+                                "Salida inmediata • ${navEtaMin ?: remainingMin} min restantes"
+                            } else {
+                                "Llegada estimada: ${effectiveTrip.arrival} hrs"
+                            }
+                            Text(arrivalText, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         StatusPill(
                             if (gpsSnapshot != null) "GPS ACTIVO" else "EN CAMINO",

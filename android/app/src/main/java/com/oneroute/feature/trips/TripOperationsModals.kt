@@ -16,9 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
@@ -53,7 +51,8 @@ import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
-import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.PointField
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.theme.DangerContainer
 import com.oneroute.core.theme.DangerRed
@@ -69,12 +68,15 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 import com.oneroute.data.model.RideRequest
+import com.oneroute.data.model.RouteStop
 import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.data.remote.bookings.LocalBookingsController
+import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import com.oneroute.data.remote.tracking.LocalTrackingController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @Composable
 fun IncomingRequestsDialog(
@@ -315,8 +317,32 @@ fun ModifyReservationDialog(
     val context = LocalContext.current
     val bookingsController = LocalBookingsController.current
     var mode by remember { mutableIntStateOf(initialTab) }
-    var newPickup by remember(trip.id) { mutableStateOf(trip.originDetail) }
-    var newDest by remember(trip.id) { mutableStateOf(trip.destinationDetail) }
+    var road by remember(trip.id) { mutableStateOf<List<MapLatLng>>(emptyList()) }
+    LaunchedEffect(trip.id, bookingsController, state.isAuthenticated) {
+        if (state.isAuthenticated && bookingsController != null) {
+            bookingsController.watchRoad(trip.id) { road = it }
+        }
+    }
+    val defaultPickupLat = trip.pickupLat ?: road.firstOrNull()?.lat ?: -12.0464
+    val defaultPickupLng = trip.pickupLng ?: road.firstOrNull()?.lng ?: -77.0428
+    val defaultDropoffLat = trip.dropoffLat ?: road.lastOrNull()?.lat ?: -12.0931
+    val defaultDropoffLng = trip.dropoffLng ?: road.lastOrNull()?.lng ?: -77.0465
+    var newPickupStop by remember(trip.id) {
+        mutableStateOf(
+            RouteStop(
+                trip.originDetail.ifBlank { trip.origin },
+                MapLatLng(defaultPickupLat, defaultPickupLng)
+            )
+        )
+    }
+    var newDestStop by remember(trip.id) {
+        mutableStateOf(
+            RouteStop(
+                trip.destinationDetail.ifBlank { trip.destination },
+                MapLatLng(defaultDropoffLat, defaultDropoffLng)
+            )
+        )
+    }
     var priceDelta by remember { mutableIntStateOf(-4) }
     var newSeats by remember(trip.id) { mutableIntStateOf(trip.seatsCount) }
 
@@ -337,7 +363,12 @@ fun ModifyReservationDialog(
                             StatusPill("Ya utilizaste el único cambio de recogida permitido", container = DangerContainer, content = DangerRed)
                         } else {
                             Text("Solo se permite 1 cambio de punto de recogida dentro del desvío permitido.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            AppTextField(value = newPickup, onValueChange = { newPickup = it }, label = "Nuevo punto de recogida", leadingIcon = Icons.Rounded.LocationOn)
+                            PointField(
+                                label = "Nuevo punto de recogida",
+                                stop = newPickupStop,
+                                road = road,
+                                onPick = { newPickupStop = it }
+                            )
                         }
                     }
                     1 -> {
@@ -345,7 +376,12 @@ fun ModifyReservationDialog(
                             StatusPill("Ya utilizaste el único cambio de destino permitido", container = DangerContainer, content = DangerRed)
                         } else {
                             Text("Solo se permite 1 cambio de destino sobre la ruta operativa. La tarifa se recalcula para pago directo con el conductor.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            AppTextField(value = newDest, onValueChange = { newDest = it }, label = "Nuevo destino en ruta", leadingIcon = Icons.Rounded.LocationOn)
+                            PointField(
+                                label = "Nuevo destino en ruta",
+                                stop = newDestStop,
+                                road = road,
+                                onPick = { newDestStop = it }
+                            )
                             if (!state.isAuthenticated) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SelectChip("-S/ 4 (Más cerca)", priceDelta == -4, { priceDelta = -4 })
@@ -377,14 +413,26 @@ fun ModifyReservationDialog(
                         }
                         val targetReservationId = trip.reservationId.ifBlank { trip.id }
                         when (mode) {
-                            0 -> bookingsController.modifyPickup(targetReservationId, newPickup, "Cambio de recogida", onRes)
-                            1 -> bookingsController.modifyDestination(targetReservationId, newDest, "Cambio de destino", onRes)
+                            0 -> bookingsController.modifyPickup(
+                                targetReservationId,
+                                newPickupStop.name,
+                                "Cambio de recogida",
+                                onRes,
+                                point = newPickupStop.point
+                            )
+                            1 -> bookingsController.modifyDestination(
+                                targetReservationId,
+                                newDestStop.name,
+                                "Cambio de destino",
+                                onRes,
+                                point = newDestStop.point
+                            )
                             else -> bookingsController.modifySeats(targetReservationId, newSeats, "Cambio de asientos", onRes)
                         }
                     } else {
                         val ok = when (mode) {
-                            0 -> state.modifyTripPickup(trip.id, newPickup)
-                            1 -> state.modifyTripDestination(trip.id, newDest, priceDelta)
+                            0 -> state.modifyTripPickup(trip.id, newPickupStop.name)
+                            1 -> state.modifyTripDestination(trip.id, newDestStop.name, priceDelta)
                             else -> state.modifyTripSeats(trip.id, newSeats, false)
                         }
                         Toast.makeText(context, if (ok) "Modificación aplicada" else "No se pudo aplicar la modificación", Toast.LENGTH_SHORT).show()
@@ -406,7 +454,32 @@ fun EarlyFinishDialog(
 ) {
     val context = LocalContext.current
     val trackingController = LocalTrackingController.current
-    var dropoffPoint by remember { mutableStateOf("Av. Javier Prado Este cdra. 24 (GPS actual)") }
+    val bookingsController = LocalBookingsController.current
+    var road by remember(trip.id) { mutableStateOf<List<MapLatLng>>(emptyList()) }
+    LaunchedEffect(trip.id, bookingsController, state.isAuthenticated) {
+        if (state.isAuthenticated && bookingsController != null) {
+            bookingsController.watchRoad(trip.id) { road = it }
+        }
+    }
+    val gps = state.gpsSnapshot(trip.id)
+    val initialPoint = gps?.let { MapLatLng(it.lat, it.lng) }
+        ?: if (trip.dropoffLat != null && trip.dropoffLng != null) MapLatLng(trip.dropoffLat, trip.dropoffLng)
+        else if (trip.pickupLat != null && trip.pickupLng != null) MapLatLng(trip.pickupLat, trip.pickupLng)
+        else road.lastOrNull()
+        ?: MapLatLng(-12.0931, -77.0465)
+    var dropoffStop by remember(trip.id) { mutableStateOf(RouteStop("", initialPoint)) }
+    var pickedByUser by remember(trip.id) { mutableStateOf(false) }
+    LaunchedEffect(trip.id) {
+        if (!pickedByUser && DeviceLocationHelper.hasLocationPermission(context)) {
+            val loc = DeviceLocationHelper.getLastLocation(context)
+            if (loc != null && !pickedByUser) {
+                dropoffStop = RouteStop(
+                    String.format(Locale.US, "Ubicacion GPS (%.5f, %.5f)", loc.first, loc.second),
+                    MapLatLng(loc.first, loc.second)
+                )
+            }
+        }
+    }
     val recalculated = (trip.price * 0.7).toInt().coerceAtLeast(5)
 
     AlertDialog(
@@ -415,7 +488,16 @@ fun EarlyFinishDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Se registrará tu descenso real por GPS, se recalculará la tarifa del tramo recorrido y se liberará tu asiento para los siguientes tramos.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                AppTextField(value = dropoffPoint, onValueChange = { dropoffPoint = it }, label = "Punto de descenso", leadingIcon = Icons.Rounded.Flag)
+                PointField(
+                    label = "Punto de descenso",
+                    stop = dropoffStop,
+                    road = road,
+                    locateOnOpen = true,
+                    onPick = {
+                        dropoffStop = it
+                        pickedByUser = true
+                    }
+                )
                 Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Tarifa original: S/ ${trip.price}.00 PEN", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
@@ -430,14 +512,16 @@ fun EarlyFinishDialog(
                 text = "Confirmar descenso",
                 icon = Icons.Rounded.CheckCircle,
                 onClick = {
+                    val label = dropoffStop.name.ifBlank {
+                        String.format(Locale.US, "%.5f, %.5f", dropoffStop.point.lat, dropoffStop.point.lng)
+                    }
                     if (state.isAuthenticated && trackingController != null) {
-                        val point = LimaCoordinates.resolve(dropoffPoint, LimaCoordinates.defaultDestination)
                         val reservationId = trip.reservationId.ifBlank { trip.id }
                         trackingController.earlyFinish(
                             reservationId = reservationId,
-                            lat = point.lat,
-                            lng = point.lng,
-                            description = dropoffPoint,
+                            lat = dropoffStop.point.lat,
+                            lng = dropoffStop.point.lng,
+                            description = label,
                             onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() },
                             onSuccess = {
                                 Toast.makeText(context, "Recorrido finalizado anticipadamente", Toast.LENGTH_LONG).show()
@@ -445,7 +529,7 @@ fun EarlyFinishDialog(
                             }
                         )
                     } else {
-                        state.finishTripEarly(trip.id, dropoffPoint, recalculated)
+                        state.finishTripEarly(trip.id, label, recalculated)
                         Toast.makeText(context, "Recorrido finalizado anticipadamente", Toast.LENGTH_LONG).show()
                         onFinished()
                     }

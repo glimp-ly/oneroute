@@ -71,9 +71,9 @@ import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MapOverlayPill
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
-import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.OneRouteMapView
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -99,6 +99,16 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
     val context = LocalContext.current
     val messagingController = LocalMessagingController.current
     val conversation = state.conversations.firstOrNull { it.id == conversationId }
+    val activeTrip = state.scheduledTrips.firstOrNull {
+        it.reservationId == conversationId || it.id == conversationId ||
+            (conversation != null && it.driver?.name?.substringBefore(' ')?.let { first -> conversation.name.contains(first) } == true)
+    } ?: state.scheduledTrips.firstOrNull()
+    val fallbackPinPoint = when {
+        activeTrip?.pickupLat != null && activeTrip.pickupLng != null -> MapLatLng(activeTrip.pickupLat, activeTrip.pickupLng)
+        activeTrip?.driverLat != null && activeTrip.driverLng != null -> MapLatLng(activeTrip.driverLat, activeTrip.driverLng)
+        activeTrip?.dropoffLat != null && activeTrip.dropoffLng != null -> MapLatLng(activeTrip.dropoffLat, activeTrip.dropoffLng)
+        else -> MapLatLng(-12.0464, -77.0428)
+    }
     var draft by rememberSaveable { mutableStateOf("") }
     var tripExpanded by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
@@ -161,7 +171,7 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                                 Icon(Icons.Rounded.AttachFile, contentDescription = "Adjuntar", tint = TextSecondary)
                             }
                             IconButton(onClick = {
-                                val tripId = state.scheduledTrips.firstOrNull()?.id ?: "st1"
+                                val tripId = activeTrip?.id ?: "st1"
                                 nav.navigate(Route.MeetingPoint(tripId))
                             }) {
                                 Icon(Icons.Rounded.LocationOn, contentDescription = "Punto", tint = TextSecondary)
@@ -231,29 +241,44 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
             AppCard(corner = 20, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val headerBadge = if (activeTrip != null) {
+                        val dep = if (activeTrip.isImmediate || activeTrip.status.contains("curso", ignoreCase = true)) {
+                            "SALIDA INMEDIATA"
+                        } else {
+                            "${activeTrip.dateTag} • ${activeTrip.departure} HRS"
+                        }
+                        "$dep • ${activeTrip.seatInfo.uppercase()}"
+                    } else {
+                        "VIAJE ACTIVO"
+                    }
                     Row(
                         Modifier.fillMaxWidth().clickable { tripExpanded = !tripExpanded },
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StatusPill("VIAJE HOY • 18:30 HRS • ASIENTO 2A", container = PrimaryContainer, content = PrimaryBlueDark)
+                        StatusPill(headerBadge, container = PrimaryContainer, content = PrimaryBlueDark)
                         Icon(if (tripExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = TextSecondary)
                     }
                     if (tripExpanded) {
+                        val tripOrigin = activeTrip?.origin ?: "Origen del viaje"
+                        val tripDestination = activeTrip?.destination ?: "Destino del viaje"
+                        val tripDeparture = if (activeTrip?.isImmediate == true) "Ahora" else (activeTrip?.departure ?: "--:--")
+                        val tripArrival = if (activeTrip?.isImmediate == true) "En curso" else (activeTrip?.arrival ?: "--:--")
+                        val meetingDetail = activeTrip?.originDetail?.takeIf { it.isNotBlank() } ?: tripOrigin
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column {
+                            Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(PrimaryBlue))
-                                    Text("Miraflores (Parque Kennedy)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(tripOrigin, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(Modifier.size(8.dp).clip(CircleShape).background(DangerRed))
-                                    Text("San Isidro (Centro Empresarial)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(tripDestination, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("18:30", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                Text("~19:15", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(tripDeparture, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(tripArrival, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
                         Surface(color = SoftContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
@@ -261,12 +286,12 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
                                 Column {
                                     Text("Punto de encuentro fijado", style = MaterialTheme.typography.labelMedium, color = PrimaryBlueDark)
-                                    Text("Frente al Parque Kennedy (paradero autorizado sobre Av. José Larco)", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text(meetingDetail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val tripId = state.scheduledTrips.firstOrNull()?.id ?: "st1"
+                            val tripId = activeTrip?.id ?: "st1"
                             OutlinedButton(onClick = { nav.navigate(Route.MeetingPoint(tripId)) }, shape = CircleShape, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -309,6 +334,7 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
                     ChatBubbleItem(
                         msg = msg,
                         peerInitials = conversation.name.split(' ').take(2).joinToString("") { it.take(1) },
+                        fallbackPinPoint = fallbackPinPoint,
                         onOpenGps = { Toast.makeText(context, "Abriendo punto en navegador GPS...", Toast.LENGTH_SHORT).show() }
                     )
                 }
@@ -317,8 +343,21 @@ fun RideChatScreen(conversationId: String, state: AppState, nav: AppNavigator) {
     }
 }
 
+private fun parseLatLngFromExtra(extra: String?): MapLatLng? {
+    if (extra.isNullOrBlank()) return null
+    val match = Regex("""(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)""").find(extra) ?: return null
+    val lat = match.groupValues[1].toDoubleOrNull()?.takeIf { it in -90.0..90.0 } ?: return null
+    val lng = match.groupValues[2].toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return null
+    return MapLatLng(lat, lng)
+}
+
 @Composable
-private fun ChatBubbleItem(msg: ChatMessage, peerInitials: String, onOpenGps: () -> Unit) {
+private fun ChatBubbleItem(
+    msg: ChatMessage,
+    peerInitials: String,
+    fallbackPinPoint: MapLatLng,
+    onOpenGps: () -> Unit
+) {
     var playing by remember { mutableStateOf(false) }
 
     Row(
@@ -354,16 +393,22 @@ private fun ChatBubbleItem(msg: ChatMessage, peerInitials: String, onOpenGps: ()
                 ChatMessageType.LOCATION_PIN -> {
                     AppCard(corner = 20, modifier = Modifier.widthIn(max = 280.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val pinPoint = LimaCoordinates.resolve(msg.extra ?: "Parque Kennedy")
-                            StylizedMapCanvas(
-                                modifier = Modifier.fillMaxWidth().height(110.dp),
-                                showRoute = false,
-                                progress = 0.5f,
+                            val pinPoint = parseLatLngFromExtra(msg.extra) ?: fallbackPinPoint
+                            OneRouteMapView(
+                                modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
                                 origin = pinPoint,
                                 destination = null,
-                                interactive = false
+                                showRoute = false,
+                                centerTarget = pinPoint,
+                                interactive = true,
+                                zoomLevel = 15.5
                             ) {
-                                MapOverlayPill("Bahía Carlos", container = TextPrimary, content = Color.White, modifier = Modifier.align(Alignment.Center))
+                                MapOverlayPill(
+                                    msg.text.ifBlank { "Ubicacion compartida" },
+                                    container = TextPrimary,
+                                    content = Color.White,
+                                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
+                                )
                             }
                             Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(msg.text, style = MaterialTheme.typography.titleSmall, color = TextPrimary)

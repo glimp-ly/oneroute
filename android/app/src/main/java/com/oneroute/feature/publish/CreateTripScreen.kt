@@ -252,48 +252,73 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                 AppCard(corner = 24) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Fecha y Horario de Salida", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(
-                                onClick = {
-                                    state.updateDraft { it.copy(dateLabel = if (it.dateLabel == "Hoy") "Mañana" else "Hoy") }
-                                },
-                                color = SoftContainer,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("FECHA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                        Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                                    }
-                                    Text(draft.dateLabel, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                }
-                            }
-                            Surface(color = SoftContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("HORA EXACTA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                                        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                                    }
-                                    Text("${draft.time} hrs", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                }
-                            }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SelectChip(
+                                text = "Salir ahora",
+                                selected = !draft.isScheduled,
+                                onClick = { state.updateDraft { it.copy(isScheduled = false) } }
+                            )
+                            SelectChip(
+                                text = "Programar hora",
+                                selected = draft.isScheduled,
+                                onClick = { state.updateDraft { it.copy(isScheduled = true) } }
+                            )
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SelectChip("En 15 min", false, {
-                                val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("America/Lima"))
-                                val departure = now.plusMinutes(15)
-                                state.updateDraft { it.copy(
-                                    dateLabel = if (departure.toLocalDate() == now.toLocalDate()) "Hoy" else "Mañana",
-                                    time = departure.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-                                ) }
-                            })
-                            SelectChip("19:00 hrs", draft.dateLabel == "Hoy" && draft.time == "19:00", {
-                                state.updateDraft { it.copy(dateLabel = "Hoy", time = "19:00") }
-                            })
-                            SelectChip("Mañana 07:30", draft.dateLabel == "Mañana" && draft.time == "07:30", {
-                                state.updateDraft { it.copy(dateLabel = "Mañana", time = "07:30") }
-                            })
+                        if (!draft.isScheduled) {
+                            Surface(color = PrimaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        "Salida inmediata: tu viaje inicia al momento de publicar usando tu ubicacion actual.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = PrimaryBlueDark
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(
+                                    onClick = {
+                                        state.updateDraft { it.copy(dateLabel = if (it.dateLabel == "Hoy") "Mañana" else "Hoy") }
+                                    },
+                                    color = SoftContainer,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("FECHA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                            Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                        Text(draft.dateLabel, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    }
+                                }
+                                Surface(color = SoftContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("HORA EXACTA", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                        Text("${draft.time} hrs", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    }
+                                }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SelectChip("En 15 min", false, {
+                                    val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("America/Lima"))
+                                    val departure = now.plusMinutes(15)
+                                    state.updateDraft { it.copy(
+                                        dateLabel = if (departure.toLocalDate() == now.toLocalDate()) "Hoy" else "Mañana",
+                                        time = departure.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                                    ) }
+                                })
+                                SelectChip("19:00 hrs", draft.dateLabel == "Hoy" && draft.time == "19:00", {
+                                    state.updateDraft { it.copy(dateLabel = "Hoy", time = "19:00") }
+                                })
+                                SelectChip("Mañana 07:30", draft.dateLabel == "Mañana" && draft.time == "07:30", {
+                                    state.updateDraft { it.copy(dateLabel = "Mañana", time = "07:30") }
+                                })
+                            }
                         }
                     }
                 }

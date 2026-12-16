@@ -35,8 +35,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,14 +61,15 @@ import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.RatingLabel
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
-import androidx.compose.runtime.DisposableEffect
-import com.oneroute.data.remote.tracking.LocalTrackingController
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.PublicMapsClient
 import com.oneroute.core.maps.TripRoadMap
+import com.oneroute.core.maps.estimateDriverEtaMinutes
+import com.oneroute.core.maps.formatApproxDistance
+import com.oneroute.core.maps.haversineKm
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
-import com.oneroute.data.model.ScheduledTrip
-import com.oneroute.data.model.TripRole
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.PrimaryBlue
@@ -76,7 +81,11 @@ import com.oneroute.core.theme.SuccessGreen
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.model.ScheduledTrip
+import com.oneroute.data.model.TripRole
+import com.oneroute.data.remote.tracking.LocalTrackingController
 import com.oneroute.data.repository.MockRepository
+import java.util.Locale
 
 @Composable
 fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
@@ -92,11 +101,54 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
 
     val activeTrip = trip ?: ScheduledTrip(
         id = tripId, role = TripRole.PASSENGER, dateTag = "HOY", seatInfo = "1 asiento",
-        status = "Confirmado", departure = "18:30", arrival = "19:15",
-        origin = "Miraflores", originDetail = "Óvalo de Miraflores",
-        destination = "San Isidro", destinationDetail = "Centro Empresarial",
-        durationMin = 45, price = 24, driver = driver, boardingCode = boardingCode
+        status = "Confirmado", departure = "--:--", arrival = "--:--",
+        origin = "Punto de encuentro", originDetail = "Punto de recogida",
+        destination = "Destino", destinationDetail = "Destino acordado",
+        durationMin = 0, price = 0, driver = driver, boardingCode = boardingCode
     )
+
+    val gpsSnapshot = state.gpsSnapshot(activeTrip.id)
+    val driverPt = gpsSnapshot?.let { MapLatLng(it.lat, it.lng) }
+        ?: if (activeTrip.driverLat != null && activeTrip.driverLng != null) {
+            MapLatLng(activeTrip.driverLat, activeTrip.driverLng)
+        } else {
+            null
+        }
+    val pickupPt = if (activeTrip.pickupLat != null && activeTrip.pickupLng != null) {
+        MapLatLng(activeTrip.pickupLat, activeTrip.pickupLng)
+    } else {
+        null
+    }
+    val dropoffPt = if (activeTrip.dropoffLat != null && activeTrip.dropoffLng != null) {
+        MapLatLng(activeTrip.dropoffLat, activeTrip.dropoffLng)
+    } else {
+        null
+    }
+
+    var driverRouteDistKm by remember(driverPt, pickupPt) { mutableStateOf<Double?>(null) }
+    var driverRouteEtaMin by remember(driverPt, pickupPt) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(driverPt, pickupPt) {
+        if (driverPt != null && pickupPt != null) {
+            driverRouteDistKm = haversineKm(driverPt, pickupPt)
+            driverRouteEtaMin = estimateDriverEtaMinutes(driverPt, pickupPt)
+            val routeRes = runCatching { PublicMapsClient.shared.fetchRoute(driverPt, pickupPt) }.getOrNull()
+            if (routeRes != null && routeRes.distanceKm > 0.0) {
+                driverRouteDistKm = routeRes.distanceKm
+                driverRouteEtaMin = routeRes.durationMin.coerceAtLeast(1)
+            }
+        } else {
+            driverRouteDistKm = null
+            driverRouteEtaMin = null
+        }
+    }
+
+    val meetingTitle = activeTrip.originDetail.ifBlank { activeTrip.origin }
+    val meetingSubtitle = if (activeTrip.originDetail.isNotBlank() && activeTrip.originDetail != activeTrip.origin) {
+        activeTrip.origin
+    } else {
+        "Hacia ${activeTrip.destination}"
+    }
+    var recenterNonce by remember { mutableIntStateOf(0) }
 
     if (showNoShowDialog) {
         NoShowWaitDialog(
@@ -155,12 +207,17 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
         ) {
             TripRoadMap(
                 modifier = Modifier.fillMaxWidth().height(230.dp),
-                progress = 0f,
+                progress = gpsSnapshot?.fraccionAvance?.toFloat()?.coerceIn(0f, 1f) ?: 0f,
                 tripId = activeTrip.id,
                 authenticated = state.isAuthenticated,
                 demoOrigin = activeTrip.origin,
                 demoDestination = activeTrip.destination,
-                interactive = false
+                driverLocation = driverPt,
+                meetingPoint = pickupPt,
+                destinationPoint = dropoffPt,
+                centerTarget = pickupPt ?: driverPt,
+                interactive = true,
+                recenterNonce = recenterNonce
             ) {
                 MapOverlayPill(
                     firstName,
@@ -168,8 +225,19 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     content = Color.White,
                     modifier = Modifier.align(Alignment.TopStart).padding(14.dp)
                 )
+                Surface(
+                    onClick = { recenterNonce++ },
+                    color = CardSurface.copy(alpha = 0.94f),
+                    shape = CircleShape,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
+                ) {
+                    Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = "Centrar mapa", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                    }
+                }
                 MapOverlayPill(
-                    activeTrip.originDetail,
+                    meetingTitle,
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                 )
             }
@@ -185,14 +253,14 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusPill("PUNTO DE RECOGIDA VALIDADO", container = SuccessContainer, content = SuccessGreen, icon = Icons.Rounded.CheckCircle)
-                        StatusPill("Sin fotopapeletas", container = SoftContainer, content = TextSecondary)
+                        StatusPill("En ruta", container = SoftContainer, content = TextSecondary)
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Av. José Larco 123, Frente a Parque Kennedy", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                        Text(meetingTitle, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                            Text("Miraflores, Lima", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text(meetingSubtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                     }
 
@@ -200,10 +268,36 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             IconBubble(Icons.Rounded.Schedule, size = 40, container = PrimaryContainer, tint = PrimaryBlue)
                             Column(Modifier.weight(1f)) {
-                                Text("$firstName llega en 4 min", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("Distancia actual: 1.2 km aprox.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                if (driverPt != null && pickupPt != null && driverRouteDistKm != null) {
+                                    val eta = driverRouteEtaMin ?: estimateDriverEtaMinutes(driverPt, pickupPt) ?: 1
+                                    Text(
+                                        "$firstName esta a ${formatApproxDistance(driverRouteDistKm!!)} · llega en $eta min",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        String.format(Locale.US, "Ubicacion actual: %.5f, %.5f", driverPt.lat, driverPt.lng),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                } else if (driverPt != null) {
+                                    Text("$firstName esta en camino", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(
+                                        String.format(Locale.US, "Ubicacion actual: %.5f, %.5f", driverPt.lat, driverPt.lng),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                } else {
+                                    Text("Esperando ubicacion en tiempo real del conductor", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text("La distancia y el tiempo estimado apareceran cuando el conductor comparta GPS.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
                             }
-                            StatusPill("Fluido", container = SuccessContainer, content = SuccessGreen, icon = Icons.Rounded.Traffic)
+                            StatusPill(
+                                if (driverPt != null) "En vivo" else "En espera",
+                                container = if (driverPt != null) SuccessContainer else PrimaryContainer,
+                                content = if (driverPt != null) SuccessGreen else PrimaryBlueDark,
+                                icon = Icons.Rounded.Traffic
+                            )
                         }
                     }
 
@@ -254,9 +348,9 @@ fun MeetingPointScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                 Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = PrimaryBlue)
                                 Text("Consejos para encontrarse rápido", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             }
-                            TipRow(1, "El conductor encenderá las luces intermitentes al detenerse en la bahía del Parque Kennedy.")
+                            TipRow(1, "El conductor encendera las luces intermitentes al detenerse en $meetingTitle.")
                             TipRow(2, "Verifica el código de abordaje seguro: $boardingCode al subir.")
-                            TipRow(3, "No abordes en doble fila; la bahía señalizada mantiene el flujo vehicular seguro.")
+                            TipRow(3, "No abordes en doble fila; ubica un punto seguro y visible en la vereda.")
                         }
                     }
 

@@ -75,7 +75,9 @@ data class RouteSummaryDto(
 data class CreateTripRequestDto(
     @SerializedName("ruta_id") val rutaId: String,
     @SerializedName("vehiculo_id") val vehiculoId: String,
-    @SerializedName("salida_programada_at") val salidaProgramadaAt: String,
+    @SerializedName("salida_programada_at") val salidaProgramadaAt: String? = null,
+    @SerializedName("salida_inmediata") val salidaInmediata: Boolean = false,
+    @SerializedName("ubicacion_conductor") val ubicacionConductor: PointDto? = null,
     @SerializedName("capacidad_total") val capacidadTotal: Int,
     @SerializedName("tipo_tarifa") val tipoTarifa: String,
     @SerializedName("precio_asiento_completo") val precioAsientoCompleto: Double? = null,
@@ -116,6 +118,13 @@ data class DriverTripDto(
     @SerializedName("origen_nombre") val origenNombre: String = "",
     @SerializedName("destino_nombre") val destinoNombre: String = "",
     @SerializedName("salida_programada_at") val salidaProgramadaAt: String = "",
+    @SerializedName("inicio_real_at") val inicioRealAt: String? = null,
+    @SerializedName("conductor_lat") val conductorLat: Double? = null,
+    @SerializedName("conductor_lng") val conductorLng: Double? = null,
+    @SerializedName("origen_lat") val origenLat: Double? = null,
+    @SerializedName("origen_lng") val origenLng: Double? = null,
+    @SerializedName("destino_lat") val destinoLat: Double? = null,
+    @SerializedName("destino_lng") val destinoLng: Double? = null,
     @SerializedName("capacidad_total") val capacidadTotal: Int = 0,
     @SerializedName("asientos_ocupados") val asientosOcupados: Int = 0,
     @SerializedName("asientos_disponibles") val asientosDisponibles: Int = 0,
@@ -248,6 +257,8 @@ data class AcceptRouteRequestDto(
     @SerializedName("tipo_tarifa") val tipoTarifa: String = "por_km",
     @SerializedName("tarifa_km") val tarifaKm: Double? = null,
     @SerializedName("precio_asiento") val precioAsiento: Double? = null,
+    @SerializedName("salida_programada_at") val salidaProgramadaAt: String? = null,
+    @SerializedName("ubicacion_conductor") val ubicacionConductor: PointDto? = null,
     @SerializedName("observaciones") val observaciones: String? = null
 )
 

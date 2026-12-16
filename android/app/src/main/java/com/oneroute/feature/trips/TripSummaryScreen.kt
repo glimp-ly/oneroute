@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +51,8 @@ import com.oneroute.core.components.RouteTimeline
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.TripRoadMap
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -96,11 +99,25 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val originDetail = historyItem?.originDetail ?: scheduledItem?.originDetail ?: origin
     val destination = historyItem?.destination ?: scheduledItem?.destination ?: "Destino"
     val destinationDetail = historyItem?.destinationDetail ?: scheduledItem?.destinationDetail ?: destination
-    val departure = scheduledItem?.departure ?: "--:--"
-    val arrival = scheduledItem?.arrival ?: "--:--"
+    val isImmediate = scheduledItem?.isImmediate == true
+    val departure = if (isImmediate) "Ahora" else (scheduledItem?.departure ?: "--:--")
+    val arrival = if (isImmediate) "Finalizado" else (scheduledItem?.arrival ?: "--:--")
     val dateLabel = historyItem?.dateLabel?.takeIf { it.isNotBlank() }
         ?: scheduledItem?.dateTag?.takeIf { it.isNotBlank() }
         ?: "Completado"
+    val mapTripId = historyItem?.viajeId?.takeIf { it.isNotBlank() }
+        ?: scheduledItem?.id
+        ?: tripId
+    val pickupPt = if (scheduledItem?.pickupLat != null && scheduledItem.pickupLng != null) {
+        MapLatLng(scheduledItem.pickupLat, scheduledItem.pickupLng)
+    } else {
+        null
+    }
+    val dropoffPt = if (scheduledItem?.dropoffLat != null && scheduledItem.dropoffLng != null) {
+        MapLatLng(scheduledItem.dropoffLat, scheduledItem.dropoffLng)
+    } else {
+        null
+    }
 
     val price = historyItem?.amount ?: scheduledItem?.price ?: 0
     val durationMin = (scheduledItem?.durationMin ?: 30).coerceAtLeast(1)
@@ -213,11 +230,32 @@ fun TripSummaryScreen(tripId: String, state: AppState, nav: AppNavigator) {
                         RouteTimeline(
                             departure = departure,
                             origin = origin,
-                            originDetail = originDetail,
+                            originDetail = if (originDetail != origin) originDetail else "Punto de partida",
                             arrival = arrival,
                             destination = destination,
-                            destinationDetail = destinationDetail
+                            destinationDetail = if (destinationDetail != destination) destinationDetail else "Punto de llegada"
                         )
+                    }
+                }
+            }
+
+            if (scheduledItem != null || !historyItem?.viajeId.isNullOrBlank() || (pickupPt != null && dropoffPt != null)) {
+                item {
+                    AppCard(corner = 24) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Recorrido realizado", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                            TripRoadMap(
+                                tripId = mapTripId,
+                                authenticated = state.isAuthenticated && mapTripId.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)),
+                                progress = 1f,
+                                demoOrigin = origin,
+                                demoDestination = destination,
+                                meetingPoint = pickupPt,
+                                destinationPoint = dropoffPt,
+                                interactive = true
+                            )
+                        }
                     }
                 }
             }

@@ -76,7 +76,16 @@ data class ScheduledTrip(
     val autoAccept: Boolean = false,
     // Codigo corto del viaje en el backend (viaje.codigo). El id sigue siendo el
     // UUID con el que se llama a la API; este campo es solo para mostrar.
-    val tripCode: String? = null
+    val tripCode: String? = null,
+    val departureIso: String? = null,
+    val isImmediate: Boolean = false,
+    val tripStatus: String = "",
+    val pickupLat: Double? = null,
+    val pickupLng: Double? = null,
+    val dropoffLat: Double? = null,
+    val dropoffLng: Double? = null,
+    val driverLat: Double? = null,
+    val driverLng: Double? = null
 )
 
 enum class HistoryStatus { COMPLETED, CANCELLED, AS_DRIVER }
@@ -127,7 +136,8 @@ data class TripDraft(
     val destinationLng: Double? = -79.9340,
     val durationMin: Int? = null,
     val stops: List<RouteStop> = emptyList(),
-    val maxDetourKm: Double = 1.5
+    val maxDetourKm: Double = 1.5,
+    val isScheduled: Boolean = false
 ) {
     val earnings: Int get() = seats * pricePerSeat
 

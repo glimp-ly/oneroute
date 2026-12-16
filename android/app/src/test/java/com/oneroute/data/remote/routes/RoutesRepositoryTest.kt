@@ -2,20 +2,27 @@ package com.oneroute.data.remote.routes
 
 import com.google.gson.JsonParser
 import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.estimateDriverEtaMinutes
+import com.oneroute.core.maps.formatApproxDistance
+import com.oneroute.core.maps.formatDepartureBadge
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.InMemoryTokenStore
 import com.oneroute.core.network.NetworkModule
 import com.oneroute.data.model.TripDraft
+import com.oneroute.data.model.TripRole
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -69,7 +76,7 @@ class RoutesRepositoryTest {
         server.enqueue(created("""{"id": "ruta-1", "nombre": "Chiclayo - Pimentel", "distancia_km": 15.77, "duracion_min": 21, "puntos": []}"""))
         server.enqueue(created("""{"id": "viaje-1", "codigo": "7DBC9DD1E814", "estado": "publicado", "tarifa_km": 0.51, "capacidad_total": 3}"""))
 
-        val result = repo.publishTrip(TripDraft(seats = 3, pricePerSeat = 8))
+        val result = repo.publishTrip(TripDraft(seats = 3, pricePerSeat = 8, isScheduled = true))
 
         if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
         result as ApiResult.Success
@@ -93,14 +100,15 @@ class RoutesRepositoryTest {
         val viajeJson = JsonParser.parseString(viaje.body.readUtf8()).asJsonObject
         // Solo campos que existen en CreateTripRequest de dto.go (DisallowUnknownFields).
         val permitidos = setOf(
-            "ruta_id", "vehiculo_id", "salida_programada_at", "capacidad_total", "tipo_tarifa",
-            "precio_asiento_completo", "tarifa_km", "desvio_maximo_km", "equipaje_permitido",
-            "reglas_abordo", "acepta_reservas", "aceptacion_automatica", "observaciones"
+            "ruta_id", "vehiculo_id", "salida_programada_at", "salida_inmediata", "ubicacion_conductor",
+            "capacidad_total", "tipo_tarifa", "precio_asiento_completo", "tarifa_km", "desvio_maximo_km",
+            "equipaje_permitido", "reglas_abordo", "acepta_reservas", "aceptacion_automatica", "observaciones"
         )
         assertTrue("campos desconocidos: ${viajeJson.keySet() - permitidos}", permitidos.containsAll(viajeJson.keySet()))
         assertEquals("ruta-1", viajeJson.get("ruta_id").asString)
         assertEquals("veh-aprobado", viajeJson.get("vehiculo_id").asString)
         assertEquals("2026-12-02T18:30:00-05:00", viajeJson.get("salida_programada_at").asString)
+        assertFalse(viajeJson.get("salida_inmediata").asBoolean)
         assertEquals("por_asiento", viajeJson.get("tipo_tarifa").asString)
         assertFalse("tarifa_km la calcula el backend", viajeJson.has("tarifa_km"))
     }
@@ -166,7 +174,7 @@ class RoutesRepositoryTest {
     @Test
     fun publishTrip_conSalidaYaPasadaNoLlamaAlBackend() = runTest {
         // El reloj de la prueba marca las 10:00 en Lima.
-        val result = repo.publishTrip(TripDraft(dateLabel = "Hoy", time = "08:00"))
+        val result = repo.publishTrip(TripDraft(dateLabel = "Hoy", time = "08:00", isScheduled = true))
 
         if (result !is ApiResult.Failure) fail("se esperaba Failure y llego $result")
         result as ApiResult.Failure
@@ -428,5 +436,133 @@ class RoutesRepositoryTest {
         assertTrue("-79.85000,-6.77000" in points)
         assertEquals("-79.85000,-6.77900", points.last())
         assertEquals("1.5", uri.queryParameter("radius_km"))
+    }
+
+    @Test
+    fun publishTrip_salidaInmediataEnviaBanderaYUbicacionSinSalidaProgramada() = runTest {
+        server.enqueue(ok(driverStatusConVehiculos))
+        server.enqueue(created("""{"id": "ruta-1", "nombre": "Chiclayo - Pimentel", "distancia_km": 15.77, "duracion_min": 21, "puntos": []}"""))
+        server.enqueue(created("""{"id": "viaje-now", "codigo": "NOW123", "estado": "en_curso", "salida_programada_at": "2026-12-02T10:00:00-05:00", "tarifa_km": 0.51, "capacidad_total": 3}"""))
+
+        val result = repo.publishTrip(
+            draft = TripDraft(dateLabel = "Hoy", time = "08:00", isScheduled = false),
+            immediateLocation = MapLatLng(-6.7714, -79.8409)
+        )
+
+        if (result !is ApiResult.Success) fail("se esperaba Success y llego $result")
+        server.takeRequest()
+        server.takeRequest()
+        val viajeReq = server.takeRequest()
+        val json = JsonParser.parseString(viajeReq.body.readUtf8()).asJsonObject
+        assertTrue(json.get("salida_inmediata").asBoolean)
+        assertFalse(json.has("salida_programada_at"))
+        val ubic = json.getAsJsonObject("ubicacion_conductor")
+        assertNotNull(ubic)
+        assertEquals(-6.7714, ubic.get("lat").asDouble, 0.0001)
+        assertEquals(-79.8409, ubic.get("lng").asDouble, 0.0001)
+    }
+
+    @Test
+    fun buildCreateTripRequest_salidaInmediataVsProgramada() {
+        val ubicacion = PointDto(-12.1191, -77.0290, null)
+        val inmediato = buildCreateTripRequest(
+            draft = TripDraft(isScheduled = false),
+            rutaId = "ruta-1",
+            vehiculoId = "veh-1",
+            salidaIso = "2026-12-02T18:30:00-05:00",
+            ubicacionConductor = ubicacion
+        )
+        assertTrue(inmediato.salidaInmediata)
+        assertNull(inmediato.salidaProgramadaAt)
+        assertEquals(ubicacion, inmediato.ubicacionConductor)
+
+        val programado = buildCreateTripRequest(
+            draft = TripDraft(isScheduled = true),
+            rutaId = "ruta-1",
+            vehiculoId = "veh-1",
+            salidaIso = "2026-12-02T18:30:00-05:00",
+            ubicacionConductor = null
+        )
+        assertFalse(programado.salidaInmediata)
+        assertEquals("2026-12-02T18:30:00-05:00", programado.salidaProgramadaAt)
+        assertNull(programado.ubicacionConductor)
+    }
+
+    @Test
+    fun driverTripDto_toScheduledTrip_mapeaSalidaInmediataDuracionYCoordenadas() {
+        val trip = DriverTripDto(
+            id = "viaje-live",
+            codigo = "LIVE01",
+            estado = "en_curso",
+            origenNombre = "Chiclayo (Plaza de Armas)",
+            destinoNombre = "Pimentel (Malecon)",
+            salidaProgramadaAt = "2026-12-02T15:00:00-05:00",
+            inicioRealAt = "2026-12-02T15:01:00-05:00",
+            conductorLat = -6.7750,
+            conductorLng = -79.8450,
+            origenLat = -6.7714,
+            origenLng = -79.8409,
+            destinoLat = -6.8370,
+            destinoLng = -79.9340,
+            capacidadTotal = 4,
+            asientosOcupados = 2,
+            precioAsientoCompleto = 10.0,
+            distanciaOperativaKm = 5.0
+        ).toScheduledTrip()
+
+        assertEquals(TripRole.DRIVER, trip.role)
+        assertTrue(trip.isImmediate)
+        assertEquals("en_curso", trip.tripStatus)
+        assertEquals("2026-12-02T15:00:00-05:00", trip.departureIso)
+        assertEquals(15, trip.durationMin)
+        assertTrue(trip.durationMin > 0)
+        assertEquals("15:00", trip.departure)
+        assertEquals("15:15", trip.arrival)
+        assertEquals(-6.7750, trip.driverLat!!, 0.0001)
+        assertEquals(-79.8450, trip.driverLng!!, 0.0001)
+        assertEquals(-6.7714, trip.pickupLat!!, 0.0001)
+        assertEquals(-79.8409, trip.pickupLng!!, 0.0001)
+        assertEquals(-6.8370, trip.dropoffLat!!, 0.0001)
+        assertEquals(-79.9340, trip.dropoffLng!!, 0.0001)
+    }
+
+    @Test
+    fun formatDepartureBadge_estimateDriverEtaMinutes_y_formatApproxDistance() {
+        val nowLima = OffsetDateTime.parse("2026-12-02T10:00:00-05:00")
+
+        assertEquals(
+            "Ahora",
+            formatDepartureBadge(departureIso = null, isImmediate = true, now = nowLima)
+        )
+        assertEquals(
+            "Llega en 6 min",
+            formatDepartureBadge(departureIso = "2026-12-02T10:00:00-05:00", isImmediate = true, driverEtaMinutes = 6, now = nowLima)
+        )
+        assertEquals(
+            "En 25 min",
+            formatDepartureBadge(departureIso = "2026-12-02T10:25:00-05:00", isImmediate = false, now = nowLima)
+        )
+        assertEquals(
+            "En 1 h 30 min",
+            formatDepartureBadge(departureIso = "2026-12-02T11:30:00-05:00", isImmediate = false, now = nowLima)
+        )
+        assertEquals(
+            "Mañana · 08:30",
+            formatDepartureBadge(departureIso = "2026-12-03T08:30:00-05:00", isImmediate = false, now = nowLima)
+        )
+        assertFalse(
+            formatDepartureBadge(departureIso = "2026-12-02T12:00:00-05:00", isImmediate = false, now = nowLima)
+                .contains("En 2 horas")
+        )
+
+        assertNull(estimateDriverEtaMinutes(null, MapLatLng(-12.11, -77.03)))
+        val minEta = estimateDriverEtaMinutes(MapLatLng(-12.1191, -77.0290), MapLatLng(-12.1191, -77.0290))
+        assertEquals(1, minEta)
+        val eta = estimateDriverEtaMinutes(MapLatLng(-12.1191, -77.0290), MapLatLng(-12.0966, -77.0290))
+        assertNotNull(eta)
+        assertTrue(eta!! in 5..7)
+
+        assertEquals("450 m", formatApproxDistance(0.45))
+        assertEquals("1.2 km", formatApproxDistance(1.24))
     }
 }

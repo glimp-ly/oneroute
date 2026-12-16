@@ -45,6 +45,10 @@ import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.StylizedQrCode
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.RoadPreview
+import com.oneroute.core.maps.TripRoadMap
+import com.oneroute.core.maps.formatDepartureBadge
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -57,6 +61,7 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
+import com.oneroute.data.model.RouteStop
 
 @Composable
 fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigator) {
@@ -65,13 +70,23 @@ fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigat
     // tripCode es el id con el que se busca el viaje; al usuario se le muestra el
     // codigo corto que genera el backend cuando existe.
     val displayCode = trip?.tripCode ?: tripCode
-    val origin = trip?.origin ?: "Chiclayo"
-    val originDetail = trip?.originDetail ?: "Plaza de Armas"
-    val destination = trip?.destination ?: "Pimentel"
-    val destinationDetail = trip?.destinationDetail ?: "Malecón"
-    val time = trip?.departure ?: "18:30"
-    val arrival = trip?.arrival ?: "19:15"
-    val price = trip?.price ?: 24
+    val isImmediate = trip?.isImmediate == true ||
+        trip?.status?.contains("curso", ignoreCase = true) == true ||
+        trip?.tripStatus?.contains("curso", ignoreCase = true) == true
+    val origin = trip?.origin?.takeIf { it.isNotBlank() } ?: "Origen"
+    val originDetail = trip?.originDetail?.takeIf { it.isNotBlank() && it != origin } ?: "Punto de partida"
+    val destination = trip?.destination?.takeIf { it.isNotBlank() } ?: "Destino"
+    val destinationDetail = trip?.destinationDetail?.takeIf { it.isNotBlank() && it != destination } ?: "Punto de llegada"
+    val time = if (isImmediate) "Ahora" else trip?.departure?.takeIf { it.isNotBlank() } ?: "--:--"
+    val arrival = if (isImmediate) "En curso" else trip?.arrival?.takeIf { it.isNotBlank() } ?: "--:--"
+    val price = trip?.price ?: 0
+    val departureBadge = when {
+        isImmediate -> "Salida inmediata"
+        !trip?.departureIso.isNullOrBlank() -> formatDepartureBadge(trip?.departureIso, false, trip?.tripStatus.orEmpty())
+        else -> "Hoy a las $time hrs"
+    }
+    val pickupPt = if (trip?.pickupLat != null && trip.pickupLng != null) MapLatLng(trip.pickupLat, trip.pickupLng) else null
+    val dropoffPt = if (trip?.dropoffLat != null && trip.dropoffLng != null) MapLatLng(trip.dropoffLat, trip.dropoffLng) else null
 
     Scaffold(
         topBar = {
@@ -111,7 +126,39 @@ fun PublishConfirmationScreen(tripCode: String, state: AppState, nav: AppNavigat
                             StatusPill("ID: #$displayCode", container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.ConfirmationNumber)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                                Text("Hoy a las $time hrs", style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
+                                Text(departureBadge, style = MaterialTheme.typography.labelLarge, color = PrimaryBlue)
+                            }
+                        }
+
+                        if (trip != null || (pickupPt != null && dropoffPt != null)) {
+                            if (state.isAuthenticated) {
+                                TripRoadMap(
+                                    tripId = trip?.id ?: tripCode,
+                                    authenticated = true,
+                                    modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)),
+                                    progress = 0f,
+                                    demoOrigin = origin,
+                                    demoDestination = destination,
+                                    meetingPoint = pickupPt,
+                                    destinationPoint = dropoffPt,
+                                    interactive = true
+                                )
+                            } else if (pickupPt != null && dropoffPt != null) {
+                                RoadPreview(
+                                    origin = RouteStop(origin, pickupPt),
+                                    destination = RouteStop(destination, dropoffPt),
+                                    mapHeight = 180.dp
+                                )
+                            } else if (trip != null) {
+                                TripRoadMap(
+                                    tripId = trip.id,
+                                    authenticated = false,
+                                    modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)),
+                                    progress = 0f,
+                                    demoOrigin = origin,
+                                    demoDestination = destination,
+                                    interactive = true
+                                )
                             }
                         }
 

@@ -8,6 +8,7 @@ import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
+import com.oneroute.data.model.TripDraft
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -269,9 +270,16 @@ class RoutesController(
     fun acceptRouteRequest(
         routeRequestId: String,
         request: AcceptRouteRequestDto,
-        onSuccess: (AcceptRouteRequestResultDto) -> Unit = {}
+        onSuccess: (AcceptRouteRequestResultDto) -> Unit = {},
+        scheduledAtIso: String? = request.salidaProgramadaAt,
+        immediateLocation: MapLatLng? = null
     ) {
         if (routeRequestsBusy) return
+        val effectiveRequest = request.copy(
+            salidaProgramadaAt = scheduledAtIso?.trim()?.takeIf { it.isNotEmpty() },
+            ubicacionConductor = immediateLocation?.let { PointDto(it.lat, it.lng, null) }
+                ?: request.ubicacionConductor
+        )
         scope.launch {
             routeRequestsBusy = true
             routeRequestsError = null
@@ -281,7 +289,7 @@ class RoutesController(
                 badge = "Modo Conductor"
             )
             try {
-                when (val result = repository.acceptRouteRequest(routeRequestId, request)) {
+                when (val result = repository.acceptRouteRequest(routeRequestId, effectiveRequest)) {
                     is ApiResult.Success -> {
                         lastRouteAcceptResult = result.data
                         reloadRouteRequests()
@@ -305,7 +313,25 @@ class RoutesController(
     }
 
     /** Publica el borrador: crea la ruta y luego el viaje sobre ella. */
-    fun publishDraft(onPublished: (tripId: String) -> Unit) {
+    fun publishDraft(
+        immediateLocation: MapLatLng? = null,
+        onPublished: (tripId: String) -> Unit
+    ) {
+        publishFromDraft(
+            draft = state.tripDraft,
+            onError = {},
+            onSuccess = onPublished,
+            immediateLocation = immediateLocation
+        )
+    }
+
+    /** Publica un borrador explicito, soportando salida inmediata con ubicacion actual del conductor. */
+    fun publishFromDraft(
+        draft: TripDraft,
+        onError: (String) -> Unit = {},
+        onSuccess: (String) -> Unit = {},
+        immediateLocation: MapLatLng? = null
+    ) {
         if (state.routesBusy) return
         scope.launch {
             state.updateRoutesBusy(true)
@@ -316,19 +342,20 @@ class RoutesController(
                 badge = "Publicacion"
             )
             try {
-                when (val result = repository.publishTrip(state.tripDraft)) {
+                when (val result = repository.publishTrip(draft, immediateLocation)) {
                     is ApiResult.Success -> {
                         val published = state.applyPublishedTrip(
-                            result.data.toScheduledTrip(state.tripDraft)
+                            result.data.toScheduledTrip(draft)
                         )
                         state.endBlockingOperation()
                         state.updateRoutesBusy(false)
-                        onPublished(published.id)
+                        onSuccess(published.id)
                     }
                     is ApiResult.Failure -> {
                         state.endBlockingOperation()
                         state.updateRoutesBusy(false)
                         state.updateRoutesError(result.error.message)
+                        onError(result.error.message)
                     }
                 }
             } finally {

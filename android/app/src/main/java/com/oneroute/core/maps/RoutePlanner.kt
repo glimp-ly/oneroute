@@ -22,7 +22,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.PrimaryPillButton
-import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.theme.*
 import com.oneroute.data.model.RouteStop
@@ -34,7 +33,87 @@ import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import java.time.Duration
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.Locale
+import kotlin.math.roundToInt
+
+typealias MapMarkerPin = MapPin
+
+private val LIMA_ZONE_ID: ZoneId = ZoneId.of("America/Lima")
+private val BADGE_HOUR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val BADGE_DATE_HOUR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM · HH:mm")
+
+fun formatDepartureBadge(
+    departureIso: String?,
+    isImmediate: Boolean,
+    tripStatus: String = "",
+    driverEtaMinutes: Int? = null,
+    now: OffsetDateTime = OffsetDateTime.now(LIMA_ZONE_ID)
+): String {
+    if (isImmediate || tripStatus.equals("en_curso", ignoreCase = true)) {
+        return if (driverEtaMinutes != null && driverEtaMinutes > 0) {
+            "Llega en $driverEtaMinutes min"
+        } else {
+            "Ahora"
+        }
+    }
+    if (departureIso.isNullOrBlank()) {
+        return if (driverEtaMinutes != null && driverEtaMinutes > 0) {
+            "Llega en $driverEtaMinutes min"
+        } else {
+            "Ahora"
+        }
+    }
+    val parsed = try {
+        OffsetDateTime.parse(departureIso)
+    } catch (_: DateTimeParseException) {
+        return "Programado"
+    }
+    val depLima = parsed.atZoneSameInstant(LIMA_ZONE_ID)
+    val nowLima = now.atZoneSameInstant(LIMA_ZONE_ID)
+    val diffMinutes = Duration.between(nowLima, depLima).toMinutes()
+    if (diffMinutes <= 0) {
+        return if (driverEtaMinutes != null && driverEtaMinutes > 0) {
+            "Llega en $driverEtaMinutes min"
+        } else {
+            "Ahora"
+        }
+    }
+    if (diffMinutes < 60) {
+        return "En $diffMinutes min"
+    }
+    val today = nowLima.toLocalDate()
+    val depDate = depLima.toLocalDate()
+    if (depDate == today) {
+        val hours = diffMinutes / 60
+        val mins = diffMinutes % 60
+        return if (mins == 0L) "En $hours h" else "En $hours h $mins min"
+    }
+    if (depDate == today.plusDays(1)) {
+        return "Mañana · ${depLima.format(BADGE_HOUR_FORMATTER)}"
+    }
+    return depLima.format(BADGE_DATE_HOUR_FORMATTER)
+}
+
+fun estimateDriverEtaMinutes(driverPoint: MapLatLng?, targetPoint: MapLatLng?): Int? {
+    if (driverPoint == null || targetPoint == null) return null
+    val km = haversineKm(driverPoint, targetPoint)
+    if (!km.isFinite()) return null
+    return ((km / 25.0) * 60.0).roundToInt().coerceAtLeast(1)
+}
+
+fun formatApproxDistance(km: Double): String {
+    if (!km.isFinite() || km <= 0.0) return "0 m"
+    if (km < 1.0) {
+        val meters = (km * 1000.0).roundToInt()
+        return if (meters >= 1000) "1.0 km" else "$meters m"
+    }
+    return String.format(Locale.US, "%.1f km", km)
+}
 
 fun RouteStop.dto() = PointDto(point.lat, point.lng, name.take(120))
 fun PointDto.stop() = RouteStop(nombre.orEmpty(), MapLatLng(lat, lng))
@@ -47,32 +126,59 @@ fun TripRoadMap(
     progress: Float,
     demoOrigin: String,
     demoDestination: String,
-    interactive: Boolean = false,
+    interactive: Boolean = true,
     recenterNonce: Int = 0,
+    driverLocation: MapLatLng? = null,
+    meetingPoint: MapLatLng? = null,
+    destinationPoint: MapLatLng? = null,
+    markers: List<MapMarkerPin> = emptyList(),
+    centerTarget: MapLatLng? = null,
     content: @Composable BoxScope.() -> Unit = {}
 ) {
     val controller = LocalBookingsController.current
-    var retry by remember(tripId) { mutableIntStateOf(0) }
-    var road by remember(tripId, authenticated, controller, retry) { mutableStateOf<List<MapLatLng>?>(null) }
-    LaunchedEffect(tripId, authenticated, controller, retry) {
-        if (authenticated) {
+    var road by remember(tripId, authenticated, controller) { mutableStateOf<List<MapLatLng>?>(null) }
+    LaunchedEffect(tripId, authenticated, controller) {
+        if (authenticated && tripId.isNotBlank()) {
             if (controller == null) road = emptyList()
             else controller.watchRoad(tripId) { road = it }
+        } else {
+            road = emptyList()
         }
     }
-    val points = road
-    if (authenticated && points.isNullOrEmpty()) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            if (points == null) CircularProgressIndicator()
-            else TextButton(onClick = { retry++ }) { Text("No se pudo cargar el recorrido. Reintentar") }
-        }
-        return
+    val points = road?.takeIf { it.size >= 2 }
+    val resolvedOrigin = meetingPoint ?: points?.firstOrNull() ?: driverLocation ?: LimaCoordinates.resolve(demoOrigin)
+    val resolvedDestination = destinationPoint ?: points?.lastOrNull() ?: LimaCoordinates.resolve(demoDestination, LimaCoordinates.defaultDestination)
+    val resolvedCenter = centerTarget ?: driverLocation ?: meetingPoint ?: points?.firstOrNull() ?: LimaCoordinates.resolve(demoOrigin)
+    val hasRouteEndpoints = points != null ||
+        (meetingPoint != null && destinationPoint != null) ||
+        (driverLocation != null && destinationPoint != null) ||
+        (demoOrigin.isNotBlank() && demoDestination.isNotBlank())
+    val combinedMarkers = remember(driverLocation, meetingPoint, destinationPoint, markers) {
+        buildList {
+            driverLocation?.let {
+                add(MapMarkerPin(id = "driver", label = "Conductor", point = it, isSelected = true))
+            }
+            meetingPoint?.let {
+                add(MapMarkerPin(id = "meeting", label = "Encuentro", point = it, isSelected = driverLocation == null))
+            }
+            destinationPoint?.let {
+                add(MapMarkerPin(id = "destination", label = "Destino", point = it, isSelected = false))
+            }
+            addAll(markers)
+        }.distinctBy { it.id }
     }
-    StylizedMapCanvas(
-        modifier = modifier, progress = progress, geometry = points,
-        origin = points?.first() ?: LimaCoordinates.resolve(demoOrigin),
-        destination = points?.last() ?: LimaCoordinates.resolve(demoDestination, LimaCoordinates.defaultDestination),
-        interactive = interactive, recenterNonce = recenterNonce, content = content
+    OneRouteMapView(
+        modifier = modifier,
+        origin = resolvedOrigin,
+        destination = if (hasRouteEndpoints) resolvedDestination else null,
+        showRoute = hasRouteEndpoints,
+        progress = progress,
+        geometry = points,
+        interactive = interactive,
+        centerTarget = resolvedCenter,
+        recenterNonce = recenterNonce,
+        markers = combinedMarkers,
+        content = content
     )
 }
 

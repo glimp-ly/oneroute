@@ -1,5 +1,6 @@
 package com.oneroute.feature.publish
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
@@ -29,13 +31,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTopBar
@@ -65,15 +70,18 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.data.remote.auth.parsedVehicles
 import com.oneroute.data.remote.routes.LocalRoutesController
+import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import com.oneroute.core.theme.DangerRed
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val draft = state.tripDraft
     val vehicle = state.vehicle
     val authController = LocalAuthController.current
@@ -84,7 +92,8 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
     val routes = LocalRoutesController.current
     // Con backend, el saldo de comisiones lo valida el servidor (COMMISSION_BALANCE_LOW).
     var ready by remember { mutableStateOf(false) }
-    val canPublish = if (routes != null) ready && !state.routesBusy else state.canPublishTrip()
+    var fetchingLocation by remember { mutableStateOf(false) }
+    val canPublish = if (routes != null) ready && !state.routesBusy && !fetchingLocation else state.canPublishTrip()
     LaunchedEffect(Unit) { routes?.clearError() }
 
     Scaffold(
@@ -112,7 +121,7 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                     )
                     PrimaryPillButton(
                         text = when {
-                            state.routesBusy -> "Publicando..."
+                            state.routesBusy || fetchingLocation -> "Publicando..."
                             routes != null && !ready -> "Verifica la ruta"
                             canPublish -> "Publicar viaje ahora"
                             else -> "Recarga comisiones primero"
@@ -122,9 +131,41 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                         modifier = Modifier.weight(1.6f),
                         onClick = {
                             if (routes != null) {
-                                routes.publishDraft { tripId ->
+                                val onPublished: (String) -> Unit = { tripId ->
                                     nav.resetTo(Route.Home)
                                     nav.navigate(Route.PublishConfirmation(tripId))
+                                }
+                                val onError: (String) -> Unit = { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                                if (!draft.isScheduled) {
+                                    coroutineScope.launch {
+                                        fetchingLocation = true
+                                        val gps = try {
+                                            DeviceLocationHelper.getFreshLocation(context)
+                                        } finally {
+                                            fetchingLocation = false
+                                        }
+                                        val immediateLoc = gps?.let { MapLatLng(it.first, it.second) }
+                                            ?: if (draft.originLat != null && draft.originLng != null) {
+                                                MapLatLng(draft.originLat, draft.originLng)
+                                            } else {
+                                                null
+                                            }
+                                        routes.publishFromDraft(
+                                            draft,
+                                            onError,
+                                            onPublished,
+                                            immediateLocation = immediateLoc
+                                        )
+                                    }
+                                } else {
+                                    routes.publishFromDraft(
+                                        draft,
+                                        onError,
+                                        onPublished,
+                                        immediateLocation = null
+                                    )
                                 }
                             } else {
                                 val published = state.publishDraftTrip()
@@ -176,6 +217,11 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                         }
                         Surface(color = CardSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                BreakdownRow(
+                                    Icons.Rounded.Schedule,
+                                    "Salida",
+                                    if (!draft.isScheduled) "Salida inmediata (sale al publicar)" else "${draft.dateLabel} • ${draft.time} hrs"
+                                )
                                 BreakdownRow(Icons.Rounded.Payments, "Tarifa definida por ti", "${draft.seats} × S/ ${draft.pricePerSeat}.00 PEN")
                                 BreakdownRow(Icons.Rounded.Verified, "Comisión de plataforma", "${rateLabel}% (descontado de tu Billetera de Comisiones)")
                                 BreakdownRow(Icons.Rounded.LocalGasStation, "Modo de aceptación", if (draft.autoAccept) "Automática (GPS confiable)" else "Manual (60 s)")
@@ -197,7 +243,11 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Itinerario y Recorrido", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            StatusPill(draft.dateLabel, container = SoftContainer, content = TextSecondary)
+                            StatusPill(
+                                if (!draft.isScheduled) "Salida inmediata" else draft.dateLabel,
+                                container = if (!draft.isScheduled) PrimaryContainer else SoftContainer,
+                                content = if (!draft.isScheduled) PrimaryBlueDark else TextSecondary
+                            )
                         }
                         if (draft.hasRouteCoordinates) {
                             RoadPreview(
@@ -213,14 +263,23 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             Text("Parada ${index + 1} · ${stop.name}", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         }
                         Text("Desvío permitido por punto: ${draft.maxDetourKm} km", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        val arrivalLabel = draft.durationMin?.let { minutes ->
-                            val formatted = runCatching {
-                                LocalTime.parse(draft.time).plusMinutes(minutes.toLong()).toString()
-                            }.getOrElse { draft.time }
-                            if (formatted.endsWith("hrs")) formatted else "$formatted hrs"
-                        } ?: "Calculando…"
+                        val departureLabel = if (!draft.isScheduled) {
+                            "Salida inmediata (sale al publicar)"
+                        } else {
+                            "${draft.time} hrs"
+                        }
+                        val arrivalLabel = if (!draft.isScheduled) {
+                            draft.durationMin?.let { "$it min aprox." } ?: "Calculando…"
+                        } else {
+                            draft.durationMin?.let { minutes ->
+                                val formatted = runCatching {
+                                    LocalTime.parse(draft.time).plusMinutes(minutes.toLong()).toString()
+                                }.getOrElse { draft.time }
+                                if (formatted.endsWith("hrs")) formatted else "$formatted hrs"
+                            } ?: "Calculando…"
+                        }
                         RouteTimeline(
-                            departure = "${draft.time} hrs",
+                            departure = departureLabel,
                             origin = draft.origin,
                             originDetail = draft.pickupReference.ifBlank { "Punto de partida seleccionado" },
                             arrival = arrivalLabel,

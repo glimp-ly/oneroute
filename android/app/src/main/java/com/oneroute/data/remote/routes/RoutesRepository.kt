@@ -48,17 +48,21 @@ class RoutesRepository(
      *  3. publica el viaje sobre esa ruta (POST trips).
      * Antes de llamar al backend comprueba que haya coordenadas.
      */
-    suspend fun publishTrip(draft: TripDraft): ApiResult<PublishedTripResult> {
+    suspend fun publishTrip(
+        draft: TripDraft,
+        immediateLocation: MapLatLng? = null
+    ): ApiResult<PublishedTripResult> {
         val rutaRequest = buildCreateRouteRequest(draft) ?: return missingRoutePoints()
 
-        // El backend tambien la rechaza, pero con un error de validacion generico.
         val ahora = now()
-        val salida = departureDateTime(draft.dateLabel, draft.time, ahora)
-        if (!salida.isAfter(ahora)) {
-            return failure(
-                code = "DEPARTURE_IN_PAST",
-                message = "La hora de salida ya pasó. Elige una hora más tarde o publica para mañana."
-            )
+        if (draft.isScheduled) {
+            val salida = departureDateTime(draft.dateLabel, draft.time, ahora)
+            if (!salida.isAfter(ahora)) {
+                return failure(
+                    code = "DEPARTURE_IN_PAST",
+                    message = "La hora de salida ya pasó. Elige una hora más tarde o publica para mañana."
+                )
+            }
         }
 
         val vehiculos = when (val result = safeApiCall(gson) { api.getDriverVehicles() }) {
@@ -76,9 +80,18 @@ class RoutesRepository(
             is ApiResult.Failure -> return result
         }
 
-        val salidaIso = departureIso(draft.dateLabel, draft.time, ahora)
+        val salidaIso = if (draft.isScheduled) departureIso(draft.dateLabel, draft.time, ahora) else null
+        val ubicacionConductor = immediateLocation?.let { PointDto(it.lat, it.lng, null) }
         return when (val result = safeApiCall(gson) {
-            api.createTrip(buildCreateTripRequest(draft, ruta.id, vehiculo.id, salidaIso))
+            api.createTrip(
+                buildCreateTripRequest(
+                    draft = draft,
+                    rutaId = ruta.id,
+                    vehiculoId = vehiculo.id,
+                    salidaIso = salidaIso,
+                    ubicacionConductor = ubicacionConductor
+                )
+            )
         }) {
             is ApiResult.Success -> ApiResult.Success(PublishedTripResult(route = ruta, trip = result.data))
             is ApiResult.Failure -> result

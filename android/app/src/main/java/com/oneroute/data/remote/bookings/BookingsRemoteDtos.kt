@@ -184,6 +184,13 @@ data class ReservationItemDto(
     @SerializedName("estado") val estado: String = "",
     @SerializedName("estado_viaje") val estadoViaje: String = "",
     @SerializedName("salida_programada_at") val salidaProgramadaAt: String = "",
+    @SerializedName("inicio_real_at") val inicioRealAt: String? = null,
+    @SerializedName("conductor_lat") val conductorLat: Double? = null,
+    @SerializedName("conductor_lng") val conductorLng: Double? = null,
+    @SerializedName("recogida_lat") val recogidaLat: Double? = null,
+    @SerializedName("recogida_lng") val recogidaLng: Double? = null,
+    @SerializedName("destino_lat") val destinoLat: Double? = null,
+    @SerializedName("destino_lng") val destinoLng: Double? = null,
     @SerializedName("nombre_recogida") val nombreRecogida: String = "",
     @SerializedName("nombre_destino") val nombreDestino: String = "",
     @SerializedName("distancia_reservada_km") val distanciaReservadaKm: Double = 0.0,
@@ -197,6 +204,8 @@ data class ReservationItemDto(
     @SerializedName("conductor") val conductor: TripDriverDto = TripDriverDto(),
     @SerializedName("vehiculo_resumen") val vehiculoResumen: String = ""
 )
+
+typealias MyReservationDto = ReservationItemDto
 
 data class PendingRequestItemDto(
     @SerializedName("id") val id: String = "",

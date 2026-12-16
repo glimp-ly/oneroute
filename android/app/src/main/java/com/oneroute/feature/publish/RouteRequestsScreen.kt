@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,12 +54,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.oneroute.data.remote.tracking.DeviceLocationHelper
+import kotlinx.coroutines.launch
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
 import com.oneroute.core.components.AppTopBar
@@ -418,9 +427,14 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
                 },
                 onRefreshVehicles = { routesController.refreshApprovedVehicles() },
                 onDismiss = { acceptTarget = null },
-                onSubmit = { dto ->
+                onSubmit = { dto, immediateLocation ->
                     acceptTarget = null
-                    routesController.acceptRouteRequest(target.id, dto)
+                    routesController.acceptRouteRequest(
+                        target.id,
+                        dto,
+                        scheduledAtIso = if (target.salidaDeseadaAt.isNullOrBlank()) null else target.salidaDeseadaAt,
+                        immediateLocation = immediateLocation
+                    )
                 }
             )
         }
@@ -535,6 +549,17 @@ private fun RouteRequestSummaryCard(
                     )
                 }
             }
+
+            StatusPill(
+                text = if (item.salidaDeseadaAt.isNullOrBlank()) {
+                    "Salida inmediata"
+                } else {
+                    formatDepartureBadge(item.salidaDeseadaAt, isImmediate = false)
+                },
+                container = if (item.salidaDeseadaAt.isNullOrBlank()) PrimaryContainer else SoftContainer,
+                content = if (item.salidaDeseadaAt.isNullOrBlank()) PrimaryBlueDark else TextSecondary,
+                icon = Icons.Rounded.Schedule
+            )
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(18.dp))
@@ -753,6 +778,9 @@ private fun CreateRouteRequestDialog(
     var seats by remember { mutableIntStateOf(1) }
     var selectedPayment by remember { mutableStateOf(PaymentKind.EFECTIVO) }
     var maxDetourText by remember { mutableStateOf("1.5") }
+    var isScheduled by remember { mutableStateOf(false) }
+    var dateLabel by remember { mutableStateOf("Hoy") }
+    var timeText by remember { mutableStateOf("19:00") }
     var notes by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -799,6 +827,50 @@ private fun CreateRouteRequestDialog(
                     keyboardType = KeyboardType.Decimal
                 )
 
+                Text("Horario de salida", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SelectChip(
+                        text = "Salir ahora",
+                        selected = !isScheduled,
+                        onClick = { isScheduled = false }
+                    )
+                    SelectChip(
+                        text = "Programar hora",
+                        selected = isScheduled,
+                        onClick = { isScheduled = true }
+                    )
+                }
+                if (!isScheduled) {
+                    Surface(color = PrimaryContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(16.dp))
+                            Text(
+                                "Salida inmediata: se activa apenas un conductor acepte la solicitud.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = PrimaryBlueDark
+                            )
+                        }
+                    }
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SelectChip("Hoy", dateLabel == "Hoy", { dateLabel = "Hoy" })
+                        SelectChip("Mañana", dateLabel == "Mañana", { dateLabel = "Mañana" })
+                        SelectChip("En 30 min", false, {
+                            val limaZone = ZoneId.of("America/Lima")
+                            val now = ZonedDateTime.now(limaZone)
+                            val target = now.plusMinutes(30)
+                            dateLabel = if (target.toLocalDate() == now.toLocalDate()) "Hoy" else "Mañana"
+                            timeText = target.format(DateTimeFormatter.ofPattern("HH:mm"))
+                        })
+                    }
+                    AppTextField(
+                        value = timeText,
+                        onValueChange = { timeText = it },
+                        label = "Hora deseada (HH:mm)",
+                        placeholder = "19:00"
+                    )
+                }
+
                 AppTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -823,6 +895,25 @@ private fun CreateRouteRequestDialog(
                     validationError = "El desvío máximo debe estar entre 0 y 10 km."
                     return@TextButton
                 }
+                var salidaDeseadaIso: String? = null
+                if (isScheduled) {
+                    val limaZone = ZoneId.of("America/Lima")
+                    val now = ZonedDateTime.now(limaZone)
+                    val parsedTime = runCatching {
+                        LocalTime.parse(timeText.trim(), DateTimeFormatter.ofPattern("H:mm"))
+                    }.getOrNull()
+                    if (parsedTime == null) {
+                        validationError = "Ingresa una hora valida en formato HH:mm."
+                        return@TextButton
+                    }
+                    val localDate = if (dateLabel == "Mañana") now.toLocalDate().plusDays(1) else now.toLocalDate()
+                    val zdt = ZonedDateTime.of(localDate, parsedTime, limaZone)
+                    if (!zdt.isAfter(now)) {
+                        validationError = "La hora programada debe ser futura."
+                        return@TextButton
+                    }
+                    salidaDeseadaIso = zdt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                }
 
                 onSubmit(
                     CreatePassengerRouteRequestDto(
@@ -832,6 +923,7 @@ private fun CreateRouteRequestDialog(
                         metodoPago = selectedPayment.wireCode,
                         desvioMaximoKm = maxDetour,
                         puntoModificacion = modPoint?.dto(),
+                        salidaDeseadaAt = salidaDeseadaIso,
                         observaciones = notes.trim().ifBlank { null }
                     )
                 )
@@ -938,8 +1030,12 @@ private fun AcceptRouteRequestDialog(
     onOpenWallet: () -> Unit,
     onRefreshVehicles: () -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (AcceptRouteRequestDto) -> Unit
+    onSubmit: (AcceptRouteRequestDto, MapLatLng?) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var submitting by remember { mutableStateOf(false) }
+    val isImmediateRequest = target.salidaDeseadaAt.isNullOrBlank()
     var selectedVehicleId by remember(vehicles) { mutableStateOf(vehicles.firstOrNull()?.id.orEmpty()) }
     val selectedVehicle = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
     val maxSeats = (selectedVehicle?.capacidadPasajeros ?: 4).coerceIn(1, 6)
@@ -964,6 +1060,25 @@ private fun AcceptRouteRequestDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
+
+                Surface(
+                    color = if (isImmediateRequest) PrimaryContainer else SoftContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = PrimaryBlueDark, modifier = Modifier.size(18.dp))
+                        Text(
+                            if (isImmediateRequest) {
+                                "Salida inmediata: sales ahi mismo al aceptar"
+                            } else {
+                                "Salida programada: ${formatDepartureBadge(target.salidaDeseadaAt, isImmediate = false)}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PrimaryBlueDark
+                        )
+                    }
+                }
 
                 if (hasInsufficientCommission) {
                     Surface(color = WarningContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1069,7 +1184,7 @@ private fun AcceptRouteRequestDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = selectedVehicle != null,
+                enabled = selectedVehicle != null && !submitting,
                 onClick = {
                     val vehId = selectedVehicle?.id
                     if (vehId.isNullOrBlank()) {
@@ -1086,19 +1201,32 @@ private fun AcceptRouteRequestDialog(
                         validationError = "Ingresa una tarifa válida mayor a S/ 0.00 PEN."
                         return@TextButton
                     }
-                    onSubmit(
-                        AcceptRouteRequestDto(
-                            vehiculoId = vehId,
-                            capacidadDisponible = availableSeats,
-                            desvioMaximoKm = detour,
-                            tipoTarifa = "por_km",
-                            tarifaKm = rateKm,
-                            observaciones = notes.trim().ifBlank { null }
-                        )
+                    val dto = AcceptRouteRequestDto(
+                        vehiculoId = vehId,
+                        capacidadDisponible = availableSeats,
+                        desvioMaximoKm = detour,
+                        tipoTarifa = "por_km",
+                        tarifaKm = rateKm,
+                        observaciones = notes.trim().ifBlank { null }
                     )
+                    if (isImmediateRequest) {
+                        submitting = true
+                        scope.launch {
+                            val gps = try {
+                                DeviceLocationHelper.getFreshLocation(context)
+                            } finally {
+                                submitting = false
+                            }
+                            val immediateLoc = gps?.let { MapLatLng(it.first, it.second) }
+                                ?: MapLatLng(target.origen.lat, target.origen.lng)
+                            onSubmit(dto, immediateLoc)
+                        }
+                    } else {
+                        onSubmit(dto, null)
+                    }
                 }
             ) {
-                Text("Crear viaje")
+                Text(if (submitting) "Ubicando..." else "Crear viaje")
             }
         },
         dismissButton = {

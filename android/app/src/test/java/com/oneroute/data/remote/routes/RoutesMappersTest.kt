@@ -46,7 +46,7 @@ class RoutesMappersTest {
 
     @Test
     fun buildCreateTripRequest_publicaPorAsientoConElPrecioDelConductor() {
-        val draft = TripDraft(seats = 3, pricePerSeat = 8, rules = setOf("Sin mascotas", "No fumar"), autoAccept = true)
+        val draft = TripDraft(seats = 3, pricePerSeat = 8, rules = setOf("Sin mascotas", "No fumar"), autoAccept = true, isScheduled = true)
 
         val request = buildCreateTripRequest(draft, "ruta-1", "vehiculo-1", "2026-12-02T18:30:00-05:00")
 

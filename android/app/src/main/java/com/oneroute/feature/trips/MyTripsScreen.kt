@@ -65,11 +65,15 @@ import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
 import com.oneroute.core.components.OutlinedPillButton
 import com.oneroute.core.components.PrimaryPillButton
-import com.oneroute.core.components.RouteTimeline
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.estimateDriverEtaMinutes
+import com.oneroute.core.maps.formatApproxDistance
+import com.oneroute.core.maps.formatDepartureBadge
+import com.oneroute.core.maps.haversineKm
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -77,6 +81,7 @@ import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.EcoContainer
 import com.oneroute.core.theme.EcoTeal
+import com.oneroute.core.theme.OutlineSoft
 import com.oneroute.core.theme.PrimaryBlue
 import com.oneroute.core.theme.PrimaryBlueDark
 import com.oneroute.core.theme.PrimaryContainer
@@ -94,6 +99,9 @@ import com.oneroute.data.model.ScheduledTrip
 import com.oneroute.data.model.TripRole
 import com.oneroute.data.remote.bookings.LocalBookingsController
 import com.oneroute.data.remote.routes.LocalRoutesController
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 
 @Composable
 fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator, focusedTripId: String? = null) {
@@ -273,17 +281,69 @@ fun MyTripsScreen(initialRole: Int, state: AppState, nav: AppNavigator, focusedT
                 }
 
                 filteredTrips.firstOrNull()?.let { next ->
+                    val gps = state.gpsSnapshot(next.id)
+                    val driverPt = gps?.let { MapLatLng(it.lat, it.lng) }
+                        ?: if (next.driverLat != null && next.driverLng != null) MapLatLng(next.driverLat, next.driverLng) else null
+                    val pickupPt = if (next.pickupLat != null && next.pickupLng != null) MapLatLng(next.pickupLat, next.pickupLng) else null
+                    val etaMin = estimateDriverEtaMinutes(driverPt, pickupPt)
+                    val isImmediateOrActive = next.isImmediate ||
+                        next.status.contains("curso", ignoreCase = true) ||
+                        next.tripStatus.contains("curso", ignoreCase = true)
+                    val effectiveResId = next.reservationId.ifBlank { next.id }
+                    val isBoarded = state.isDriverBoarded(effectiveResId)
+                    val isNextDriver = next.role == TripRole.DRIVER
+
+                    val minutesUntilDeparture = next.departureIso?.let { iso ->
+                        runCatching {
+                            ChronoUnit.MINUTES.between(Instant.now(), OffsetDateTime.parse(iso).toInstant())
+                        }.getOrNull()
+                    }
+                    val isImminent = minutesUntilDeparture != null && minutesUntilDeparture in 0..30
+
+                    val bannerTitle = when {
+                        isImmediateOrActive && isNextDriver -> "VIAJE EN CURSO"
+                        isImmediateOrActive && !isBoarded -> "CONDUCTOR EN CAMINO"
+                        isImmediateOrActive -> "VIAJE EN CURSO"
+                        isImminent -> "SALIDA INMINENTE"
+                        else -> "VIAJE PROGRAMADO"
+                    }
+                    val bannerPill = when {
+                        isImmediateOrActive && isNextDriver -> "En ruta ahora"
+                        isImmediateOrActive -> etaMin?.let { "Llega en $it min" } ?: "Salida ahora"
+                        else -> formatDepartureBadge(next.departureIso, next.isImmediate, next.tripStatus, etaMin)
+                    }
+                    val bannerSubtitle = when {
+                        isImmediateOrActive && isNextDriver -> "${next.origin} a ${next.destination} • Toca para abrir navegacion"
+                        isImmediateOrActive -> {
+                            val locStatus = when {
+                                driverPt != null && pickupPt != null -> "Conductor a ${formatApproxDistance(haversineKm(driverPt, pickupPt))}"
+                                driverPt != null -> "Ubicacion del conductor activa"
+                                else -> "Esperando ubicacion del conductor"
+                            }
+                            "$locStatus • Hacia ${next.destination}"
+                        }
+                        else -> "${next.origin} a ${next.destination} • Preparate en punto"
+                    }
+                    val bannerOnClick: () -> Unit = {
+                        when {
+                            isImmediateOrActive && isNextDriver -> nav.navigate(Route.LiveNavigation(next.id))
+                            isImmediateOrActive && !isBoarded -> nav.navigate(Route.MeetingPoint(next.id))
+                            isNextDriver -> nav.navigate(Route.ActiveTrip(next.id))
+                            else -> nav.navigate(Route.MeetingPoint(next.id))
+                        }
+                    }
+
                     item {
-                        AppCard(container = PrimaryContainer, corner = 20) {
+                        AppCard(onClick = bannerOnClick, container = PrimaryContainer, corner = 20) {
                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 IconBubble(Icons.Rounded.Schedule, size = 38, container = CardSurface, tint = PrimaryBlue)
                                 Column(Modifier.weight(1f)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("SALIDA INMINENTE", style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
-                                        StatusPill("En 2 horas", container = CardSurface, content = PrimaryBlue)
+                                        Text(bannerTitle, style = MaterialTheme.typography.labelSmall, color = PrimaryBlueDark)
+                                        StatusPill(bannerPill, container = CardSurface, content = PrimaryBlue)
                                     }
                                     Spacer(Modifier.height(2.dp))
-                                    Text("${next.origin} a ${next.destination} • Prepárate en punto", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                                    Text(bannerSubtitle, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                                 }
                             }
                         }
@@ -408,11 +468,19 @@ private fun ScheduledTripCard(
     onOpenChat: () -> Unit
 ) {
     val context = LocalContext.current
+    val isImmediateOrActive = trip.isImmediate ||
+        trip.status.contains("curso", ignoreCase = true) ||
+        trip.tripStatus.contains("curso", ignoreCase = true)
+    val topDateBadge = if (isImmediateOrActive) {
+        formatDepartureBadge(trip.departureIso, trip.isImmediate, trip.tripStatus)
+    } else {
+        trip.dateTag
+    }
     AppCard(corner = 24) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill(trip.dateTag, container = PrimaryContainer, content = PrimaryBlueDark)
+                    StatusPill(topDateBadge, container = PrimaryContainer, content = PrimaryBlueDark)
                     StatusPill(trip.seatInfo, container = SoftContainer, content = TextSecondary)
                 }
                 if (trip.role == TripRole.PASSENGER) {
@@ -432,14 +500,14 @@ private fun ScheduledTripCard(
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Box(Modifier.weight(1f)) {
-                    RouteTimeline(
-                        departure = trip.departure,
+                    ScheduledTripTimeline(
+                        departure = if (isImmediateOrActive) "Ahora" else trip.departure,
                         origin = trip.origin,
                         originDetail = trip.originDetail,
-                        arrival = trip.arrival,
+                        arrival = if (isImmediateOrActive) "En curso" else trip.arrival,
                         destination = trip.destination,
                         destinationDetail = trip.destinationDetail,
-                        duration = "${trip.durationMin} min"
+                        duration = if (trip.durationMin > 0) "${trip.durationMin} min" else null
                     )
                 }
             }
@@ -525,6 +593,45 @@ private fun ScheduledTripCard(
                         modifier = Modifier.weight(1f),
                         onClick = onOpenIncoming
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduledTripTimeline(
+    departure: String,
+    origin: String,
+    originDetail: String,
+    arrival: String,
+    destination: String,
+    destinationDetail: String,
+    duration: String? = null
+) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 6.dp)) {
+            Box(Modifier.size(12.dp).clip(CircleShape).background(PrimaryBlue))
+            Box(Modifier.width(2.dp).height(54.dp).background(OutlineSoft))
+            Box(Modifier.size(12.dp).clip(CircleShape).background(PrimaryBlueDark))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(departure, style = MaterialTheme.typography.titleLarge, color = TextPrimary, modifier = Modifier.weight(1f))
+                    if (duration != null) StatusPill(duration, container = SoftContainer, content = TextSecondary)
+                }
+                Text(origin, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                if (originDetail.isNotBlank() && originDetail != origin) {
+                    Text(originDetail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+            }
+            Column {
+                Text(arrival, style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                Text(destination, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                if (destinationDetail.isNotBlank() && destinationDetail != destination) {
+                    Text(destinationDetail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
             }
         }

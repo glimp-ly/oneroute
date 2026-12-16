@@ -767,4 +767,60 @@ class BookingsRepositoryTest {
         assertNull(mappedDetail.pickupDetourKm)
         assertNull(mappedDetail.dropoffDetourKm)
     }
+
+    @Test
+    fun myBookings_mapsImmediateTripDriverAndCoordinates() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "reservas": [
+                      {
+                        "id": "res-imm",
+                        "codigo": "IMM1",
+                        "viaje_id": "v-imm",
+                        "codigo_viaje": "RTIMM",
+                        "estado": "confirmada",
+                        "estado_viaje": "en_curso",
+                        "salida_programada_at": "2026-12-02T19:00:00-05:00",
+                        "inicio_real_at": "2026-12-02T18:55:00-05:00",
+                        "conductor_lat": -12.1150,
+                        "conductor_lng": -77.0310,
+                        "recogida_lat": -12.1191,
+                        "recogida_lng": -77.0290,
+                        "destino_lat": -12.0950,
+                        "destino_lng": -77.0220,
+                        "nombre_recogida": "Miraflores",
+                        "nombre_destino": "San Isidro",
+                        "distancia_reservada_km": 4.8,
+                        "asientos_reservados": 1,
+                        "precio_total": 16.0,
+                        "metodo_pago": "yape",
+                        "conductor": {"id": "d1", "nombre": "Carlos", "rating": 4.9, "total_viajes": 12, "verificado": true},
+                        "vehiculo_resumen": "Toyota Yaris • ABC-111"
+                      }
+                    ],
+                    "solicitudes_pendientes": []
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val res = repo.getMyBookings()
+        assertTrue(res is ApiResult.Success)
+        val trip = (res as ApiResult.Success).data.scheduledTrips.single()
+        assertTrue(trip.isImmediate)
+        assertEquals("en_curso", trip.tripStatus)
+        assertEquals("En curso", trip.status)
+        assertEquals("2026-12-02T19:00:00-05:00", trip.departureIso)
+        assertEquals(-12.1150, trip.driverLat!!, 0.0001)
+        assertEquals(-77.0310, trip.driverLng!!, 0.0001)
+        assertEquals(-12.1191, trip.pickupLat!!, 0.0001)
+        assertEquals(-77.0290, trip.pickupLng!!, 0.0001)
+        assertEquals(-12.0950, trip.dropoffLat!!, 0.0001)
+        assertEquals(-77.0220, trip.dropoffLng!!, 0.0001)
+    }
 }

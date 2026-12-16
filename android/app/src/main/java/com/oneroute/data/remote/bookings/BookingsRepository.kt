@@ -225,7 +225,7 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                 role = TripRole.PASSENGER,
                 dateTag = timeInfo.dateTag,
                 seatInfo = if (r.asientosReservados == 1) "1 asiento" else "${r.asientosReservados} asientos",
-                status = if (r.estado == "en_curso") "En curso" else "Confirmada",
+                status = if (r.estado == "en_curso" || r.estadoViaje.equals("en_curso", ignoreCase = true)) "En curso" else "Confirmada",
                 departure = timeInfo.hourMin,
                 arrival = addMinutes(timeInfo.hourMin, duration),
                 origin = r.nombreRecogida,
@@ -249,7 +249,16 @@ internal fun MyBookingsResponseDto.toDomain(): MyBookingsData {
                 seatsCount = r.asientosReservados,
                 pickupChangesUsed = r.cambiosRecogidaUsados,
                 destinationChangesUsed = r.cambiosDestinoUsados,
-                tripCode = r.codigoViaje.takeIf { it.isNotBlank() }
+                tripCode = r.codigoViaje.takeIf { it.isNotBlank() },
+                departureIso = r.salidaProgramadaAt.ifBlank { null },
+                isImmediate = (r.estado == "en_curso" || r.estadoViaje.equals("en_curso", ignoreCase = true) || r.inicioRealAt != null),
+                tripStatus = r.estadoViaje.ifBlank { r.estado },
+                pickupLat = r.recogidaLat,
+                pickupLng = r.recogidaLng,
+                dropoffLat = r.destinoLat,
+                dropoffLng = r.destinoLng,
+                driverLat = r.conductorLat,
+                driverLng = r.conductorLng
             )
         }
 

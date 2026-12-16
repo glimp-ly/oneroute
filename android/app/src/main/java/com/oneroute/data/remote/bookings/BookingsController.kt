@@ -334,7 +334,8 @@ class BookingsController(
         reservationId: String,
         newPickupText: String,
         reason: String,
-        onResult: (Boolean, String) -> Unit
+        onResult: (Boolean, String) -> Unit,
+        point: MapLatLng? = null
     ) {
         if (state.bookingsBusy) return
         scope.launch {
@@ -345,8 +346,14 @@ class BookingsController(
                 badge = "Modificacion"
             )
             try {
-                val point = LimaPlaceCatalog.resolve(newPickupText, LimaPlaceCatalog.defaultOrigin)
-                when (val res = repository.modifyPickup(reservationId, point, reason)) {
+                val resolvedPoint = point?.let {
+                    PointRequestDto(
+                        lat = it.lat,
+                        lng = it.lng,
+                        nombre = newPickupText.trim().ifBlank { "Punto de recogida" }
+                    )
+                } ?: LimaPlaceCatalog.resolve(newPickupText, LimaPlaceCatalog.defaultOrigin)
+                when (val res = repository.modifyPickup(reservationId, resolvedPoint, reason)) {
                     is ApiResult.Success -> {
                         syncMyBookingsInternal()
                         state.endBlockingOperation()
@@ -370,7 +377,8 @@ class BookingsController(
         reservationId: String,
         newDestinationText: String,
         reason: String,
-        onResult: (Boolean, String) -> Unit
+        onResult: (Boolean, String) -> Unit,
+        point: MapLatLng? = null
     ) {
         if (state.bookingsBusy) return
         scope.launch {
@@ -381,8 +389,14 @@ class BookingsController(
                 badge = "Modificacion"
             )
             try {
-                val point = LimaPlaceCatalog.resolve(newDestinationText, LimaPlaceCatalog.defaultDestination)
-                when (val res = repository.modifyDestination(reservationId, point, reason)) {
+                val resolvedPoint = point?.let {
+                    PointRequestDto(
+                        lat = it.lat,
+                        lng = it.lng,
+                        nombre = newDestinationText.trim().ifBlank { "Destino" }
+                    )
+                } ?: LimaPlaceCatalog.resolve(newDestinationText, LimaPlaceCatalog.defaultDestination)
+                when (val res = repository.modifyDestination(reservationId, resolvedPoint, reason)) {
                     is ApiResult.Success -> {
                         syncMyBookingsInternal()
                         state.endBlockingOperation()

@@ -46,7 +46,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,7 +71,14 @@ import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
 import com.oneroute.core.maps.LimaCoordinates
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.PublicMapsClient
 import com.oneroute.core.maps.TripRoadMap
+import com.oneroute.core.maps.estimateDriverEtaMinutes
+import com.oneroute.core.maps.formatApproxDistance
+import com.oneroute.core.maps.haversineKm
+import androidx.compose.material.icons.rounded.MyLocation
+import java.util.Locale
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -166,17 +175,48 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
     val totalDurationMin = (trip?.durationMin ?: 45).coerceAtLeast(1)
     val remainingMin = (totalDurationMin * (1f - progressFraction)).roundToInt().coerceAtLeast(0)
 
+    val driverPt = gpsSnapshot?.let { MapLatLng(it.lat, it.lng) }
+        ?: if (trip?.driverLat != null && trip.driverLng != null) MapLatLng(trip.driverLat, trip.driverLng) else null
+    val pickupPt = if (trip?.pickupLat != null && trip.pickupLng != null) MapLatLng(trip.pickupLat, trip.pickupLng) else null
+    val dropoffPt = if (trip?.dropoffLat != null && trip.dropoffLng != null) MapLatLng(trip.dropoffLat, trip.dropoffLng) else null
+
+    val approachingPickup = !isBoarded && !isTripStarted
+    val targetPt = if (approachingPickup) (pickupPt ?: dropoffPt) else (dropoffPt ?: pickupPt)
+    var liveDistKm by remember(driverPt, targetPt) { mutableStateOf<Double?>(null) }
+    var liveEtaMin by remember(driverPt, targetPt) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(driverPt, targetPt) {
+        if (driverPt != null && targetPt != null) {
+            liveDistKm = haversineKm(driverPt, targetPt)
+            liveEtaMin = estimateDriverEtaMinutes(driverPt, targetPt)
+            val res = runCatching { PublicMapsClient.shared.fetchRoute(driverPt, targetPt) }.getOrNull()
+            if (res != null && res.distanceKm > 0.0) {
+                liveDistKm = res.distanceKm
+                liveEtaMin = res.durationMin.coerceAtLeast(1)
+            }
+        } else {
+            liveDistKm = null
+            liveEtaMin = null
+        }
+    }
+
     val headlineStatusText = when {
         isTripCompleted -> "Viaje finalizado"
+        driverPt != null && targetPt != null && liveDistKm != null -> {
+            val eta = liveEtaMin ?: estimateDriverEtaMinutes(driverPt, targetPt) ?: 1
+            val targetLabel = if (approachingPickup) "a recogida" else "a destino"
+            "$eta min $targetLabel"
+        }
         gpsSnapshot != null -> if (remainingMin > 0) "$remainingMin min estimados" else "Llegando a destino"
-        state.isAuthenticated && !isTripStarted -> "Listo para iniciar"
+        state.isAuthenticated && !isTripStarted && trip?.isImmediate != true -> "Listo para iniciar"
         state.isAuthenticated -> "En ruta • Esperando GPS"
         else -> "$remainingMin min restantes"
     }
 
     val distanceSummaryText = when {
-        gpsSnapshot != null -> "GPS: %.4f, %.4f".format(gpsSnapshot.lat, gpsSnapshot.lng)
-        state.isAuthenticated -> if (isTripStarted) "Seguimiento activo" else "Duracion est. $totalDurationMin min"
+        isTripCompleted -> "Recorrido completado"
+        driverPt != null && targetPt != null && liveDistKm != null -> "${formatApproxDistance(liveDistKm!!)} restantes"
+        gpsSnapshot != null -> String.format(Locale.US, "GPS: %.4f, %.4f", gpsSnapshot.lat, gpsSnapshot.lng)
+        state.isAuthenticated -> if (isTripStarted || trip?.isImmediate == true) "Seguimiento activo" else "Duracion est. $totalDurationMin min"
         else -> "Duracion est. $totalDurationMin min"
     }
 
@@ -257,7 +297,7 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                     showSosDialog = false
                     coroutineScope.launch {
                         val loc = DeviceLocationHelper.getLastLocation(context)
-                        val fallback = LimaCoordinates.resolve(origin)
+                        val fallback = pickupPt ?: dropoffPt ?: LimaCoordinates.resolve(origin)
                         val lat = loc?.first ?: gpsSnapshot?.lat ?: fallback.lat
                         val lng = loc?.second ?: gpsSnapshot?.lng ?: fallback.lng
                         if (messagingController != null) {
@@ -332,19 +372,36 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                             )
                         }
 
+                        var recenterNonce by remember { mutableIntStateOf(0) }
                         TripRoadMap(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(132.dp)
+                                .height(220.dp)
                                 .clip(RoundedCornerShape(18.dp)),
                             progress = progressFraction,
                             tripId = targetTripId,
                             authenticated = state.isAuthenticated,
                             demoOrigin = origin,
                             demoDestination = destination,
-                            interactive = false
+                            driverLocation = driverPt,
+                            meetingPoint = pickupPt,
+                            destinationPoint = dropoffPt,
+                            centerTarget = driverPt ?: pickupPt ?: dropoffPt,
+                            interactive = true,
+                            recenterNonce = recenterNonce
                         ) {
                             Box(Modifier.matchParentSize().padding(10.dp)) {
+                                Surface(
+                                    onClick = { recenterNonce++ },
+                                    color = CardSurface.copy(alpha = 0.92f),
+                                    shape = CircleShape,
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                ) {
+                                    Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.MyLocation, contentDescription = "Centrar mapa", tint = PrimaryBlue, modifier = Modifier.size(18.dp))
+                                    }
+                                }
                                 Surface(
                                     onClick = { nav.navigate(Route.LiveNavigation(targetTripId)) },
                                     color = CardSurface.copy(alpha = 0.92f),
@@ -409,10 +466,18 @@ fun ActiveTripScreen(tripId: String, state: AppState, nav: AppNavigator) {
                                             style = MaterialTheme.typography.titleSmall,
                                             color = TextPrimary
                                         )
-                                        Text("$departure hrs", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                                        Text(
+                                            if (trip?.isImmediate == true) "Ahora" else "$departure hrs",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextMuted
+                                        )
                                     }
                                     Text(
-                                        if (isTripStarted) "Punto de partida inicial" else "Salida programada",
+                                        when {
+                                            isTripStarted -> "Punto de partida inicial"
+                                            trip?.isImmediate == true -> "Salida inmediata"
+                                            else -> "Salida programada"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
