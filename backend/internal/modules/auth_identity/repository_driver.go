@@ -130,7 +130,7 @@ func setDriverDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID, isAd
 	}
 	if _, err = tx.Exec(ctx, `
 		UPDATE perfil_conductor
-		SET estado=$2::varchar,aprobado_at=CASE WHEN $2='aprobado' THEN now() END
+		SET estado=$2::text,aprobado_at=CASE WHEN $2::text='aprobado' THEN now() END
 		WHERE id=$1`, profile, p.Estado); err != nil {
 		return uuid.Nil, err
 	}

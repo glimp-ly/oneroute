@@ -1089,10 +1089,10 @@ func (p *Port) retryPayment(ctx context.Context, pdb paymentDB, pagoID, userID u
 		finalMethod := effectivePaymentMethod(payment.MontoBilletera, digitalAmount, payment.MontoEfectivo)
 		if _, err := tx.Exec(ctx, `
 			UPDATE pago
-			SET estado = $2,
+			SET estado = $2::text,
 			    metodo_final = $3,
 			    monto_digital = $4::numeric(12,2),
-			    confirmado_at = CASE WHEN $2 = 'pagado' THEN NOW() ELSE NULL END,
+			    confirmado_at = CASE WHEN $2::text = 'pagado' THEN NOW() ELSE NULL END,
 			    updated_at = NOW()
 			WHERE id = $1
 		`, pagoID, newState, finalMethod, moneyString(digitalAmount)); err != nil {

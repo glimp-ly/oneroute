@@ -50,7 +50,7 @@ func saveVerification(ctx context.Context, tx pgx.Tx, user uuid.UUID, p identity
 	err := tx.QueryRow(ctx, `
 		INSERT INTO verificacion_identidad(usuario_id,tipo_documento,numero_documento,pais_emisor_id,proveedor,referencia_proveedor,estado,motivo_rechazo,verificado_at,asignado_a,asignado_at)
 		VALUES($1,'DNI',$2,(SELECT id FROM pais
-		WHERE codigo_iso2='PE'),$3,$4,$5::varchar,NULLIF($6,''),CASE WHEN $5='aprobado' THEN now() END,$7,CASE WHEN $7::uuid IS NOT NULL THEN now() ELSE NULL END)
+		WHERE codigo_iso2='PE'),$3,$4,$5::text,NULLIF($6,''),CASE WHEN $5::text='aprobado' THEN now() END,$7,CASE WHEN $7::uuid IS NOT NULL THEN now() ELSE NULL END)
 		RETURNING id, created_at`, user, p.Numero, result.Provider, result.Reference, result.Status, result.RejectionReason, reviewerID).Scan(id, &meta.CreatedAt)
 	if err != nil {
 		return meta, err
@@ -103,8 +103,8 @@ func setVerificationDecision(ctx context.Context, tx pgx.Tx, id, actor uuid.UUID
 	}
 	if _, err = tx.Exec(ctx, `
 		UPDATE verificacion_identidad
-		SET estado=$2::varchar,revisado_por=$3,motivo_rechazo=CASE WHEN $2='rechazado' THEN $4 END,
-		verificado_at=CASE WHEN $2='aprobado' THEN now() END,
+		SET estado=$2::text,revisado_por=$3,motivo_rechazo=CASE WHEN $2::text='rechazado' THEN $4 END,
+		verificado_at=CASE WHEN $2::text='aprobado' THEN now() END,
 		asignado_a=COALESCE(asignado_a,$3),asignado_at=COALESCE(asignado_at,now()),updated_at=now()
 		WHERE id=$1`, id, p.Estado, actor, p.Motivo); err != nil {
 		return err

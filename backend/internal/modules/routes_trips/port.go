@@ -204,9 +204,9 @@ func (a *TripAdapter) TransitionTripState(ctx context.Context, tx pgx.Tx, viajeI
 
 	_, err = tx.Exec(ctx, `
 		UPDATE viaje
-		SET estado = $3,
-		    inicio_real_at = CASE WHEN $3 = 'en_curso' THEN COALESCE(inicio_real_at, NOW()) ELSE inicio_real_at END,
-		    finalizado_at  = CASE WHEN $3 = 'completado' THEN COALESCE(finalizado_at, NOW()) ELSE finalizado_at END,
+		SET estado = $3::text,
+		    inicio_real_at = CASE WHEN $3::text = 'en_curso' THEN COALESCE(inicio_real_at, NOW()) ELSE inicio_real_at END,
+		    finalizado_at  = CASE WHEN $3::text = 'completado' THEN COALESCE(finalizado_at, NOW()) ELSE finalizado_at END,
 		    updated_at = NOW()
 		WHERE id = $1 AND conductor_id = $2
 	`, viajeID, driverID, toState)
