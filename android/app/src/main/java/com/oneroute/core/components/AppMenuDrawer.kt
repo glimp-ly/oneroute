@@ -121,7 +121,6 @@ fun AppMenuDrawerContent(
                 current == Route.Search
             } else {
                 current == Route.CreateTrip ||
-                    current == Route.MapPointPicker ||
                     current == Route.PublishPreview ||
                     current is Route.PublishConfirmation ||
                     current == Route.VehicleRegistration ||

@@ -76,7 +76,8 @@ interface RoutesApi {
         @Query("dest_lng") destLng: Double? = null,
         @Query("radius_km") radiusKm: Double? = null,
         @Query("page") page: Int? = null,
-        @Query("limit") limit: Int? = null
+        @Query("limit") limit: Int? = null,
+        @Query("driver_path") driverPath: String? = null
     ): Response<ApiResponse<List<RouteRequestSummaryDto>>>
 
     @GET("route-requests/{id}")

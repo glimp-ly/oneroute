@@ -18,7 +18,6 @@ sealed interface Route {
     data class TripDetail(val tripId: String) : Route
 
     data object CreateTrip : Route
-    data object MapPointPicker : Route
     data object PublishPreview : Route
     data class PublishConfirmation(val tripCode: String) : Route
     data object RouteRequests : Route

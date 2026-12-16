@@ -1,6 +1,7 @@
 package com.oneroute.data.remote.routes
 
 import com.google.gson.Gson
+import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.network.ApiError
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.safeApiCall
@@ -123,7 +124,8 @@ class RoutesRepository(
         destLng: Double? = null,
         radiusKm: Double? = null,
         page: Int? = null,
-        limit: Int? = null
+        limit: Int? = null,
+        driverPath: List<MapLatLng> = emptyList()
     ): ApiResult<List<RouteRequestSummaryDto>> = safeApiCall(gson) {
         api.listRouteRequests(
             mine = if (mine) true else null,
@@ -132,6 +134,7 @@ class RoutesRepository(
             destLat = destLat,
             destLng = destLng,
             radiusKm = radiusKm,
+            driverPath = encodeDriverPath(driverPath),
             page = page,
             limit = limit
         )

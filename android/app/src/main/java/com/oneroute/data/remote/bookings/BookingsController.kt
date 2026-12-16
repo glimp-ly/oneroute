@@ -87,17 +87,19 @@ class BookingsController(
             state.finishSectionLoad(section, markLoaded = true)
             return
         }
-        val filterChanged = section == DataSection.SEARCH_TRIPS && lastSearchSignature != null && lastSearchSignature != signature
         lastSearchSignature = signature
         lastSearchCompletedAtMs = 0L
-        val shouldForce = forceSkeleton || filterChanged
+        if (searchJob?.isActive == true && activeSearchSection != section) {
+            activeSearchSection?.let { state.finishSectionLoad(it, markLoaded = false) }
+        }
         searchJob?.cancel()
         activeSearchSignature = signature
         activeSearchSection = section
+        val userId = state.remoteUserId
         searchJob = scope.launch {
             val currentJob = coroutineContext[Job]
             var succeeded = false
-            state.beginSectionLoad(section, forceSkeleton = shouldForce)
+            state.beginSectionLoad(section, forceSkeleton = forceSkeleton)
             state.updateBookingsBusy(true)
             state.updateBookingsError(null)
             try {
@@ -109,7 +111,10 @@ class BookingsController(
                 val origin = if (applySpatial) resolvedOrigin else null
                 val destination = if (applySpatial) resolvedDestination else null
 
-                when (val res = repository.searchTrips(origin, destination, seats.coerceAtLeast(1), dateIso)) {
+                val res = repository.searchTrips(origin, destination, seats.coerceAtLeast(1), dateIso)
+                if (activeSearchSignature != signature || userId != state.remoteUserId ||
+                    pickupPin != state.searchPickup || dropoffPin != state.searchDropoff) return@launch
+                when (res) {
                     is ApiResult.Success -> {
                         state.applyRemoteAvailableTrips(res.data)
                         succeeded = true
@@ -150,7 +155,14 @@ class BookingsController(
         }
     }
 
-    fun loadTripDetail(tripId: String, onLoaded: (TripDetailDto) -> Unit = {}) {
+    fun loadTripDetail(
+        tripId: String,
+        onError: (String) -> Unit = {},
+        onLoaded: (TripDetailDto) -> Unit = {}
+    ) {
+        val userId = state.remoteUserId
+        val pickup = state.searchPickup
+        val dropoff = state.searchDropoff
         scope.launch {
             val needSkeleton = state.availableTrip(tripId) == null
             var succeeded = !needSkeleton
@@ -158,6 +170,8 @@ class BookingsController(
             try {
                 when (val res = repository.getTripDetail(tripId)) {
                     is ApiResult.Success -> {
+                        if (userId != state.remoteUserId || pickup != state.searchPickup ||
+                            dropoff != state.searchDropoff) return@launch
                         val detail = res.data
                         state.upsertRemoteAvailableTrip(detail.toAvailableTrip())
                         state.setTripAttemptsUsed(tripId, detail.intentosConsumidos)
@@ -165,7 +179,7 @@ class BookingsController(
                         state.finishSectionLoad(DataSection.TRIP_DETAIL, markLoaded = true)
                         onLoaded(detail)
                     }
-                    is ApiResult.Failure -> Unit
+                    is ApiResult.Failure -> onError(res.error.message)
                 }
             } finally {
                 state.finishSectionLoad(DataSection.TRIP_DETAIL, markLoaded = succeeded)

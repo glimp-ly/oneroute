@@ -92,7 +92,8 @@ fun buildCreateTripRequest(
     equipajePermitido = draft.luggage.trim().take(MAX_LUGGAGE).ifBlank { null },
     reglasAbordo = draft.rules.sorted(),
     aceptaReservas = draft.acceptsNewBookings,
-    aceptacionAutomatica = draft.autoAccept
+    aceptacionAutomatica = draft.autoAccept,
+    observaciones = draft.pickupReference.trim().ifEmpty { null }
 )
 
 /** Primer vehiculo aprobado con asientos suficientes para el viaje. */

@@ -4,10 +4,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.network.ApiResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -16,6 +18,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.conflate
 import com.oneroute.core.network.RealtimeWebSocketClient
+
+/** La ruta del conductor admite solicitudes de tramos intermedios, no solo viajes de extremo a extremo. */
+internal data class OpenRouteFilter(
+    val origin: MapLatLng? = null,
+    val destination: MapLatLng? = null,
+    val radiusKm: Double = 1.5,
+    val driverPath: List<MapLatLng> = emptyList()
+)
 
 /** Controlador del Modulo 2 disponible para las pantallas Compose. Null en previews. */
 val LocalRoutesController = staticCompositionLocalOf<RoutesController?> { null }
@@ -48,7 +58,18 @@ class RoutesController(
     suspend fun previewPoints(body: PreviewRouteRequestDto) = repository.previewPoints(body)
 
     // La pantalla mantiene la suscripción solo mientras está visible.
-    suspend fun observeRequests() {
+    internal suspend fun observeRequests(filter: OpenRouteFilter) {
+        if (requestOwner != state.remoteUserId) {
+            requestOwner = state.remoteUserId
+            openRouteRequests = emptyList()
+            myRouteRequests = emptyList()
+            lastRouteAcceptResult = null
+            driverApprovedVehicles = emptyList()
+        }
+        if (requestFilter != filter) {
+            openRouteRequests = emptyList()
+            requestFilter = filter
+        }
         val room = "route_requests"
         socket?.subscribe(room)
         try {
@@ -71,25 +92,25 @@ class RoutesController(
         lastRouteAcceptResult = null
     }
 
-    fun refreshRouteRequests(
-        originLat: Double? = null,
-        originLng: Double? = null,
-        destLat: Double? = null,
-        destLng: Double? = null,
-        radiusKm: Double? = null
-    ) {
-        scope.launch {
+    private var requestOwner: String? = null
+    private var requestFilter = OpenRouteFilter()
+    private var refreshJob: Job? = null
+
+    fun refreshRouteRequests() {
+        refreshJob?.cancel()
+        refreshJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             routeRequestsBusy = true
             routeRequestsError = null
             try {
-                reloadRouteRequests(originLat, originLng, destLat, destLng, radiusKm)
-                if (state.driverModeEnabled && state.canUseDriverMode) {
+                reloadRouteRequests()
+                if (state.driverModeEnabled && state.canUseDriverMode && driverApprovedVehicles.isEmpty()) {
                     loadApprovedVehicles()
                 }
             } finally {
-                routeRequestsBusy = false
+                if (refreshJob === coroutineContext[Job]) routeRequestsBusy = false
             }
         }
+        refreshJob?.start()
     }
 
     fun refreshApprovedVehicles() {
@@ -111,23 +132,20 @@ class RoutesController(
 
     private var refreshVersion = 0L
 
-    private suspend fun reloadRouteRequests(
-        originLat: Double? = null,
-        originLng: Double? = null,
-        destLat: Double? = null,
-        destLng: Double? = null,
-        radiusKm: Double? = null
-    ) {
+    private suspend fun reloadRouteRequests() {
         val version = ++refreshVersion
+        val filter = requestFilter
+        val userId = state.remoteUserId
         coroutineScope {
             val openDeferred = async {
                 repository.listRouteRequests(
                     mine = false,
-                    originLat = originLat,
-                    originLng = originLng,
-                    destLat = destLat,
-                    destLng = destLng,
-                    radiusKm = radiusKm
+                    originLat = filter.origin?.lat,
+                    originLng = filter.origin?.lng,
+                    destLat = filter.destination?.lat,
+                    destLng = filter.destination?.lng,
+                    radiusKm = filter.radiusKm,
+                    driverPath = filter.driverPath
                 )
             }
             val mineDeferred = async {
@@ -135,7 +153,7 @@ class RoutesController(
             }
             val openResult = openDeferred.await()
             val mineResult = mineDeferred.await()
-            if (version != refreshVersion || !state.isAuthenticated) return@coroutineScope
+            if (version != refreshVersion || userId != state.remoteUserId || !state.isAuthenticated) return@coroutineScope
             when (openResult) {
                 is ApiResult.Success -> openRouteRequests = openResult.data
                 is ApiResult.Failure -> routeRequestsError = openResult.error.message

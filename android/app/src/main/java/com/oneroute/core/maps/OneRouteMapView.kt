@@ -2,6 +2,7 @@ package com.oneroute.core.maps
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -196,9 +198,9 @@ fun OneRouteMapView(
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 4.0
             maxZoomLevel = 19.0
-            controller.setZoom(zoomLevel)
             val initialPoint = centerTarget ?: origin
             controller.setCenter(GeoPoint(initialPoint.lat, initialPoint.lng))
+            controller.setZoom(zoomLevel)
         }
     }
 
@@ -217,20 +219,28 @@ fun OneRouteMapView(
         }
     }
 
+    var suppressProgrammaticCamera by remember { mutableStateOf(false) }
+    var suppressCenterEventsUntilElapsedMs by remember { mutableLongStateOf(0L) }
+
     DisposableEffect(mapView, pickerMode) {
         if (!pickerMode) {
             onDispose { }
         } else {
             val listener = object : MapListener {
-                override fun onScroll(event: ScrollEvent?): Boolean {
+                private fun notifyCenterIfUserAction() {
+                    if (suppressProgrammaticCamera) return
+                    if (SystemClock.uptimeMillis() < suppressCenterEventsUntilElapsedMs) return
                     val center = mapView.mapCenter
                     currentOnCenterChanged?.invoke(MapLatLng(center.latitude, center.longitude))
+                }
+
+                override fun onScroll(event: ScrollEvent?): Boolean {
+                    notifyCenterIfUserAction()
                     return false
                 }
 
                 override fun onZoom(event: ZoomEvent?): Boolean {
-                    val center = mapView.mapCenter
-                    currentOnCenterChanged?.invoke(MapLatLng(center.latitude, center.longitude))
+                    notifyCenterIfUserAction()
                     return false
                 }
             }
@@ -282,6 +292,11 @@ fun OneRouteMapView(
                 view.setMultiTouchControls(interactive)
                 if (interactive) {
                     view.setOnTouchListener { v, event ->
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN,
+                            MotionEvent.ACTION_POINTER_DOWN,
+                            MotionEvent.ACTION_MOVE -> suppressCenterEventsUntilElapsedMs = 0L
+                        }
                         v.parent?.requestDisallowInterceptTouchEvent(
                             event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
                         )
@@ -398,10 +413,11 @@ fun OneRouteMapView(
                     view.invalidate()
                 }
 
+                val markerPoints = markers.map { it.point }
                 val desiredCameraKey = when {
                     pickerMode -> "picker:${centerTarget?.lat},${centerTarget?.lng}"
-                    routePoints.size >= 2 -> "route:${routePoints.hashCode()}"
-                    markers.isNotEmpty() -> "markers:${markers.hashCode()}"
+                    routePoints.size >= 2 -> "route:${routePoints.hashCode()}:${markerPoints.hashCode()}"
+                    markers.isNotEmpty() -> "markers:${markerPoints.hashCode()}"
                     else -> "single:${(centerTarget ?: origin).lat},${(centerTarget ?: origin).lng}"
                 }
 
@@ -409,25 +425,33 @@ fun OneRouteMapView(
                 if (shouldMoveCamera) {
                     lastCameraKey = desiredCameraKey
                     lastRecenterNonce = recenterNonce
+                    suppressCenterEventsUntilElapsedMs = SystemClock.uptimeMillis() + 350L
                     view.post {
+                        if (lastCameraKey != desiredCameraKey || lastRecenterNonce != recenterNonce) return@post
                         val geoToFit = when {
                             pickerMode -> emptyList()
-                            routePoints.size >= 2 -> routePoints.map { GeoPoint(it.lat, it.lng) }
+                            routePoints.size >= 2 -> (routePoints + markerPoints).map { GeoPoint(it.lat, it.lng) }
                             markers.isNotEmpty() -> markers.map { GeoPoint(it.point.lat, it.point.lng) }
                             else -> emptyList()
                         }
 
-                        if (geoToFit.size >= 2 && hasSpread(geoToFit) && view.width > 0 && view.height > 0) {
-                            val box = BoundingBox.fromGeoPointsSafe(geoToFit)
-                            view.zoomToBoundingBox(box, false, (32 * context.resources.displayMetrics.density).roundToInt().coerceAtMost(view.height / 4))
-                        } else {
-                            val target = when {
-                                pickerMode -> centerTarget ?: origin
-                                markers.size == 1 -> markers.first().point
-                                else -> centerTarget ?: origin
+                        suppressProgrammaticCamera = true
+                        suppressCenterEventsUntilElapsedMs = SystemClock.uptimeMillis() + 250L
+                        try {
+                            if (geoToFit.size >= 2 && hasSpread(geoToFit) && view.width > 0 && view.height > 0) {
+                                val box = BoundingBox.fromGeoPointsSafe(geoToFit)
+                                view.zoomToBoundingBox(box, false, (32 * context.resources.displayMetrics.density).roundToInt().coerceAtMost(view.height / 4))
+                            } else {
+                                val target = when {
+                                    pickerMode -> centerTarget ?: origin
+                                    markers.size == 1 -> markers.first().point
+                                    else -> centerTarget ?: origin
+                                }
+                                view.controller.setCenter(GeoPoint(target.lat, target.lng))
+                                view.controller.setZoom(zoomLevel)
                             }
-                            view.controller.setZoom(zoomLevel)
-                            view.controller.setCenter(GeoPoint(target.lat, target.lng))
+                        } finally {
+                            suppressProgrammaticCamera = false
                         }
                     }
                 }

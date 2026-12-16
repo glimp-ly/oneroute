@@ -2,6 +2,7 @@ package com.oneroute.data.remote.bookings
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.InMemoryTokenStore
 import com.oneroute.core.network.NetworkModule
@@ -666,5 +667,104 @@ class BookingsRepositoryTest {
         assertEquals("Plin", bookings.passengerRequests[0].paymentMethod)
         assertEquals("Bim", bookings.passengerRequests[1].paymentMethod)
         assertEquals("Efectivo", bookings.passengerRequests[2].paymentMethod)
+    }
+
+    @Test
+    fun searchTripsAndTripDetail_mapRoadAndDetourFieldsFromDto() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": [
+                    {
+                      "viaje_id": "v-geo",
+                      "codigo": "RTGEO1",
+                      "estado": "publicado",
+                      "origen_nombre": "Miraflores",
+                      "destino_nombre": "San Isidro",
+                      "salida_programada_at": "2026-12-02T18:30:00-05:00",
+                      "capacidad_total": 4,
+                      "asientos_disponibles": 3,
+                      "precio_asiento_completo": 15.0,
+                      "desvio_recogida_km": 0.35,
+                      "desvio_destino_km": 0.42,
+                      "desvio_maximo_km": 1.5,
+                      "ruta_operativa_geojson": {
+                        "type": "LineString",
+                        "coordinates": [
+                          [-77.0290, -12.1191],
+                          [-77.0250, -12.1050],
+                          [-77.0220, -12.0950]
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "success": true,
+                  "data": {
+                    "viaje_id": "v-geo",
+                    "codigo": "RTGEO1",
+                    "estado": "publicado",
+                    "origen_nombre": "Miraflores",
+                    "destino_nombre": "San Isidro",
+                    "salida_programada_at": "2026-12-02T18:30:00-05:00",
+                    "capacidad_total": 4,
+                    "asientos_disponibles": 3,
+                    "precio_asiento_completo": 15.0,
+                    "desvio_maximo_km": 2.2,
+                    "distancia_operativa_km": 4.8,
+                    "ruta_operativa_geojson": {
+                      "type": "LineString",
+                      "coordinates": [
+                        [-77.0290, -12.1191],
+                        [-77.0220, -12.0950]
+                      ]
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val searchRes = repo.searchTrips(
+            origin = LimaPlaceCatalog.defaultOrigin,
+            destination = LimaPlaceCatalog.defaultDestination,
+            seats = 1
+        )
+        assertTrue(searchRes is ApiResult.Success)
+        val searchTrip = (searchRes as ApiResult.Success).data.single()
+        assertEquals(
+            listOf(
+                MapLatLng(-12.1191, -77.0290),
+                MapLatLng(-12.1050, -77.0250),
+                MapLatLng(-12.0950, -77.0220)
+            ),
+            searchTrip.road
+        )
+        assertEquals(1.5, searchTrip.maxDetourKm!!, 0.001)
+        assertEquals(0.35, searchTrip.pickupDetourKm!!, 0.001)
+        assertEquals(0.42, searchTrip.dropoffDetourKm!!, 0.001)
+
+        val detailRes = repo.getTripDetail("v-geo")
+        assertTrue(detailRes is ApiResult.Success)
+        val mappedDetail = (detailRes as ApiResult.Success).data.toAvailableTrip()
+        assertEquals(
+            listOf(
+                MapLatLng(-12.1191, -77.0290),
+                MapLatLng(-12.0950, -77.0220)
+            ),
+            mappedDetail.road
+        )
+        assertEquals(2.2, mappedDetail.maxDetourKm!!, 0.001)
+        assertNull(mappedDetail.pickupDetourKm)
+        assertNull(mappedDetail.dropoffDetourKm)
     }
 }

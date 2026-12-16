@@ -49,7 +49,6 @@ import com.oneroute.feature.profile.ProfileScreen
 import com.oneroute.feature.profile.VehicleRegistrationScreen
 import com.oneroute.feature.profile.WalletPaymentsScreen
 import com.oneroute.feature.publish.CreateTripScreen
-import com.oneroute.feature.publish.MapPointPickerScreen
 import com.oneroute.feature.publish.PublishConfirmationScreen
 import com.oneroute.feature.publish.PublishPreviewScreen
 import com.oneroute.feature.publish.RouteRequestsScreen
@@ -204,9 +203,6 @@ private fun RouteContent(route: Route, state: AppState, nav: AppNavigator) {
         Route.CreateTrip -> {
             if (state.canUseDriverMode) CreateTripScreen(state, nav) else VehicleRegistrationScreen(state, nav)
         }
-        Route.MapPointPicker -> {
-            if (state.canUseDriverMode) MapPointPickerScreen(state, nav) else VehicleRegistrationScreen(state, nav)
-        }
         Route.PublishPreview -> {
             if (state.canUseDriverMode) PublishPreviewScreen(state, nav) else VehicleRegistrationScreen(state, nav)
         }
@@ -271,7 +267,7 @@ private fun Route.skeletonVariant(): SkeletonVariant? = when (this) {
     Route.Search -> SkeletonVariant.SEARCH
     is Route.MyTrips -> SkeletonVariant.TRIPS
     Route.Profile, is Route.ProfileUpdate -> SkeletonVariant.PROFILE
-    is Route.TripDetail, Route.MapPointPicker, Route.PublishPreview, is Route.PublishConfirmation,
+    is Route.TripDetail, Route.PublishPreview, is Route.PublishConfirmation,
     is Route.MeetingPoint, is Route.ActiveTrip, is Route.LiveNavigation, is Route.TripSummary,
     Route.WalletPayments -> SkeletonVariant.DETAIL
     Route.TripHistory, Route.MessagesInbox, Route.Notifications, Route.RouteRequests,

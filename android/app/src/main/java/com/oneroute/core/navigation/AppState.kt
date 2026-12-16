@@ -265,6 +265,9 @@ class AppState {
         loadingSections = emptySet()
         loadedSections = emptySet()
         activeBlockingOperation = null
+        selectSearchPoints(null, null)
+        searchPassengers = 1
+        tripDraft = TripDraft()
         searchDateIndex = 0
     }
 
@@ -343,7 +346,13 @@ class AppState {
 
     fun upsertRemoteAvailableTrip(trip: AvailableTrip) {
         availableTrips = if (availableTrips.any { it.id == trip.id }) {
-            availableTrips.map { if (it.id == trip.id) trip else it }
+            availableTrips.map { match ->
+                if (match.id != trip.id) match
+                else trip.copy(
+                    pickupDetourKm = trip.pickupDetourKm ?: match.pickupDetourKm,
+                    dropoffDetourKm = trip.dropoffDetourKm ?: match.dropoffDetourKm
+                )
+            }
         } else {
             listOf(trip) + availableTrips
         }

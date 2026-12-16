@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -32,7 +33,7 @@ import com.oneroute.data.remote.routes.PreviewRouteRequestDto
 import com.oneroute.data.remote.tracking.DeviceLocationHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Job
 import java.util.Locale
 
 fun RouteStop.dto() = PointDto(point.lat, point.lng, name.take(120))
@@ -77,6 +78,17 @@ fun TripRoadMap(
 
 @Composable
 fun PointField(label: String, stop: RouteStop, road: List<MapLatLng> = emptyList(), onPick: (RouteStop) -> Unit) {
+    PointField(label, stop, road, locateOnOpen = false, onPick = onPick)
+}
+
+@Composable
+fun PointField(
+    label: String,
+    stop: RouteStop,
+    road: List<MapLatLng>,
+    locateOnOpen: Boolean,
+    onPick: (RouteStop) -> Unit
+) {
     var picking by remember { mutableStateOf(false) }
     Surface(onClick = { picking = true }, shape = RoundedCornerShape(16.dp), color = SoftContainer) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -88,7 +100,7 @@ fun PointField(label: String, stop: RouteStop, road: List<MapLatLng> = emptyList
         }
     }
     if (picking) {
-        PointPicker(label, stop, road, { picking = false }) {
+        PointPicker(label, stop, road, { picking = false }, locateOnOpen = locateOnOpen) {
             onPick(it)
             picking = false
         }
@@ -101,41 +113,91 @@ fun PointPicker(
     initial: RouteStop,
     road: List<MapLatLng>,
     dismiss: () -> Unit,
+    locateOnOpen: Boolean = false,
     confirm: (RouteStop) -> Unit
 ) {
     var target by remember { mutableStateOf(initial.point) }
     var center by remember { mutableStateOf(target) }
     var query by remember { mutableStateOf("") }
     var name by remember { mutableStateOf(initial.name) }
-    var busy by remember { mutableStateOf(false) }
+    var pointSelected by remember { mutableStateOf(initial.name.isNotBlank() || road.isNotEmpty()) }
+    var locateJob by remember { mutableStateOf<Job?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var reverseJob by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var nonce by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    fun move(point: MapLatLng, address: String) {
+    val busy = locateJob != null || searchJob != null
+    fun move(point: MapLatLng, address: String, newNotice: String? = null) {
+        reverseJob?.cancel()
         target = point
         center = point
         name = address
+        pointSelected = true
         nonce++
         error = null
+        notice = newNotice
+    }
+    fun launchTracked(
+        assign: (Job?) -> Unit,
+        current: () -> Job?,
+        block: suspend () -> Unit
+    ) {
+        locateJob?.cancel()
+        searchJob?.cancel()
+        reverseJob?.cancel()
+        error = null
+        notice = null
+        lateinit var job: Job
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                block()
+            } finally {
+                if (current() === job) assign(null)
+            }
+        }
+        assign(job)
+        job.start()
     }
     fun locate() {
-        busy = true
-        scope.launch {
-            val gps = withTimeoutOrNull(8000) { DeviceLocationHelper.getFreshLocation(context) }
-            busy = false
-            if (gps != null) move(MapLatLng(gps.first, gps.second), "Mi ubicación")
-            else error = "No se obtuvo la ubicación. Puedes mover el mapa."
+        if (!DeviceLocationHelper.isLocationEnabled(context)) {
+            error = "Activa la ubicación del dispositivo o elige el punto en el mapa."
+            return
+        }
+        launchTracked({ locateJob = it }, { locateJob }) {
+            val gps = DeviceLocationHelper.getFreshLocation(context, forPicker = true)
+            if (gps != null) {
+                val locationNotice = if (DeviceLocationHelper.hasPreciseLocation(context)) {
+                    "Ubicación actual. Ajusta el pin si es necesario."
+                } else {
+                    "Ubicación aproximada. Ajusta el pin antes de confirmar."
+                }
+                move(MapLatLng(gps.first, gps.second), "", locationNotice)
+                query = ""
+            } else error = "No se obtuvo una ubicación reciente. Reintenta o mueve el mapa."
         }
     }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (it.values.any { allowed -> allowed }) locate() else error = "Elige el punto moviendo el mapa."
+        if (DeviceLocationHelper.hasLocationPermission(context)) locate()
+        else error = "Sin permiso de ubicación. Busca una dirección o mueve el mapa."
     }
-    LaunchedEffect(center) {
-        if (haversineKm(center, target) < 0.01 && name.isNotBlank()) return@LaunchedEffect
-        name = ""
-        delay(1100)
-        name = PublicMapsClient.shared.reverseGeocode(center)?.shortAddress.orEmpty()
+    LaunchedEffect(Unit) {
+        if (locateOnOpen && DeviceLocationHelper.hasLocationPermission(context)) locate()
+    }
+    LaunchedEffect(center, nonce, busy, pointSelected) {
+        if (!pointSelected || busy || name.isNotBlank()) return@LaunchedEffect
+        val point = center
+        val job = coroutineContext[Job]
+        reverseJob = job
+        try {
+            delay(1100)
+            val resolved = PublicMapsClient.shared.reverseGeocode(point)
+            if (center == point && name.isBlank()) name = resolved?.shortAddress.orEmpty()
+        } finally {
+            if (reverseJob === job) reverseJob = null
+        }
     }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val keyboard = LocalSoftwareKeyboardController.current
@@ -146,13 +208,17 @@ fun PointPicker(
                     TextButton(onClick = dismiss) { Text("Cancelar") }
                 }
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AppTextField(query, { query = it }, label = "Dirección o lugar en Perú", modifier = Modifier.weight(1f))
+                    AppTextField(query, {
+                        locateJob?.cancel()
+                        searchJob?.cancel()
+                        query = it
+                        error = null
+                    }, label = "Dirección o lugar en Perú", modifier = Modifier.weight(1f))
                     IconButton(enabled = !busy && query.isNotBlank(), onClick = {
                         keyboard?.hide()
-                        busy = true
-                        scope.launch {
-                            val place = PublicMapsClient.shared.searchPlace(query)
-                            busy = false
+                        val input = query.trim()
+                        launchTracked({ searchJob = it }, { searchJob }) {
+                            val place = PublicMapsClient.shared.searchPlace(input)
                             if (place != null) move(place.point, place.shortAddress)
                             else error = "No encontramos el lugar. Añade el distrito o mueve el mapa."
                         }
@@ -165,14 +231,19 @@ fun PointPicker(
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = DangerRed, style = MaterialTheme.typography.bodySmall) }
+                notice?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = PrimaryBlueDark, style = MaterialTheme.typography.bodySmall) }
                 OneRouteMapView(
                     modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp),
                     origin = target, destination = null, geometry = road, interactive = true,
                     pickerMode = true, centerTarget = target, recenterNonce = nonce, zoomLevel = 16.0,
                     onCenterChanged = { point ->
                         if (haversineKm(point, center) > 0.002) {
+                            reverseJob?.cancel()
                             center = point
+                            pointSelected = true
                             name = ""
+                            notice = null
+                            error = null
                         }
                     }
                 ) {
@@ -182,12 +253,22 @@ fun PointPicker(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val text = name.ifBlank { String.format(Locale.US, "%.5f, %.5f", center.lat, center.lng) }
                     Text("Mueve el mapa hasta situar el pin en tu punto.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    Text(text, style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 2)
-                    PrimaryPillButton("Confirmar punto", enabled = !busy, onClick = { confirm(RouteStop(text, center)) })
+                    Text(if (pointSelected) text else "Busca una dirección o usa Mi ubicación", style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 2)
+                    PrimaryPillButton("Confirmar punto", enabled = !busy && pointSelected, onClick = { confirm(RouteStop(text, center)) })
                 }
             }
         }
     }
+}
+
+internal fun previewRequest(origin: RouteStop, destination: RouteStop, stops: List<RouteStop>): PreviewRouteRequestDto? {
+    if (origin.point == destination.point) return null
+    val waypoints = mutableListOf<RouteStop>()
+    for (stop in stops) {
+        if (stop.point != (waypoints.lastOrNull() ?: origin).point) waypoints.add(stop)
+    }
+    if (waypoints.lastOrNull()?.point == destination.point) waypoints.removeAt(waypoints.lastIndex)
+    return PreviewRouteRequestDto(origin.dto(), destination.dto(), waypoints.map { it.dto() }.ifEmpty { null })
 }
 
 /** El mapa se dibuja de inmediato. El trazado llega del mismo motor que valida la publicación. */
@@ -196,11 +277,14 @@ fun RoadPreview(
     origin: RouteStop,
     destination: RouteStop,
     stops: List<RouteStop> = emptyList(),
+    markers: List<MapPin> = emptyList(),
+    onMarkerClick: ((String) -> Unit)? = null,
+    mapHeight: Dp = 228.dp,
     onResult: (RoutePreviewResult?) -> Unit = {}
 ) {
     val controller = LocalRoutesController.current
     val request = remember(origin, destination, stops) {
-        PreviewRouteRequestDto(origin.dto(), destination.dto(), stops.map { it.dto() }.ifEmpty { null })
+        previewRequest(origin, destination, stops)
     }
     var reload by remember { mutableIntStateOf(0) }
     var result by remember(request, reload) { mutableStateOf<RoutePreviewResult?>(null) }
@@ -208,11 +292,18 @@ fun RoadPreview(
     val currentCallback by rememberUpdatedState(onResult)
     LaunchedEffect(request, controller, reload) {
         currentCallback(null)
+        if (request == null) return@LaunchedEffect
+        delay(300)
         if (controller == null) {
-            error = "Vista previa no disponible"
+            val fallback = PublicMapsClient.shared.fetchRoute(origin.point, destination.point)
+            if (fallback.points.size < 2) {
+                error = "No se encontró una vía transitable."
+            } else {
+                result = fallback
+                currentCallback(fallback)
+            }
             return@LaunchedEffect
         }
-        delay(300)
         when (val response = controller.previewPoints(request)) {
             is ApiResult.Success -> {
                 val dto = response.data
@@ -226,14 +317,20 @@ fun RoadPreview(
             is ApiResult.Failure -> error = response.error.message
         }
     }
+    val pins = remember(request, markers) {
+        (markers + request?.waypoints.orEmpty().mapIndexed { i, stop ->
+            MapPin("waypoint:$i", stop.nombre.orEmpty(), MapLatLng(stop.lat, stop.lng))
+        }).distinctBy { it.id }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         OneRouteMapView(
-            Modifier.fillMaxWidth().height(228.dp).clip(RoundedCornerShape(18.dp)),
+            Modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(18.dp)),
             origin = origin.point, destination = destination.point, geometry = result?.points.orEmpty(),
-            markers = stops.mapIndexed { i, stop -> MapPin("$i", stop.name, stop.point) },
+            markers = pins, onMarkerClick = onMarkerClick,
             interactive = true
         )
         when {
+            request == null -> Text("Selecciona dos puntos diferentes.", style = MaterialTheme.typography.bodySmall, color = DangerRed)
             error != null -> TextButton(onClick = { reload++ }) { Text("${error.orEmpty()} Reintentar") }
             result != null -> result?.let {
                 Text(String.format(Locale.US, "%.1f km · %d min aprox.", it.distanceKm, it.durationMin),

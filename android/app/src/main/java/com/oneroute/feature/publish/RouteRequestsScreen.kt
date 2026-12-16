@@ -44,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,7 +57,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
@@ -68,7 +66,6 @@ import com.oneroute.core.components.CounterStepper
 import com.oneroute.core.components.DangerPillButton
 import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
-import com.oneroute.core.components.OutlinedPillButton
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SelectChip
@@ -103,6 +100,8 @@ import com.oneroute.data.remote.routes.CreatePassengerRouteRequestDto
 import com.oneroute.data.remote.routes.DriverVehicleDto
 import com.oneroute.data.remote.routes.JoinRouteRequestDto
 import com.oneroute.data.remote.routes.LocalRoutesController
+import com.oneroute.data.remote.routes.OpenRouteFilter
+import com.oneroute.feature.home.NearbyRoutePicker
 import com.oneroute.data.remote.routes.PointDto
 import com.oneroute.data.remote.routes.RouteRequestPassengerDto
 import com.oneroute.data.remote.routes.RouteRequestSummaryDto
@@ -114,17 +113,41 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
     val routesController = LocalRoutesController.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showPassengerRouteFilter by rememberSaveable { mutableStateOf(false) }
     var joinTarget by remember { mutableStateOf<RouteRequestSummaryDto?>(null) }
     var acceptTarget by remember { mutableStateOf<RouteRequestSummaryDto?>(null) }
 
+    val driver = state.driverModeEnabled && state.canUseDriverMode
+    var driverPickup by remember { mutableStateOf<RouteStop?>(null) }
+    var driverDropoff by remember { mutableStateOf<RouteStop?>(null) }
+    var radiusKm by rememberSaveable { mutableStateOf(1.5) }
+    val pickup = if (driver) driverPickup else state.searchPickup
+    val dropoff = if (driver) driverDropoff else state.searchDropoff
+    val pairSelected = pickup != null && dropoff != null
+    var driverStop by remember(driverPickup, driverDropoff) { mutableStateOf<RouteStop?>(null) }
+    val stop = driverStop.takeIf { driver }
+    var road by remember(pickup, dropoff, driver, stop) { mutableStateOf(emptyList<MapLatLng>()) }
+    val awaitingRoad = pairSelected && (pickup?.point == dropoff?.point || driver && road.size < 2)
+    val filter = when {
+        !pairSelected -> OpenRouteFilter()
+        driver -> OpenRouteFilter(radiusKm = radiusKm, driverPath = road)
+        else -> OpenRouteFilter(pickup?.point, dropoff?.point)
+    }
+    var highlighted by remember(filter) { mutableStateOf<String?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(routesController, state.isAuthenticated, lifecycle) {
-        if (routesController != null && state.isAuthenticated) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { routesController.observeRequests() }
+    val loadRequests = !awaitingRoad || selectedTab == 1
+    LaunchedEffect(routesController, state.remoteUserId, state.isAuthenticated, lifecycle, filter, loadRequests) {
+        if (routesController != null && state.isAuthenticated && loadRequests) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { routesController.observeRequests(filter) }
         }
     }
 
-    val openRequests = routesController?.openRouteRequests.orEmpty()
+    val openRequests = if (awaitingRoad) emptyList() else routesController?.openRouteRequests.orEmpty()
+    val pins = remember(openRequests, highlighted) {
+        openRequests.map { request ->
+            MapPin(request.id, request.codigo, request.origen.stop().point, request.id == highlighted)
+        }
+    }
     val myRequests = routesController?.myRouteRequests.orEmpty()
     val isBusy = routesController?.routeRequestsBusy == true
     val errorMsg = routesController?.routeRequestsError
@@ -145,7 +168,7 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
                     if (routesController != null && state.isAuthenticated) {
                         IconButton(
                             onClick = { routesController.refreshRouteRequests() },
-                            enabled = !isBusy
+                            enabled = !isBusy && loadRequests
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar", tint = TextSecondary)
                         }
@@ -212,6 +235,61 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
                         }
                     }
                 } else {
+                    val showNearbyPicker = selectedTab == 0 && (driver || pickup != null || dropoff != null || showPassengerRouteFilter)
+                    if (selectedTab == 0 && !driver) {
+                        item(key = "passenger-route-filter") {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SelectChip(
+                                    text = if (showNearbyPicker) "Ocultar filtro por ruta" else "Filtrar solicitudes por ruta",
+                                    selected = showNearbyPicker,
+                                    onClick = {
+                                        if (showNearbyPicker) {
+                                            showPassengerRouteFilter = false
+                                            if (pickup != null || dropoff != null) {
+                                                road = emptyList()
+                                                state.selectSearchPoints(null, null)
+                                            }
+                                        } else {
+                                            showPassengerRouteFilter = true
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (showNearbyPicker) {
+                        item(key = "nearby") {
+                            NearbyRoutePicker(
+                                pickup = pickup, dropoff = dropoff, road = road, showMap = true,
+                                markers = pins, onMarkerClick = { highlighted = it },
+                                onChange = { from, to ->
+                                    if (from == null || to == null || from.point == to.point) road = emptyList()
+                                    if (driver) {
+                                        driverPickup = from
+                                        driverDropoff = to
+                                    } else {
+                                        state.selectSearchPoints(from, to)
+                                        if (from == null && to == null) showPassengerRouteFilter = false
+                                    }
+                                },
+                                onRoad = { road = it }, stops = listOfNotNull(stop)
+                            ) {
+                                if (driver && pickup != null && dropoff != null) {
+                                    OptionalStop(stop, road, pickup) { driverStop = it }
+                                    Text("Distancia máxima a tu recorrido", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(0.5, 1.5, 3.0).forEach { km ->
+                                            SelectChip("${formatKm(km)} km", radiusKm == km, { radiusKm = km })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!state.driverModeEnabled) {
                         item {
                             AppCard(container = SoftContainer, corner = 22) {
@@ -252,12 +330,17 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
                         }
                     }
 
-                    val displayed = if (selectedTab == 0) openRequests else myRequests
-                    if (displayed.isEmpty() && !isBusy) {
+                    val displayed = when {
+                        selectedTab == 1 -> myRequests
+                        highlighted == null -> openRequests
+                        else -> openRequests.sortedByDescending { it.id == highlighted }
+                    }
+                    if (displayed.isEmpty() && !isBusy && !(selectedTab == 0 && awaitingRoad) && errorMsg == null) {
                         item {
                             EmptyRouteRequestsCard(
                                 isMineTab = selectedTab == 1,
                                 isDriverMode = state.driverModeEnabled,
+                                filtered = selectedTab == 0 && pairSelected,
                                 onPublishClick = { showCreateDialog = true }
                             )
                         }
@@ -311,6 +394,8 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
         if (routesController != null) {
             JoinRouteRequestDialog(
                 target = target,
+                initialPickup = pickup.takeIf { pairSelected },
+                initialDropoff = dropoff.takeIf { pairSelected },
                 onDismiss = { joinTarget = null },
                 onSubmit = { dto ->
                     joinTarget = null
@@ -325,6 +410,7 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
             AcceptRouteRequestDialog(
                 target = openRequests.firstOrNull { it.id == target.id } ?: target,
                 vehicles = routesController.driverApprovedVehicles,
+                initialDetourKm = if (pairSelected) radiusKm else 1.5,
                 hasInsufficientCommission = state.canUseDriverMode && !state.canPublishTrip(),
                 onOpenWallet = {
                     acceptTarget = null
@@ -357,6 +443,7 @@ fun RouteRequestsScreen(state: AppState, nav: AppNavigator) {
 private fun EmptyRouteRequestsCard(
     isMineTab: Boolean,
     isDriverMode: Boolean,
+    filtered: Boolean,
     onPublishClick: () -> Unit
 ) {
     AppCard(container = CardSurface, corner = 22) {
@@ -367,13 +454,18 @@ private fun EmptyRouteRequestsCard(
         ) {
             IconBubble(Icons.Rounded.Route, size = 48, container = SoftContainer, tint = PrimaryBlue)
             Text(
-                if (isMineTab) "Aún no participas en ninguna solicitud" else "No hay rutas solicitadas abiertas",
+                when {
+                    isMineTab -> "Aún no participas en ninguna solicitud"
+                    filtered -> "No hay solicitudes cercanas"
+                    else -> "No hay rutas solicitadas abiertas"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary
             )
             Text(
                 when {
                     isMineTab -> "Publica una nueva ruta solicitada o únete a una abierta desde la primera pestaña."
+                    filtered -> "Prueba con otros puntos o pulsa Ver todas para quitar el filtro."
                     isDriverMode -> "Cuando los pasajeros publiquen rutas cerca de ti, aparecerán aquí para tomarlas."
                     else -> "Sé el primero en publicar tu ruta para que otros pasajeros y conductores te encuentren."
                 },
@@ -654,6 +746,7 @@ private fun CreateRouteRequestDialog(
     onSubmit: (CreatePassengerRouteRequestDto) -> Unit
 ) {
     var origin by remember { mutableStateOf(initialOrigin ?: suggestedPickupPlaces.first().asStop()) }
+    var originPicked by remember { mutableStateOf(initialOrigin != null) }
     var destination by remember { mutableStateOf(initialDestination ?: frequentDestinations.first().asStop()) }
     var road by remember { mutableStateOf(emptyList<MapLatLng>()) }
     var modPoint by remember { mutableStateOf<RouteStop?>(null) }
@@ -672,7 +765,10 @@ private fun CreateRouteRequestDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 RoadPreview(origin, destination, listOfNotNull(modPoint)) { road = it?.points.orEmpty() }
-                PointField("Origen", origin, road) { origin = it }
+                PointField("Origen", origin, road, locateOnOpen = !originPicked) {
+                    origin = it
+                    originPicked = true
+                }
                 PointField("Destino", destination, road) { destination = it }
                 OptionalStop(modPoint, road, origin) { modPoint = it }
                 Row(
@@ -753,13 +849,15 @@ private fun CreateRouteRequestDialog(
 @Composable
 private fun JoinRouteRequestDialog(
     target: RouteRequestSummaryDto,
+    initialPickup: RouteStop?,
+    initialDropoff: RouteStop?,
     onDismiss: () -> Unit,
     onSubmit: (JoinRouteRequestDto) -> Unit
 ) {
     var seats by remember { mutableIntStateOf(1) }
     var selectedPayment by remember { mutableStateOf(PaymentKind.EFECTIVO) }
-    var pickup by remember { mutableStateOf(target.origen.stop()) }
-    var dropoff by remember { mutableStateOf(target.destino.stop()) }
+    var pickup by remember { mutableStateOf(initialPickup ?: target.origen.stop()) }
+    var dropoff by remember { mutableStateOf(initialDropoff ?: target.destino.stop()) }
     var modPoint by remember { mutableStateOf<RouteStop?>(null) }
     val road = remember(target.geojsonActual) { target.geojsonActual.routePoints() }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -835,6 +933,7 @@ private fun JoinRouteRequestDialog(
 private fun AcceptRouteRequestDialog(
     target: RouteRequestSummaryDto,
     vehicles: List<DriverVehicleDto>,
+    initialDetourKm: Double,
     hasInsufficientCommission: Boolean,
     onOpenWallet: () -> Unit,
     onRefreshVehicles: () -> Unit,
@@ -847,7 +946,7 @@ private fun AcceptRouteRequestDialog(
     var availableSeats by remember(maxSeats) {
         mutableIntStateOf(target.asientosEsperando.coerceIn(1, maxSeats))
     }
-    var maxDetourText by remember { mutableStateOf("1.5") }
+    var maxDetourText by remember { mutableStateOf(formatKm(initialDetourKm)) }
     var rateKmText by remember { mutableStateOf("2.00") }
     var notes by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }

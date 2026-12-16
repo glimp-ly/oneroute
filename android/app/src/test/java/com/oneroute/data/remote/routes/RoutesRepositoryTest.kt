@@ -1,6 +1,7 @@
 package com.oneroute.data.remote.routes
 
 import com.google.gson.JsonParser
+import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.network.ApiResult
 import com.oneroute.core.network.InMemoryTokenStore
 import com.oneroute.core.network.NetworkModule
@@ -412,5 +413,20 @@ class RoutesRepositoryTest {
         val req = server.takeRequest()
         assertEquals("GET", req.method)
         assertEquals("/api/v1/route-requests?mine=true", req.path)
+    }
+
+    @Test
+    fun driverRouteUsesLongitudeFirstAndKeepsTurnsAndEndpoints() = runTest {
+        val road = (0..100).map { MapLatLng(-6.77, -79.84 - it * .0001) } +
+            (1..90).map { MapLatLng(-6.77 - it * .0001, -79.85) }
+        server.enqueue(ok("[]"))
+        repo.listRouteRequests(driverPath = road, radiusKm = 1.5)
+        val uri = server.takeRequest().requestUrl!!
+        val points = uri.queryParameter("driver_path")!!.split(';')
+        assertTrue(points.size in 3..80)
+        assertEquals("-79.84000,-6.77000", points.first())
+        assertTrue("-79.85000,-6.77000" in points)
+        assertEquals("-79.85000,-6.77900", points.last())
+        assertEquals("1.5", uri.queryParameter("radius_km"))
     }
 }

@@ -1,7 +1,6 @@
 package com.oneroute.feature.home
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -39,10 +37,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.oneroute.core.components.AppBottomBar
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTopBar
@@ -62,16 +62,23 @@ import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SectionHeader
 import com.oneroute.core.components.StatusPill
 import com.oneroute.core.components.TonalPillButton
+import com.oneroute.core.maps.MapLatLng
+import com.oneroute.core.maps.PointPicker
+import com.oneroute.core.maps.RoadPreview
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.DataSection
 import com.oneroute.core.navigation.Route
+import com.oneroute.feature.publish.suggestedPickupPlaces
+import com.oneroute.data.model.RouteStop
 import com.oneroute.data.model.TripRole
 import com.oneroute.data.remote.auth.LocalAuthController
 import com.oneroute.data.remote.auth.parsedVehicles
 import com.oneroute.data.remote.bookings.LocalBookingsController
+import com.oneroute.data.remote.routes.LocalRoutesController
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import com.oneroute.core.theme.CanvasBackground
 import com.oneroute.core.theme.CardSurface
 import com.oneroute.core.theme.DangerRed
@@ -87,6 +94,8 @@ import com.oneroute.core.theme.TextSecondary
 import com.oneroute.core.theme.WarningAmber
 import com.oneroute.core.theme.WarningContainer
 
+private enum class SearchEndpoint { PICKUP, DROPOFF }
+
 @Composable
 fun HomeScreen(state: AppState, nav: AppNavigator) {
     val authController = LocalAuthController.current
@@ -95,15 +104,47 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
     val primaryRemoteVehicle = remember(driverStatus) {
         driverStatus?.parsedVehicles()?.firstOrNull()
     }
-    var origin by rememberSaveable { mutableStateOf(state.searchOriginQuery) }
-    var destination by rememberSaveable { mutableStateOf(state.searchDestinationQuery) }
-    val schedules = listOf("Hoy, 18:30", "Hoy, 19:00", "Mañana, 07:30")
-    var scheduleIndex by rememberSaveable { mutableIntStateOf(0) }
-    var passengers by rememberSaveable { mutableIntStateOf(state.searchPassengers) }
+    val pickup = state.searchPickup
+    val dropoff = state.searchDropoff
+    val passengers = state.searchPassengers
+    val dates = listOf("Todas", "Hoy", "Mañana")
+    val selectedDate = state.searchDateIndex
+    val hasBoth = pickup != null && dropoff != null
+    val samePoint = hasBoth && pickup?.point == dropoff?.point
+    val halfSelected = (pickup == null) != (dropoff == null)
+    var editing by rememberSaveable { mutableStateOf<SearchEndpoint?>(null) }
+    var road by remember(pickup, dropoff) { mutableStateOf(emptyList<MapLatLng>()) }
 
-    LaunchedEffect(bookingsController, state.isAuthenticated) {
-        if (bookingsController != null && state.isAuthenticated) {
-            bookingsController.searchTrips(useSpatialFilter = false, section = DataSection.HOME_TRIPS)
+    LaunchedEffect(bookingsController, state.isAuthenticated, state.driverModeEnabled, pickup, dropoff, passengers, selectedDate) {
+        if (bookingsController == null || !state.isAuthenticated || state.driverModeEnabled || samePoint || halfSelected) {
+            return@LaunchedEffect
+        }
+        val today = LocalDate.now(ZoneId.of("America/Lima"))
+        bookingsController.searchTrips(
+            useSpatialFilter = hasBoth,
+            dateIso = when (selectedDate) {
+                1 -> today.toString()
+                2 -> today.plusDays(1).toString()
+                else -> null
+            },
+            section = DataSection.HOME_TRIPS
+        )
+    }
+
+    editing?.let { endpoint ->
+        val isPickup = endpoint == SearchEndpoint.PICKUP
+        val current = if (isPickup) pickup else dropoff
+        // La posición inicial solo centra la cámara. No se envía como un punto del pasajero.
+        val camera = pickup?.point ?: dropoff?.point ?: suggestedPickupPlaces.first().let { MapLatLng(it.lat, it.lng) }
+        PointPicker(
+            label = if (isPickup) "Punto de salida" else "Destino",
+            initial = current ?: RouteStop("", camera),
+            road = road,
+            dismiss = { editing = null },
+            locateOnOpen = isPickup && current == null
+        ) { stop ->
+            if (isPickup) state.selectSearchPoints(stop, dropoff) else state.selectSearchPoints(pickup, stop)
+            editing = null
         }
     }
 
@@ -157,11 +198,7 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                         color = TextSecondary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val locationPillLabel = if (state.isAuthenticated) {
-                            state.searchOriginQuery.ifBlank { "Perú" }
-                        } else {
-                            "Miraflores, Lima"
-                        }
+                        val locationPillLabel = if (state.driverModeEnabled) "Perú" else pickup?.name.orEmpty().take(24).ifBlank { "Perú" }
                         StatusPill(locationPillLabel, container = PrimaryContainer, content = PrimaryBlueDark, icon = Icons.Rounded.NearMe)
                         StatusPill(
                             if (state.driverModeEnabled) "Modo Conductor" else "Modo Pasajero",
@@ -267,25 +304,21 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SearchPointBox(
                                         label = "PUNTO DE SALIDA",
-                                        value = origin,
-                                        onValueChange = { origin = it },
+                                        value = pickup?.name.orEmpty(),
+                                        onClick = { editing = SearchEndpoint.PICKUP },
                                         dotColor = PrimaryBlue,
                                         filledDot = false
                                     )
                                     SearchPointBox(
                                         label = "DESTINO",
-                                        value = destination,
-                                        onValueChange = { destination = it },
+                                        value = dropoff?.name.orEmpty(),
+                                        onClick = { editing = SearchEndpoint.DROPOFF },
                                         dotColor = DangerRed,
                                         filledDot = true
                                     )
                                 }
                                 Surface(
-                                    onClick = {
-                                        val tmp = origin
-                                        origin = destination
-                                        destination = tmp
-                                    },
+                                    onClick = { state.selectSearchPoints(dropoff, pickup) },
                                     shape = CircleShape,
                                     color = PrimaryContainer,
                                     shadowElevation = 2.dp,
@@ -297,42 +330,55 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                                 }
                             }
 
+                            if (pickup != null && dropoff != null && !samePoint) {
+                                CompositionLocalProvider(
+                                    LocalRoutesController provides LocalRoutesController.current.takeIf { state.isAuthenticated }
+                                ) {
+                                    RoadPreview(pickup, dropoff, mapHeight = 184.dp) { road = it?.points.orEmpty() }
+                                }
+                            } else if (halfSelected || samePoint) {
+                                Text(
+                                    if (samePoint) "Elige un destino distinto de la salida."
+                                    else "Selecciona ambos puntos para ver viajes cercanos.",
+                                    style = MaterialTheme.typography.bodySmall, color = TextSecondary
+                                )
+                            }
+                            if (pickup != null || dropoff != null) {
+                                TextButton(onClick = {
+                                    road = emptyList()
+                                    state.selectSearchPoints(null, null)
+                                }) {
+                                    Text("Limpiar puntos")
+                                }
+                            }
+
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 QuickSelectorCard(
-                                    label = "Horario",
-                                    value = schedules[scheduleIndex],
+                                    label = "Fecha",
+                                    value = dates[selectedDate],
                                     icon = Icons.Rounded.Schedule,
-                                    onClick = { scheduleIndex = (scheduleIndex + 1) % schedules.size },
+                                    onClick = { state.updateSearchDateIndex((selectedDate + 1) % dates.size) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 QuickSelectorCard(
                                     label = "Pasajeros",
                                     value = if (passengers == 1) "1 pasajero" else "$passengers pasajeros",
                                     icon = Icons.Rounded.Person,
-                                    onClick = { passengers = (passengers % 3) + 1 },
+                                    onClick = {
+                                        state.updateSearchFilters(state.searchOriginQuery, state.searchDestinationQuery, passengers % 4 + 1)
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
 
                             PrimaryPillButton(
-                                text = "Buscar viaje",
+                                text = if (hasBoth) "Ver viajes cercanos" else "Buscar viaje",
                                 icon = Icons.Rounded.Search,
+                                enabled = !samePoint,
                                 onClick = {
-                                    val todayLima = LocalDate.now(ZoneId.of("America/Lima"))
-                                    val dateIso = if (scheduleIndex == 2) {
-                                        todayLima.plusDays(1).toString()
-                                    } else {
-                                        todayLima.toString()
-                                    }
-                                    state.updateSearchDateIndex(if (scheduleIndex == 2) 2 else 1)
-                                    bookingsController?.searchTrips(
-                                        originText = origin,
-                                        destinationText = destination,
-                                        seats = passengers,
-                                        useSpatialFilter = true,
-                                        dateIso = dateIso
-                                    ) ?: state.updateSearchFilters(origin, destination, passengers)
-                                    nav.selectTab(MainTab.BUSCAR)
+                                    if (halfSelected) {
+                                        editing = if (pickup == null) SearchEndpoint.PICKUP else SearchEndpoint.DROPOFF
+                                    } else nav.selectTab(MainTab.BUSCAR)
                                 }
                             )
                         }
@@ -377,25 +423,70 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
                     }
                 }
 
-                item {
-                    SectionHeader(
-                        title = "Viajes disponibles hoy",
-                        badge = "En ruta",
-                        action = "Ver todos",
-                        onAction = {
-                            state.updateSearchDateIndex(0)
-                            nav.selectTab(MainTab.BUSCAR)
-                        }
-                    )
-                }
-
-                state.availableTrips.firstOrNull()?.let { trip ->
+                if (!halfSelected && !samePoint) {
                     item {
-                        AvailableTripCard(
-                            trip = trip,
-                            compact = true,
-                            onClick = { nav.navigate(Route.TripDetail(trip.id)) }
+                        SectionHeader(
+                            title = if (hasBoth) "Viajes cercanos" else "Viajes disponibles",
+                            action = "Ver todos",
+                            onAction = { nav.selectTab(MainTab.BUSCAR) }
                         )
+                    }
+                    when {
+                        hasBoth && (bookingsController == null || !state.isAuthenticated) -> item {
+                            AppCard(container = SoftContainer, corner = 20) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Inicia sesión para buscar viajes reales cercanos a tu ruta",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        "Ya puedes revisar tu ruta en el mapa. Inicia sesión para consultar disponibilidad real cerca de tus puntos.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(onClick = { nav.navigate(Route.Login) }) {
+                                            Text("Iniciar sesión")
+                                        }
+                                        TextButton(onClick = { nav.selectTab(MainTab.BUSCAR) }) {
+                                            Text("Ir a Buscar")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        state.bookingsBusy -> item { Text("Buscando viajes…", color = TextSecondary) }
+                        state.bookingsError != null -> item { Text(state.bookingsError.orEmpty(), color = DangerRed) }
+                        state.availableTrips.isEmpty() -> item {
+                            Text(
+                                if (hasBoth) "No hay viajes compatibles. Puedes solicitar tu ruta."
+                                else "No hay viajes disponibles con estos filtros.",
+                                style = MaterialTheme.typography.bodyMedium, color = TextSecondary
+                            )
+                        }
+                        else -> state.availableTrips.take(if (hasBoth) 3 else 1).forEach { trip ->
+                            item(key = trip.id) {
+                                val detourParts = listOfNotNull(
+                                    trip.pickupDetourKm?.let { String.format(Locale.US, "Recogida %.0f m", it * 1000) },
+                                    trip.dropoffDetourKm?.let { String.format(Locale.US, "Descenso %.0f m", it * 1000) }
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (hasBoth && detourParts.isNotEmpty()) {
+                                        Text(
+                                            "Distancia a la ruta · ${detourParts.joinToString(" · ")}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PrimaryBlueDark
+                                        )
+                                    }
+                                    AvailableTripCard(
+                                        trip = trip,
+                                        compact = true,
+                                        onClick = { nav.navigate(Route.TripDetail(trip.id)) }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -453,11 +544,11 @@ fun HomeScreen(state: AppState, nav: AppNavigator) {
 private fun SearchPointBox(
     label: String,
     value: String,
-    onValueChange: (String) -> Unit,
+    onClick: () -> Unit,
     dotColor: Color,
     filledDot: Boolean
 ) {
-    Surface(color = CardSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, color = CardSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (filledDot) {
                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = dotColor, modifier = Modifier.size(20.dp))
@@ -475,12 +566,11 @@ private fun SearchPointBox(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(end = 36.dp)) {
                 Text(label, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.titleSmall.copy(color = TextPrimary),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    value.ifBlank { "Elegir en el mapa" },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (value.isBlank()) TextSecondary else TextPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
         }

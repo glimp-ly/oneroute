@@ -1,6 +1,5 @@
 package com.oneroute.feature.publish
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,11 +20,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalGasStation
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Luggage
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapVert
@@ -38,16 +33,15 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
 import com.oneroute.core.components.AppTextField
@@ -55,19 +49,17 @@ import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.CounterStepper
 import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
-import com.oneroute.core.components.MapOverlayPill
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.SelectChip
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
-import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.maps.MapLatLng
-import androidx.compose.material3.TextButton
 import com.oneroute.core.maps.PointField
 import com.oneroute.core.maps.PointPicker
 import com.oneroute.core.maps.RoadPreview
 import com.oneroute.data.model.RouteStop
+import com.oneroute.data.model.TripDraft
+import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.core.navigation.AppNavigator
 import com.oneroute.core.navigation.AppState
 import com.oneroute.core.navigation.Route
@@ -82,7 +74,6 @@ import com.oneroute.core.theme.SoftContainer
 import com.oneroute.core.theme.TextMuted
 import com.oneroute.core.theme.TextPrimary
 import com.oneroute.core.theme.TextSecondary
-import com.oneroute.core.theme.WarningAmber
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -104,11 +95,19 @@ private val ruleOptions = listOf(
 @Composable
 fun CreateTripScreen(state: AppState, nav: AppNavigator) {
     val draft = state.tripDraft
+    val routes = LocalRoutesController.current
+    val defaultDraft = remember { TripDraft() }
+    val hasCustomOrigin = draft.originLat != null &&
+        draft.originLng != null &&
+        !(draft.origin == defaultDraft.origin &&
+            draft.originLat == defaultDraft.originLat &&
+            draft.originLng == defaultDraft.originLng)
     val origin = RouteStop(draft.origin, MapLatLng(draft.originLat ?: -6.7714, draft.originLng ?: -79.8409))
     val destination = RouteStop(draft.destination, MapLatLng(draft.destinationLat ?: -6.837, draft.destinationLng ?: -79.934))
     var road by remember(origin, destination, draft.stops) { mutableStateOf(emptyList<MapLatLng>()) }
     var addStop by remember { mutableStateOf(false) }
     val valid = draft.hasRouteCoordinates && origin.point != destination.point
+    val canReview = valid && (road.size >= 2 || !state.isAuthenticated || routes == null)
     if (addStop) {
         val middle = road.getOrNull(road.size / 2) ?: origin.point
         PointPicker("Parada intermedia", RouteStop("", middle), road, { addStop = false }) { stop ->
@@ -132,10 +131,10 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
             Surface(color = CardSurface, shadowElevation = 6.dp) {
                 Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     PrimaryPillButton(
-                        text = "Siguiente: Ajustar ruta en mapa",
+                        text = "Revisar viaje",
                         trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
-                        enabled = valid,
-                        onClick = { nav.navigate(Route.MapPointPicker) }
+                        enabled = canReview,
+                        onClick = { nav.navigate(Route.PublishPreview) }
                     )
                 }
             }
@@ -144,24 +143,21 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
     ) { padding ->
         ScreenList(padding, modifier = Modifier.imePadding()) {
             item {
-                RoadPreview(origin, destination, draft.stops) { result ->
-                    road = result?.points.orEmpty()
-                    result?.let { state.applyRoutePreview(it.distanceKm, it.durationMin) }
+                CompositionLocalProvider(
+                    LocalRoutesController provides routes.takeIf { state.isAuthenticated }
+                ) {
+                    RoadPreview(origin, destination, draft.stops) { result ->
+                        road = result?.points.orEmpty()
+                        result?.let { state.applyRoutePreview(it.distanceKm, it.durationMin) }
+                    }
                 }
             }
 
             item {
                 AppCard(corner = 24) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Trayecto del Viaje", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Rounded.History, contentDescription = null, tint = PrimaryBlue, modifier = Modifier.size(16.dp))
-                                Text("Rutas usuales", style = MaterialTheme.typography.labelMedium, color = PrimaryBlue)
-                            }
-                        }
-
-                        PointField("Punto de partida", origin, road) { selected ->
+                        Text("Trayecto del viaje", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        PointField("Punto de partida", origin, road, locateOnOpen = !hasCustomOrigin) { selected ->
                             state.updateDraft { it.copy(
                                 origin = selected.name, originLat = selected.point.lat, originLng = selected.point.lng,
                                 pickupPoint = selected.name, pickupReference = ""
@@ -173,6 +169,11 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                             ) }
                         }
 
+                        AppTextField(
+                            value = draft.pickupReference,
+                            onValueChange = { value -> state.updateDraft { it.copy(pickupReference = value.take(180)) } },
+                            label = "Referencia para la recogida (opcional)"
+                        )
                         Text("Destinos frecuentes", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             frequentDestinations.forEach { place ->
@@ -200,6 +201,8 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                             }) { Text("Quitar parada ${index + 1}") }
                         }
                         Text("Desvío máximo por punto: ${draft.maxDetourKm} km", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Text("Cada recogida y descenso debe quedar dentro de esta distancia de tu ruta.",
+                            style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Slider(
                             value = draft.maxDetourKm.toFloat(),
                             onValueChange = { km -> state.updateDraft { it.copy(maxDetourKm = (km * 2).roundToInt() / 2.0) } },
@@ -209,7 +212,7 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 onClick = { addStop = true },
-                                enabled = draft.stops.size < 8,
+                                enabled = draft.stops.size < 8 && road.isNotEmpty(),
                                 color = SoftContainer,
                                 shape = CircleShape
                             ) {
@@ -277,8 +280,13 @@ fun CreateTripScreen(state: AppState, nav: AppNavigator) {
                             }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SelectChip("En 15 min", draft.dateLabel == "Hoy" && draft.time == "18:45", {
-                                state.updateDraft { it.copy(dateLabel = "Hoy", time = "18:45") }
+                            SelectChip("En 15 min", false, {
+                                val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("America/Lima"))
+                                val departure = now.plusMinutes(15)
+                                state.updateDraft { it.copy(
+                                    dateLabel = if (departure.toLocalDate() == now.toLocalDate()) "Hoy" else "Mañana",
+                                    time = departure.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                                ) }
                             })
                             SelectChip("19:00 hrs", draft.dateLabel == "Hoy" && draft.time == "19:00", {
                                 state.updateDraft { it.copy(dateLabel = "Hoy", time = "19:00") }

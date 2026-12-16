@@ -36,7 +36,9 @@ data class AvailableTrip(
     val gpsReliable: Boolean = true,
     val distanceKm: Double = 14.2,
     val road: List<MapLatLng> = emptyList(),
-    val maxDetourKm: Double? = null
+    val maxDetourKm: Double? = null,
+    val pickupDetourKm: Double? = null,
+    val dropoffDetourKm: Double? = null
 )
 
 enum class TripRole { PASSENGER, DRIVER }
@@ -113,7 +115,7 @@ data class TripDraft(
     val luggage: String = "Medio (Mochila / Maletín)",
     val rules: Set<String> = setOf("No fumar", "Aire acondicionado"),
     val pickupPoint: String = "Av. Balta y Elías Aguirre",
-    val pickupReference: String = "Frente a la Catedral de Chiclayo",
+    val pickupReference: String = "",
     val acceptsNewBookings: Boolean = true,
     val autoAccept: Boolean = false,
     val distanceKm: Double = 14.8,

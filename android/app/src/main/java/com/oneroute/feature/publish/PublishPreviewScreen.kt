@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AirlineSeatReclineNormal
@@ -36,7 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.oneroute.core.components.AppCard
@@ -44,14 +42,11 @@ import com.oneroute.core.components.AppTopBar
 import com.oneroute.core.components.AvatarBadge
 import com.oneroute.core.components.IconBubble
 import com.oneroute.core.components.MainTab
-import com.oneroute.core.components.MapOverlayPill
 import com.oneroute.core.components.PrimaryPillButton
 import com.oneroute.core.components.RouteTimeline
 import com.oneroute.core.components.ScreenList
 import com.oneroute.core.components.StatusPill
-import com.oneroute.core.components.StylizedMapCanvas
 import com.oneroute.core.components.TonalPillButton
-import com.oneroute.core.maps.LimaCoordinates
 import com.oneroute.core.maps.MapLatLng
 import com.oneroute.core.maps.RoadPreview
 import com.oneroute.data.model.RouteStop
@@ -73,6 +68,7 @@ import com.oneroute.data.remote.routes.LocalRoutesController
 import com.oneroute.core.theme.DangerRed
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.LaunchedEffect
+import java.time.LocalTime
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -217,13 +213,19 @@ fun PublishPreviewScreen(state: AppState, nav: AppNavigator) {
                             Text("Parada ${index + 1} · ${stop.name}", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         }
                         Text("Desvío permitido por punto: ${draft.maxDetourKm} km", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        val arrivalLabel = draft.durationMin?.let { minutes ->
+                            val formatted = runCatching {
+                                LocalTime.parse(draft.time).plusMinutes(minutes.toLong()).toString()
+                            }.getOrElse { draft.time }
+                            if (formatted.endsWith("hrs")) formatted else "$formatted hrs"
+                        } ?: "Calculando…"
                         RouteTimeline(
                             departure = "${draft.time} hrs",
                             origin = draft.origin,
-                            originDetail = "${draft.pickupPoint} • ${draft.pickupReference}",
-                            arrival = "~19:15 hrs",
+                            originDetail = draft.pickupReference.ifBlank { "Punto de partida seleccionado" },
+                            arrival = arrivalLabel,
                             destination = draft.destination,
-                            destinationDetail = "Bahía vehicular principal"
+                            destinationDetail = "Destino seleccionado"
                         )
                     }
                 }

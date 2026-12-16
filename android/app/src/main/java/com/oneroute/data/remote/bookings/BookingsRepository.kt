@@ -144,6 +144,8 @@ internal fun SearchTripItemDto.toAvailableTrip(): AvailableTrip {
         id = viajeId,
         road = rutaOperativaGeoJson.routePoints(),
         maxDetourKm = desvioMaximoKm,
+        pickupDetourKm = desvioRecogidaKm,
+        dropoffDetourKm = desvioDestinoKm,
         driver = Driver(
             id = conductor.id.ifBlank { viajeId },
             name = conductor.nombre.ifBlank { "Conductor OneRoute" },
